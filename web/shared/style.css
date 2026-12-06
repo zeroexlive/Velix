@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* Design tokens from pack DESIGN-SYSTEM-v7.md (Chrome & Glass, light
+   editorial default). No bundled fonts: system sans until a licensed
+   Vazirmatn/Noto distribution is supplied. */
+@theme {
+  --color-canvas: #f4f4ef;
+  --color-ink: #131a15;
+  --color-subdued: #626d62;
+  --color-line: #dfe3d9;
+  --color-accent: #b7f99b;
+  --color-brand: #246344;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

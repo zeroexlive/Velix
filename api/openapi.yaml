@@ -1,0 +1,28 @@
+openapi: 3.1.0
+info:
+  title: Velix API (Phase 1 foundation)
+  version: 0.1.0
+  description: >
+    Foundation endpoints only. No trading, wallet or auth endpoints exist
+    yet. Errors use the envelope {code, message, request_id, details}.
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      responses:
+        '200': { description: OK }
+  /readyz:
+    get:
+      summary: Foundation readiness (trade_ready is false in Phase 1)
+      responses:
+        '200': { description: Component states }
+  /api/v1/public/locales:
+    get:
+      summary: Nine-locale registry
+      responses:
+        '200': { description: Locales with direction flags }
+  /api/v1/public/routes:
+    get:
+      summary: 131-route catalogue derived from the design pack
+      responses:
+        '200': { description: Route counts and registry }

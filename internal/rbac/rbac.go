@@ -1,0 +1,144 @@
+// Package rbac is the default-deny authorization core.
+//
+// Invariants from ARCHITECTURE-DATA-RBAC.md / MASTER-PROMPT.md §9:
+//   - ADMIN is an umbrella, not omnipotent; granular staff roles decide.
+//   - CS is denied by default for financial and security mutations.
+//   - Nobody may directly update balances or reveal secrets/MPC shares:
+//     those permissions exist in the catalogue so deny tests can prove no
+//     role grants them.
+//   - Separation of duties: a maker can never approve their own intent,
+//     even the platform owner.
+package rbac
+
+import "github.com/zeroexlive/Velix/internal/identity"
+
+type Permission string
+
+const (
+	// Customer, own-object scoped (ownership checked by handlers as well).
+	PermCustomerTradeOwn   Permission = "customer.trade.own"
+	PermCustomerWalletOwn  Permission = "customer.wallet.own"
+	PermCustomerTicketOwn  Permission = "customer.ticket.own"
+	PermCustomerProfileOwn Permission = "customer.profile.own"
+	// Support (CS realm roles).
+	PermSupportCaseRead      Permission = "support.case.read"
+	PermSupportTicketReply   Permission = "support.ticket.reply"
+	PermSupportEscalate      Permission = "support.escalate"
+	PermSupportFreezeRequest Permission = "support.freeze.request"
+	// Admin granular.
+	PermAdminUserRead          Permission = "admin.user.read"
+	PermJournalPropose         Permission = "finance.journal.propose"
+	PermJournalApprove         Permission = "finance.journal.approve"
+	PermPayoutApprove          Permission = "finance.payout.approve"
+	PermPolicyPropose          Permission = "policy.propose"
+	PermPolicyApprove          Permission = "policy.approve"
+	PermMarketList             Permission = "market.list"
+	PermMarketPauseEmergency   Permission = "market.pause.emergency"
+	PermStaffProvision         Permission = "staff.provision"
+	PermUserRestrictPropose    Permission = "admin.user.restrict.propose"
+	PermUserRestrictApprove    Permission = "admin.user.restrict.approve"
+	PermEmergencyHalt          Permission = "emergency.halt"
+	PermEmergencyResumeApprove Permission = "emergency.resume.approve"
+	PermAuditRead              Permission = "audit.read"
+	PermAuditExport            Permission = "audit.export"
+	// Never granted to any human role.
+	PermBalanceDirectUpdate Permission = "balance.direct_update"
+	PermSecretsReveal       Permission = "secrets.reveal"
+	PermCustodySign         Permission = "custody.sign"
+)
+
+// Role names. Customer role lives in the customer realm; the rest staff.
+const (
+	RoleCustomer        = "customer"
+	RoleCSAgent         = "cs_agent"
+	RoleCSLead          = "cs_lead"
+	RoleCSSupervisor    = "cs_supervisor"
+	RolePlatformOwner   = "platform_owner"
+	RoleAdminOperations = "admin_operations"
+	RoleFinanceOperator = "finance_operator"
+	RoleFinanceApprover = "finance_approver"
+	RoleSecurityAdmin   = "security_admin"
+	RoleListingAdmin    = "listing_admin"
+	RoleAuditor         = "auditor"
+)
+
+type roleDef struct {
+	realm identity.Realm
+	perms map[Permission]bool
+}
+
+func def(realm identity.Realm, perms ...Permission) roleDef {
+	m := make(map[Permission]bool, len(perms))
+	for _, p := range perms {
+		m[p] = true
+	}
+	return roleDef{realm, m}
+}
+
+var roles = map[string]roleDef{
+	RoleCustomer: def(identity.RealmCustomer,
+		PermCustomerTradeOwn, PermCustomerWalletOwn, PermCustomerTicketOwn, PermCustomerProfileOwn),
+	RoleCSAgent: def(identity.RealmStaff,
+		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest),
+	RoleCSLead: def(identity.RealmStaff,
+		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest),
+	RoleCSSupervisor: def(identity.RealmStaff,
+		PermSupportCaseRead), // read-only supervisor
+	RolePlatformOwner: def(identity.RealmStaff,
+		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead),
+	RoleAdminOperations: def(identity.RealmStaff,
+		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose),
+	RoleFinanceOperator: def(identity.RealmStaff,
+		PermAdminUserRead, PermJournalPropose, PermPolicyPropose),
+	RoleFinanceApprover: def(identity.RealmStaff,
+		PermAdminUserRead, PermJournalApprove, PermPayoutApprove, PermAuditRead),
+	RoleSecurityAdmin: def(identity.RealmStaff,
+		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
+		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead),
+	RoleListingAdmin: def(identity.RealmStaff,
+		PermAdminUserRead, PermMarketList),
+	RoleAuditor: def(identity.RealmStaff,
+		PermAdminUserRead, PermAuditRead, PermAuditExport),
+}
+
+// Authorize is default-deny: unknown role, realm mismatch, invalid
+// principal or ungranted permission all deny.
+func Authorize(p identity.Principal, perm Permission) bool {
+	if p.Validate() != nil {
+		return false
+	}
+	for _, role := range p.Roles {
+		d, ok := roles[role]
+		if !ok || d.realm != p.Realm {
+			continue
+		}
+		if d.perms[perm] {
+			return true
+		}
+	}
+	return false
+}
+
+// CanApprove enforces separation of duties on top of Authorize: the maker
+// of an intent can never approve it, whatever roles they hold.
+func CanApprove(makerID string, approver identity.Principal, perm Permission) bool {
+	if makerID == "" || makerID == approver.ID {
+		return false
+	}
+	return Authorize(approver, perm)
+}
+
+// RoleRealm reports the realm a role belongs to (for provisioning checks).
+func RoleRealm(role string) (identity.Realm, bool) {
+	d, ok := roles[role]
+	return d.realm, ok
+}
+
+// AllRoles returns the role catalogue (name -> realm).
+func AllRoles() map[string]identity.Realm {
+	out := make(map[string]identity.Realm, len(roles))
+	for name, d := range roles {
+		out[name] = d.realm
+	}
+	return out
+}

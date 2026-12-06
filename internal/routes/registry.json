@@ -1,0 +1,919 @@
+[
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "home",
+  "title": "Exchange home",
+  "route": "/home"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "markets",
+  "title": "Markets",
+  "route": "/markets"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "fees",
+  "title": "Trading & network fees",
+  "route": "/fees"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "status",
+  "title": "System status",
+  "route": "/status"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "announcements",
+  "title": "Announcements",
+  "route": "/announcements"
+ },
+ {
+  "role": "Public",
+  "group": "Account",
+  "slug": "login",
+  "title": "Sign in",
+  "route": "/login"
+ },
+ {
+  "role": "Public",
+  "group": "Account",
+  "slug": "register",
+  "title": "Create account",
+  "route": "/register"
+ },
+ {
+  "role": "Public",
+  "group": "Account",
+  "slug": "verify-email",
+  "title": "Verify email",
+  "route": "/verify-email"
+ },
+ {
+  "role": "Public",
+  "group": "Account",
+  "slug": "mfa",
+  "title": "Two-factor verification",
+  "route": "/mfa"
+ },
+ {
+  "role": "Public",
+  "group": "Account",
+  "slug": "recover",
+  "title": "Recover account",
+  "route": "/recover"
+ },
+ {
+  "role": "Public",
+  "group": "Account",
+  "slug": "reset",
+  "title": "Reset password",
+  "route": "/reset"
+ },
+ {
+  "role": "Trader",
+  "group": "Trading",
+  "slug": "overview",
+  "title": "Account overview",
+  "route": "/app/overview"
+ },
+ {
+  "role": "Trader",
+  "group": "Trading",
+  "slug": "spot",
+  "title": "Spot trading",
+  "route": "/app/spot"
+ },
+ {
+  "role": "Trader",
+  "group": "Trading",
+  "slug": "open-orders",
+  "title": "Open orders",
+  "route": "/app/open-orders"
+ },
+ {
+  "role": "Trader",
+  "group": "Trading",
+  "slug": "order-history",
+  "title": "Order history",
+  "route": "/app/order-history"
+ },
+ {
+  "role": "Trader",
+  "group": "Trading",
+  "slug": "order-detail",
+  "title": "Order detail",
+  "route": "/app/order-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Trading",
+  "slug": "trade-history",
+  "title": "Trade history",
+  "route": "/app/trade-history"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "balances",
+  "title": "Wallet balances",
+  "route": "/app/balances"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "deposit",
+  "title": "Deposit crypto",
+  "route": "/app/deposit"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "withdraw",
+  "title": "Withdraw crypto",
+  "route": "/app/withdraw"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "deposit-history",
+  "title": "Deposit history",
+  "route": "/app/deposit-history"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "deposit-detail",
+  "title": "Deposit details",
+  "route": "/app/deposit-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "withdrawal-history",
+  "title": "Withdrawal history",
+  "route": "/app/withdrawal-history"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "withdrawal-detail",
+  "title": "Withdrawal details",
+  "route": "/app/withdrawal-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "address-book",
+  "title": "Address book",
+  "route": "/app/address-book"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "transfers",
+  "title": "Internal transfers",
+  "route": "/app/transfers"
+ },
+ {
+  "role": "Trader",
+  "group": "Wallet",
+  "slug": "statements",
+  "title": "Statements & exports",
+  "route": "/app/statements"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "profile",
+  "title": "Profile",
+  "route": "/app/profile"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "security",
+  "title": "Security center",
+  "route": "/app/security"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "sessions",
+  "title": "Sessions & devices",
+  "route": "/app/sessions"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "api-keys",
+  "title": "API keys",
+  "route": "/app/api-keys"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "verification",
+  "title": "Verification & restrictions",
+  "route": "/app/verification"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "notifications",
+  "title": "Notifications",
+  "route": "/app/notifications"
+ },
+ {
+  "role": "Trader",
+  "group": "Help",
+  "slug": "tickets",
+  "title": "Support tickets",
+  "route": "/app/tickets"
+ },
+ {
+  "role": "Trader",
+  "group": "Help",
+  "slug": "ticket-detail",
+  "title": "Support conversation",
+  "route": "/app/ticket-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Help",
+  "slug": "help",
+  "title": "Help center",
+  "route": "/app/help"
+ },
+ {
+  "role": "Admin",
+  "group": "Operations",
+  "slug": "admin-login",
+  "title": "Staff admin sign in",
+  "route": "/staff/admin/admin-login"
+ },
+ {
+  "role": "Admin",
+  "group": "Operations",
+  "slug": "admin-overview",
+  "title": "Operations overview",
+  "route": "/staff/admin/admin-overview"
+ },
+ {
+  "role": "Admin",
+  "group": "Customers",
+  "slug": "users",
+  "title": "Customers",
+  "route": "/staff/admin/users"
+ },
+ {
+  "role": "Admin",
+  "group": "Customers",
+  "slug": "user-detail",
+  "title": "Customer detail",
+  "route": "/staff/admin/user-detail"
+ },
+ {
+  "role": "Admin",
+  "group": "Customers",
+  "slug": "verification-queue",
+  "title": "Verification queue",
+  "route": "/staff/admin/verification-queue"
+ },
+ {
+  "role": "Admin",
+  "group": "Markets",
+  "slug": "admin-markets",
+  "title": "Market configuration",
+  "route": "/staff/admin/admin-markets"
+ },
+ {
+  "role": "Admin",
+  "group": "Markets",
+  "slug": "assets",
+  "title": "Assets & networks",
+  "route": "/staff/admin/assets"
+ },
+ {
+  "role": "Admin",
+  "group": "Markets",
+  "slug": "fee-tiers",
+  "title": "Fee schedules",
+  "route": "/staff/admin/fee-tiers"
+ },
+ {
+  "role": "Admin",
+  "group": "Markets",
+  "slug": "admin-orders",
+  "title": "Order surveillance",
+  "route": "/staff/admin/admin-orders"
+ },
+ {
+  "role": "Admin",
+  "group": "Markets",
+  "slug": "admin-trades",
+  "title": "Trade surveillance",
+  "route": "/staff/admin/admin-trades"
+ },
+ {
+  "role": "Admin",
+  "group": "Markets",
+  "slug": "market-maker",
+  "title": "Market maker controls",
+  "route": "/staff/admin/market-maker"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "admin-deposits",
+  "title": "Deposit operations",
+  "route": "/staff/admin/admin-deposits"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "admin-withdrawals",
+  "title": "Withdrawal operations",
+  "route": "/staff/admin/admin-withdrawals"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "approval-detail",
+  "title": "Approval detail",
+  "route": "/staff/admin/approval-detail"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "treasury",
+  "title": "Treasury & vaults",
+  "route": "/staff/admin/treasury"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "sweeps",
+  "title": "Sweeps & destinations",
+  "route": "/staff/admin/sweeps"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "gas",
+  "title": "Gas station",
+  "route": "/staff/admin/gas"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "reconciliation",
+  "title": "Reconciliation",
+  "route": "/staff/admin/reconciliation"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "journals",
+  "title": "Ledger journals",
+  "route": "/staff/admin/journals"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "adjustments",
+  "title": "Financial adjustment requests",
+  "route": "/staff/admin/adjustments"
+ },
+ {
+  "role": "Admin",
+  "group": "Finance",
+  "slug": "reports",
+  "title": "Financial reports",
+  "route": "/staff/admin/reports"
+ },
+ {
+  "role": "Admin",
+  "group": "Security",
+  "slug": "policies",
+  "title": "Risk & withdrawal policies",
+  "route": "/staff/admin/policies"
+ },
+ {
+  "role": "Admin",
+  "group": "Security",
+  "slug": "blacklist",
+  "title": "Manual blacklist & cases",
+  "route": "/staff/admin/blacklist"
+ },
+ {
+  "role": "Admin",
+  "group": "Security",
+  "slug": "staff",
+  "title": "Staff accounts",
+  "route": "/staff/admin/staff"
+ },
+ {
+  "role": "Admin",
+  "group": "Security",
+  "slug": "roles",
+  "title": "Roles & permissions",
+  "route": "/staff/admin/roles"
+ },
+ {
+  "role": "Admin",
+  "group": "Security",
+  "slug": "audit",
+  "title": "Audit trail",
+  "route": "/staff/admin/audit"
+ },
+ {
+  "role": "Admin",
+  "group": "System",
+  "slug": "custody-health",
+  "title": "Custodium integration",
+  "route": "/staff/admin/custody-health"
+ },
+ {
+  "role": "Admin",
+  "group": "System",
+  "slug": "webhooks",
+  "title": "Webhook inbox & events",
+  "route": "/staff/admin/webhooks"
+ },
+ {
+  "role": "Admin",
+  "group": "System",
+  "slug": "incidents",
+  "title": "Incidents & maintenance",
+  "route": "/staff/admin/incidents"
+ },
+ {
+  "role": "Admin",
+  "group": "System",
+  "slug": "monitoring",
+  "title": "System monitoring",
+  "route": "/staff/admin/monitoring"
+ },
+ {
+  "role": "Admin",
+  "group": "System",
+  "slug": "content",
+  "title": "Announcements & help",
+  "route": "/staff/admin/content"
+ },
+ {
+  "role": "CS",
+  "group": "Workspace",
+  "slug": "cs-login",
+  "title": "Customer support sign in",
+  "route": "/staff/cs/cs-login"
+ },
+ {
+  "role": "CS",
+  "group": "Workspace",
+  "slug": "cs-overview",
+  "title": "Support workspace",
+  "route": "/staff/cs/cs-overview"
+ },
+ {
+  "role": "CS",
+  "group": "Investigation",
+  "slug": "lookup",
+  "title": "Universal lookup",
+  "route": "/staff/cs/lookup"
+ },
+ {
+  "role": "CS",
+  "group": "Investigation",
+  "slug": "cs-user",
+  "title": "Customer overview",
+  "route": "/staff/cs/cs-user"
+ },
+ {
+  "role": "CS",
+  "group": "Investigation",
+  "slug": "cs-deposit",
+  "title": "Deposit investigation",
+  "route": "/staff/cs/cs-deposit"
+ },
+ {
+  "role": "CS",
+  "group": "Investigation",
+  "slug": "cs-withdrawal",
+  "title": "Withdrawal investigation",
+  "route": "/staff/cs/cs-withdrawal"
+ },
+ {
+  "role": "CS",
+  "group": "Investigation",
+  "slug": "cs-order",
+  "title": "Order investigation",
+  "route": "/staff/cs/cs-order"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "cs-queue",
+  "title": "Ticket queue",
+  "route": "/staff/cs/cs-queue"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "cs-ticket",
+  "title": "Case workspace",
+  "route": "/staff/cs/cs-ticket"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "cs-new",
+  "title": "Create support case",
+  "route": "/staff/cs/cs-new"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "escalations",
+  "title": "Escalation queue",
+  "route": "/staff/cs/escalations"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "macros",
+  "title": "Reply templates",
+  "route": "/staff/cs/macros"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "knowledge",
+  "title": "Knowledge base",
+  "route": "/staff/cs/knowledge"
+ },
+ {
+  "role": "CS",
+  "group": "Cases",
+  "slug": "sla",
+  "title": "SLA & performance",
+  "route": "/staff/cs/sla"
+ },
+ {
+  "role": "CS",
+  "group": "Account",
+  "slug": "cs-profile",
+  "title": "Support profile",
+  "route": "/staff/cs/cs-profile"
+ },
+ {
+  "role": "Public",
+  "group": "Strategies",
+  "slug": "copy-trading",
+  "title": "Spot copy trading",
+  "route": "/copy-trading"
+ },
+ {
+  "role": "Public",
+  "group": "Strategies",
+  "slug": "copy-trader",
+  "title": "Lead trader profile",
+  "route": "/copy-trader"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "copy-setup",
+  "title": "Configure copy trading",
+  "route": "/copy-setup"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "copy-portfolio",
+  "title": "My copy portfolio",
+  "route": "/copy-portfolio"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "copy-detail",
+  "title": "Copy subscription detail",
+  "route": "/copy-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "copy-history",
+  "title": "Copy execution history",
+  "route": "/copy-history"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "lead-apply",
+  "title": "Become a lead trader",
+  "route": "/lead-apply"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "lead-dashboard",
+  "title": "Lead trader dashboard",
+  "route": "/lead-dashboard"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "lead-earnings",
+  "title": "Lead earnings",
+  "route": "/lead-earnings"
+ },
+ {
+  "role": "Public",
+  "group": "Strategies",
+  "slug": "dca",
+  "title": "Recurring buys (DCA)",
+  "route": "/dca"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "dca-create",
+  "title": "Create a DCA plan",
+  "route": "/dca-create"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "dca-plans",
+  "title": "My recurring plans",
+  "route": "/dca-plans"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "dca-detail",
+  "title": "DCA plan detail",
+  "route": "/dca-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Strategies",
+  "slug": "dca-history",
+  "title": "DCA execution history",
+  "route": "/dca-history"
+ },
+ {
+  "role": "Public",
+  "group": "Strategies",
+  "slug": "strategy-risk",
+  "title": "Strategy risks & guides",
+  "route": "/strategy-risk"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "help-public",
+  "title": "Help center",
+  "route": "/help-public"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "help-article",
+  "title": "Help article",
+  "route": "/help-article"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "announcement-detail",
+  "title": "Announcement detail",
+  "route": "/announcement-detail"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "about",
+  "title": "About Velix",
+  "route": "/about"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "trust-center",
+  "title": "Trust & security",
+  "route": "/trust-center"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "reserves",
+  "title": "Reserve transparency",
+  "route": "/reserves"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "reserve-inclusion",
+  "title": "Verify reserve inclusion",
+  "route": "/reserve-inclusion"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "referral",
+  "title": "Invite friends",
+  "route": "/referral"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "referral-dashboard",
+  "title": "Referral dashboard",
+  "route": "/referral-dashboard"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "affiliate",
+  "title": "Affiliate program",
+  "route": "/affiliate"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "events",
+  "title": "Events & rewards",
+  "route": "/events"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "event-detail",
+  "title": "Campaign detail",
+  "route": "/event-detail"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "rewards",
+  "title": "My rewards",
+  "route": "/rewards"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "download",
+  "title": "Trade on the go",
+  "route": "/download"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "developer",
+  "title": "Developer center",
+  "route": "/developer"
+ },
+ {
+  "role": "Public",
+  "group": "Discover",
+  "slug": "listing",
+  "title": "Asset listing application",
+  "route": "/listing"
+ },
+ {
+  "role": "Public",
+  "group": "Legal",
+  "slug": "terms",
+  "title": "Terms of service",
+  "route": "/terms"
+ },
+ {
+  "role": "Public",
+  "group": "Legal",
+  "slug": "privacy",
+  "title": "Privacy notice",
+  "route": "/privacy"
+ },
+ {
+  "role": "Public",
+  "group": "Legal",
+  "slug": "risk-disclosure",
+  "title": "Trading risk disclosure",
+  "route": "/risk-disclosure"
+ },
+ {
+  "role": "Trader",
+  "group": "Account",
+  "slug": "account-closure",
+  "title": "Close account",
+  "route": "/account-closure"
+ },
+ {
+  "role": "Admin",
+  "group": "Strategies",
+  "slug": "admin-copy",
+  "title": "Copy trading operations",
+  "route": "/staff/admin/admin-copy"
+ },
+ {
+  "role": "Admin",
+  "group": "Strategies",
+  "slug": "admin-dca",
+  "title": "DCA operations",
+  "route": "/staff/admin/admin-dca"
+ },
+ {
+  "role": "Admin",
+  "group": "Strategies",
+  "slug": "admin-strategy-runs",
+  "title": "Strategy execution audit",
+  "route": "/staff/admin/admin-strategy-runs"
+ },
+ {
+  "role": "Admin",
+  "group": "Operations",
+  "slug": "admin-growth",
+  "title": "Growth & content approvals",
+  "route": "/staff/admin/admin-growth"
+ },
+ {
+  "role": "CS",
+  "group": "Investigation",
+  "slug": "cs-strategy",
+  "title": "Strategy investigation",
+  "route": "/staff/cs/cs-strategy"
+ },
+ {
+  "role": "Public",
+  "group": "Products",
+  "slug": "buy-crypto",
+  "title": "Buy crypto",
+  "route": "/buy-crypto"
+ },
+ {
+  "role": "Public",
+  "group": "Products",
+  "slug": "demo-trading",
+  "title": "Demo trading",
+  "route": "/demo-trading"
+ },
+ {
+  "role": "Public",
+  "group": "Company",
+  "slug": "careers",
+  "title": "Careers",
+  "route": "/careers"
+ },
+ {
+  "role": "Public",
+  "group": "Trust",
+  "slug": "network-status",
+  "title": "Network status",
+  "route": "/network-status"
+ },
+ {
+  "role": "Public",
+  "group": "Trust",
+  "slug": "official-verify",
+  "title": "Official channel verification",
+  "route": "/official-verify"
+ },
+ {
+  "role": "Public",
+  "group": "Support",
+  "slug": "feedback",
+  "title": "Product feedback",
+  "route": "/feedback"
+ },
+ {
+  "role": "Public",
+  "group": "Support",
+  "slug": "support-inquiry",
+  "title": "Submit an inquiry",
+  "route": "/support-inquiry"
+ },
+ {
+  "role": "Public",
+  "group": "Support",
+  "slug": "faq",
+  "title": "Frequently asked questions",
+  "route": "/faq"
+ },
+ {
+  "role": "Public",
+  "group": "Company",
+  "slug": "community",
+  "title": "Community",
+  "route": "/community"
+ }
+]
