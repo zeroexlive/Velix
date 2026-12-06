@@ -1,10 +1,8 @@
-# Treasury design (Phase 3 design only; execution is Phase 5)
+# Treasury design (Phase 3 design; Phase 5 sandbox execution)
 
-No withdrawal, sweep, or payout code executes in Phase 3. The custody
-port exposes `CreateWithdrawal`/`CreateSweep` only as typed Phase 5
-refusals, and withdrawal states exist as types only
-(`internal/custody/port.go`): requested, policy_review, approved,
-signing, broadcast, confirming, completed, failed, rejected, cancelled.
+Phase 5 implemented the sandbox execution of this design; see
+`docs/withdrawals-treasury.md`. Withdrawals/sweeps remain disabled by
+default and gated on operator policy + treasury payout wallets.
 
 ## Design
 

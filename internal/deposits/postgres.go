@@ -253,3 +253,24 @@ func (s *PostgresStore) UpdateCustodyEvent(ctx context.Context, eventID, status,
 	}
 	return err
 }
+
+func (s *PostgresStore) ListAllDeposits(ctx context.Context, limit int) ([]Deposit, error) {
+	if limit <= 0 || limit > 10000 {
+		limit = 1000
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+depCols+` FROM deposits
+		ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Deposit
+	for rows.Next() {
+		d, err := scanDeposit(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

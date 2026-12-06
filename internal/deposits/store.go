@@ -20,6 +20,7 @@ type Store interface {
 	DepositByID(ctx context.Context, id string) (Deposit, error)
 	ListDepositsByUID(ctx context.Context, uid string) ([]Deposit, error)
 	ListWalletIDs(ctx context.Context) ([]string, error)
+	ListAllDeposits(ctx context.Context, limit int) ([]Deposit, error)
 
 	InsertCustodyEvent(ctx context.Context, e CustodyEvent) error
 	PendingCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)

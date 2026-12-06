@@ -156,3 +156,42 @@ func TestSandboxMarketsAndReferenceConfig(t *testing.T) {
 		t.Fatal("sandbox markets outside sandbox must be refused")
 	}
 }
+
+func TestWithdrawalConfigGates(t *testing.T) {
+	cfg, err := Load(func(string) string { return "" })
+	if err != nil || len(cfg.WithdrawalNetworks) != 0 || len(cfg.TreasuryWallets) != 0 {
+		t.Fatalf("withdrawals disabled by default: %+v %v", cfg, err)
+	}
+	custody := map[string]string{
+		"VELIX_CUSTODIUM_BASE_URL":       "https://custodium.sandbox.example",
+		"VELIX_CUSTODIUM_API_KEY_ID":     "key_test",
+		"VELIX_CUSTODIUM_API_SECRET":     "sandbox-secret-0123456789",
+		"VELIX_CUSTODIUM_WEBHOOK_SECRET": "whsec_sandbox_0123456789",
+	}
+	load := func(extra map[string]string) (Config, error) {
+		return Load(func(k string) string {
+			if v, ok := extra[k]; ok {
+				return v
+			}
+			return custody[k]
+		})
+	}
+	// Withdrawal networks without payout wallet refused.
+	if _, err := load(map[string]string{"VELIX_WITHDRAWAL_NETWORKS": "ethereum:ETH"}); err == nil {
+		t.Fatal("withdrawals without treasury wallet must be refused")
+	}
+	// USDT unverified identity refused.
+	if _, err := load(map[string]string{
+		"VELIX_WITHDRAWAL_NETWORKS": "ethereum:USDT",
+		"VELIX_TREASURY_WALLETS":    "ethereum:wal_treasury",
+	}); err == nil {
+		t.Fatal("USDT withdrawals must be refused while identity unverified")
+	}
+	cfg, err = load(map[string]string{
+		"VELIX_WITHDRAWAL_NETWORKS": "ethereum:ETH",
+		"VELIX_TREASURY_WALLETS":    "ethereum:wal_treasury",
+	})
+	if err != nil || len(cfg.WithdrawalNetworks) != 1 || cfg.TreasuryWallets["ethereum"] != "wal_treasury" {
+		t.Fatalf("withdrawal config %+v %v", cfg, err)
+	}
+}

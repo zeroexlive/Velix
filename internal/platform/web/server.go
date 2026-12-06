@@ -23,20 +23,23 @@ import (
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/routes"
 	"github.com/zeroexlive/Velix/internal/trading"
+	"github.com/zeroexlive/Velix/internal/withdrawals"
 )
 
 type Server struct {
-	cfg          config.Config
-	log          *slog.Logger
-	mux          *http.ServeMux
-	auth         *auth.Service
-	ledger       *ledger.Service
-	deposits     *deposits.Service
-	trading      *trading.Service
-	reference    *trading.ReferenceClient
-	orderLimiter *auth.Limiter
-	storeKind    string // "postgres" | "memory_dev_only"
-	metrics      *metrics
+	cfg               config.Config
+	log               *slog.Logger
+	mux               *http.ServeMux
+	auth              *auth.Service
+	ledger            *ledger.Service
+	deposits          *deposits.Service
+	trading           *trading.Service
+	reference         *trading.ReferenceClient
+	withdrawals       *withdrawals.Service
+	orderLimiter      *auth.Limiter
+	withdrawalLimiter *auth.Limiter
+	storeKind         string // "postgres" | "memory_dev_only"
+	metrics           *metrics
 }
 
 // New builds a server with an in-memory auth store (sandbox dev/tests).
@@ -65,13 +68,25 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
 }
 
+// NewWithWithdrawals is the full Phase 5 constructor.
+func NewWithWithdrawals(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service) *Server {
+	s := NewWithTrading(cfg, log, svc, storeKind, led, dep, trd, ref)
+	s.withdrawals = wd
+	return s
+}
+
 func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
+	wd := withdrawals.NewService(withdrawals.NewMemoryStore(), led, dep.Custody,
+		dep.Store, cfg.WithdrawalNetworks, cfg.TreasuryWallets,
+		cfg.CustodiumWebhookKey, string(cfg.Env))
 	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep,
-		trading: trd, reference: ref, orderLimiter: auth.NewLimiter(60, time.Minute, nil),
-		storeKind: storeKind, metrics: newMetrics()}
+		trading: trd, reference: ref, withdrawals: wd,
+		orderLimiter:      auth.NewLimiter(60, time.Minute, nil),
+		withdrawalLimiter: auth.NewLimiter(10, time.Minute, nil),
+		storeKind:         storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
@@ -81,6 +96,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerLedgerRoutes()
 	s.registerDepositRoutes()
 	s.registerTradingRoutes()
+	s.registerWithdrawalRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
 }
@@ -238,6 +254,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	if len(s.cfg.SandboxMarkets) > 0 {
 		matchingState = "enabled_sandbox"
 	}
+	withdrawalsState := "disabled"
+	if len(s.cfg.WithdrawalNetworks) > 0 {
+		withdrawalsState = "enabled_sandbox"
+	}
 	custodyState := "not_configured"
 	if s.cfg.CustodyEnabled {
 		custodyState = "configured_sandbox"
@@ -255,6 +275,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
 			"custody": custodyState, "ledger": "foundation",
 			"matching": matchingState, "database": dbState,
+			"withdrawals": withdrawalsState,
 		},
 	})
 }

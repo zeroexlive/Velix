@@ -98,9 +98,15 @@ func (s *Server) handleGetDeposit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
+	networks := s.deposits.NetworkStatuses(r.Context())
+	for i := range networks {
+		if s.withdrawals != nil && s.withdrawals.EnabledVariant(networks[i].Network, networks[i].AssetID) {
+			networks[i].WithdrawalStatus = "enabled_sandbox"
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"networks": s.deposits.NetworkStatuses(r.Context()),
-		"note":     "unknown is never healthy; withdrawals unavailable in Phase 3",
+		"networks": networks,
+		"note":     "unknown is never healthy; withdrawals disabled unless enabled_sandbox",
 	})
 }
 
@@ -112,9 +118,17 @@ func (s *Server) handleCustodiumWebhook(w http.ResponseWriter, r *http.Request) 
 		writeError(w, idFrom(r), http.StatusRequestEntityTooLarge, "validation_failed", "webhook body too large")
 		return
 	}
-	status, err := s.deposits.ReceiveWebhook(r.Context(),
-		r.Header.Get("X-WaaS-Event-Id"), r.Header.Get("X-WaaS-Event-Type"),
-		r.Header.Get("WaaS-Signature"), body)
+	eventType := r.Header.Get("X-WaaS-Event-Type")
+	var status string
+	if strings.HasPrefix(eventType, "withdrawal.") || strings.HasPrefix(eventType, "sweep.") {
+		status, err = s.withdrawals.ReceiveWebhook(r.Context(),
+			r.Header.Get("X-WaaS-Event-Id"), eventType,
+			r.Header.Get("WaaS-Signature"), body)
+	} else {
+		status, err = s.deposits.ReceiveWebhook(r.Context(),
+			r.Header.Get("X-WaaS-Event-Id"), eventType,
+			r.Header.Get("WaaS-Signature"), body)
+	}
 	if err != nil {
 		if errors.Is(err, ledger.ErrInboxAltered) {
 			writeError(w, idFrom(r), http.StatusConflict, "event_quarantined",

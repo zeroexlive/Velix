@@ -246,6 +246,64 @@ Failed / unrun (honest):
 - Live Ourbit NOT called (local double only). No benchmark claimed.
 - WebSocket not implemented (SSE/polling instead). Nothing pushed.
 
+Update: Phase 4 was pushed 2026-12-07 as 27 text files to remote `main`
+`4ba6611f` (`trade.webp` + `ci.yml` remain local-only). Screenshots were
+captured with vanilla Chrome Headless Shell (outside repo,
+`~/workspace/your_files/velix-phase4/`) and sent to Lucas.
+
+## Phase 5 — 2026-12-07 (local only, not pushed)
+
+Delivered: `internal/withdrawals` (disabled by default; enabling needs
+`VELIX_WITHDRAWAL_NETWORKS` + treasury payout wallets + Custodium, USDT
+refused while identity unverified; address book with 24h cooling,
+per-network address format validation, exact gross/fee/net, min/max +
+daily velocity, freeze flags, hold at request, maker-checker review
+(finance.payout.review -> finance.payout.approve, step-up), bound-intent
+dispatch with stable idempotency key, ambiguous -> unknown with hold
+kept, polling + webhook canonical re-fetch, exactly-once settlement
+(Dr hold / Cr custody net / Cr fee) and release, cancel/reject only
+pre-dispatch, audit trail), custody port/client/double payout surface
+(withdrawals/sweeps/balances, timeout-after-accept + reject injection,
+sweep destination rejection), treasury hot/cold policy + sweep jobs
+(no destination field anywhere) + gas status unknown read-only,
+three-way reconciliation (ledger vs custody-reported vs records,
+unknown fail-closed, severity, daily snapshots, no auto-adjustment),
+migration `0006_withdrawals.sql` + PG/memory stores, HTTP customer/
+staff/CS-redacted APIs + OpenAPI v0.6.0, trader withdrawal panel + admin
+finance panel (13 new strings x 9 locales, unreviewed),
+`docs/withdrawals-treasury.md`. Custodium pinned read-only at
+`a0899039af6e3ed7ddedf023c84d37cb36207b59` (deployed revision unproven).
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages);
+  `go test -race ./internal/withdrawals/ ./internal/ledger/` pass.
+- Gate tests vs contract double: hold/dispatch/complete exact balances
+  + fee, duplicate request replay/conflict, maker-checker (maker cannot
+  approve, CS denied), allowlist cooling, velocity, freeze,
+  timeout-after-accept -> unknown, no double-pay (one upstream record),
+  webhook duplicate settle exactly once, dispatch 422 release exactly
+  once, reconciliation ok/break-high/unknown fail-closed, sweep job +
+  CS denial, HTTP deny matrix (anon 401, step-up/unverified gates,
+  disabled 409, CS denied finance, sweep destination 422).
+- Frontend `npm run build` passes. Built API smoke (default config):
+  readyz withdrawals=disabled trade_ready=false; network-status
+  withdrawal unavailable; anon withdrawals 401.
+- Screenshots via vanilla Chrome Headless Shell outside repo in
+  `~/workspace/your_files/velix-phase5/` (trader/admin/support 1440,
+  trader mobile, full-height, withdrawal + finance panel crops),
+  visually inspected: withdrawals disabled, empty history/address
+  book, finance sign-in required. No fake data.
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG withdrawal tests
+  skip without VELIX_TEST_DATABASE_URL, CI-wired). GitHub CI not run.
+- Live Custodium / funded testnet NOT run or authorized; pack Phase 5
+  gate (funded custody end-to-end, pooled-funding proof) NOT met.
+- Address checksum validation, memo enforcement, network fee
+  estimation and gas expense journals not implemented (flat sandbox
+  fees disclosed). Nothing pushed for Phase 5.
+
 ## Next
-Phase 5: withdrawals/treasury/reconciliation. Push of Phase 4 awaits Lucas
-(`trade.webp` + `ci.yml` remain local-only).
+Phase 6: trader full UI, private API, WebSocket, reports/security,
+notifications. Push of Phase 5 awaits Lucas (`trade.webp` + `ci.yml`
+remain local-only).

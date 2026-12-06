@@ -70,17 +70,10 @@ func (s *Server) handleTrialBalance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReconciliation(w http.ResponseWriter, r *http.Request) {
-	// No external custody totals exist in Phase 2: status is honestly
-	// "unknown" (fail-closed), never "ok".
-	rows, err := s.ledger.Reconciliation(r.Context(), nil)
-	if err != nil {
-		s.ledgerError(w, r, err)
-		return
-	}
-	if rows == nil {
-		rows = []ledger.ReconciliationRow{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"reconciliation": rows})
+	// Phase 5 three-way reconciliation (ledger vs custody-reported vs
+	// deposit/withdrawal records); unknown is fail-closed, never "ok"
+	// without custody totals.
+	s.handleReconThreeWay(w, r)
 }
 
 func (s *Server) handleJournal(w http.ResponseWriter, r *http.Request) {

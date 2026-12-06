@@ -1,12 +1,14 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 4)
-  version: 0.5.0
+  title: Velix API (Phase 5)
+  version: 0.6.0
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
     config; local book/trades/candles only; Ourbit reference price/klines
-    only when enabled; no live Custodium/testnet funds, no withdrawals;
+    only when enabled; Phase 5 withdrawals/treasury/reconciliation
+    disabled by default, sandbox/contract-double only; no live
+    Custodium/testnet funds;
     readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
@@ -75,7 +77,7 @@ paths:
   /staff/v1/admin/finance/trial-balance:
     get: { summary: Trial balance per asset (finance.read; CS denied), responses: { '200': { description: Rows }, '403': { description: Forbidden } } }
   /staff/v1/admin/finance/reconciliation:
-    get: { summary: Reconciliation snapshot (unknown without external custody totals), responses: { '200': { description: Rows } } }
+    get: { summary: Three-way reconciliation (ledger vs custody-reported vs records; unknown fail-closed), responses: { '200': { description: Rows } } }
   /staff/v1/admin/finance/journals/{id}:
     get: { summary: Journal lookup (finance.read), responses: { '200': { description: Journal }, '404': { description: Not found } } }
   /staff/v1/admin/finance/adjustments:
@@ -124,3 +126,43 @@ paths:
     get: { summary: Own trades/fills (?symbol=), responses: { '200': { description: Trades } } }
   /staff/v1/admin/markets/{symbol}/orders:
     get: { summary: Staff market orders read (finance.read or market.list; CS denied), responses: { '200': { description: Orders }, '403': { description: Forbidden } } }
+  /api/v1/wallet/withdrawal-quote:
+    post: { summary: Withdrawal fee/net quote (409 when disabled), responses: { '200': { description: Quote }, '409': { description: Withdrawals disabled } } }
+  /api/v1/wallet/withdrawals:
+    post: { summary: Request own withdrawal (verified + step-up, allowlist cooling, hold at request, idempotency_key), responses: { '201': { description: Withdrawal held/under_review }, '200': { description: Replayed }, '403': { description: Unverified/step-up/frozen }, '409': { description: Disabled or idempotency clash }, '422': { description: Policy/insufficient funds } } }
+    get: { summary: List own withdrawals, responses: { '200': { description: Withdrawals } } }
+  /api/v1/wallet/withdrawals/{id}:
+    get: { summary: Own withdrawal detail, responses: { '200': { description: Withdrawal }, '404': { description: Not found } } }
+  /api/v1/wallet/withdrawals/{id}/cancel:
+    post: { summary: Cancel own withdrawal before dispatch (step-up), responses: { '200': { description: Cancelled, hold released }, '409': { description: Already dispatched/unknown } } }
+  /api/v1/wallet/address-book:
+    get: { summary: Own address book, responses: { '200': { description: Entries } } }
+    post: { summary: Add allowlisted destination (verified + step-up, 24h cooling), responses: { '201': { description: Entry with usable_at } } }
+  /api/v1/wallet/address-book/{id}:
+    delete: { summary: Remove own address-book entry (step-up), responses: { '200': { description: Deleted } } }
+  /staff/v1/admin/finance/withdrawals:
+    get: { summary: Staff withdrawals list/queue (?status=, finance.read; CS denied), responses: { '200': { description: Withdrawals }, '403': { description: Forbidden } } }
+  /staff/v1/admin/finance/withdrawals/{id}:
+    get: { summary: Staff withdrawal detail + audit trail (finance.read), responses: { '200': { description: Withdrawal + audit } } }
+  /staff/v1/admin/finance/withdrawals/{id}/review:
+    post: { summary: Maker review (finance.payout.review + step-up), responses: { '200': { description: Reviewed } } }
+  /staff/v1/admin/finance/withdrawals/{id}/approve:
+    post: { summary: Checker approval (finance.payout.approve + step-up, maker != approver), responses: { '200': { description: Approved } } }
+  /staff/v1/admin/finance/withdrawals/{id}/reject:
+    post: { summary: Reject + release hold (finance.payout.approve + step-up, reason required), responses: { '200': { description: Rejected } } }
+  /staff/v1/admin/finance/withdrawals/{id}/dispatch:
+    post: { summary: Dispatch bound intent to Custodium sandbox (finance.payout.approve + step-up; ambiguous = unknown), responses: { '200': { description: Withdrawal state } } }
+  /staff/v1/admin/finance/withdrawals/{id}/poll:
+    post: { summary: Poll canonical custody state (finance.read), responses: { '200': { description: Withdrawal state } } }
+  /staff/v1/admin/finance/reconciliation/snapshot:
+    post: { summary: Store daily reconciliation snapshot (finance.read + step-up), responses: { '201': { description: Snapshot } } }
+  /staff/v1/admin/treasury:
+    get: { summary: Treasury policy/hot share/alerts (treasury.read; unknown fail-closed), responses: { '200': { description: Treasury status } } }
+  /staff/v1/admin/treasury/sweeps:
+    get: { summary: Sweep jobs (treasury.read), responses: { '200': { description: Sweeps } } }
+    post: { summary: Create sweep job, no destination allowed (finance.payout.review + step-up), responses: { '201': { description: Sweep job }, '422': { description: destination_not_allowed } } }
+  /staff/v1/admin/users/{uid}/withdrawal-freeze:
+    post: { summary: Freeze account withdrawals (admin.user.restrict.approve + step-up), responses: { '200': { description: Frozen } } }
+    delete: { summary: Clear withdrawal freeze (step-up), responses: { '200': { description: Unfrozen } } }
+  /staff/v1/cs/withdrawals/{id}:
+    get: { summary: CS redacted withdrawal read (no actions), responses: { '200': { description: Redacted withdrawal }, '403': { description: Forbidden } } }

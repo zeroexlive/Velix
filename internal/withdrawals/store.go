@@ -1,0 +1,58 @@
+package withdrawals
+
+import (
+	"context"
+	"time"
+)
+
+// Store is the withdrawals/treasury persistence port (memory +
+// PostgreSQL, same semantics).
+type Store interface {
+	Ping(ctx context.Context) error
+
+	CreateWithdrawal(ctx context.Context, w Withdrawal) error
+	UpdateWithdrawal(ctx context.Context, w Withdrawal) error
+	WithdrawalByID(ctx context.Context, id string) (Withdrawal, error)
+	WithdrawalByIdempotencyKey(ctx context.Context, uid, key string) (Withdrawal, error)
+	WithdrawalByCustodyID(ctx context.Context, custodyID string) (Withdrawal, error)
+	WithdrawalByExternalRef(ctx context.Context, ref string) (Withdrawal, error)
+	ListWithdrawalsByUID(ctx context.Context, uid string) ([]Withdrawal, error)
+	ListWithdrawalsByStatus(ctx context.Context, statuses []Status, limit int) ([]Withdrawal, error)
+	ListAllWithdrawals(ctx context.Context, limit int) ([]Withdrawal, error)
+
+	CreateAddressBookEntry(ctx context.Context, e AddressBookEntry) error
+	ListAddressBook(ctx context.Context, uid string) ([]AddressBookEntry, error)
+	DeleteAddressBookEntry(ctx context.Context, uid, id string) error
+	AddressBookLookup(ctx context.Context, uid, network, assetID, address string) (AddressBookEntry, error)
+
+	SetFreeze(ctx context.Context, f Freeze) error
+	ClearFreeze(ctx context.Context, uid string) error
+	FreezeFor(ctx context.Context, uid string) (Freeze, error)
+
+	AppendAudit(ctx context.Context, e AuditEvent) error
+	ListAudit(ctx context.Context, targetID string, limit int) ([]AuditEvent, error)
+
+	CreateSweepJob(ctx context.Context, j SweepJob) error
+	UpdateSweepJob(ctx context.Context, j SweepJob) error
+	SweepJobByID(ctx context.Context, id string) (SweepJob, error)
+	ListSweepJobs(ctx context.Context, limit int) ([]SweepJob, error)
+
+	SaveReconSnapshot(ctx context.Context, s ReconSnapshot) error
+	LatestReconSnapshot(ctx context.Context) (ReconSnapshot, error)
+	ListReconSnapshots(ctx context.Context, limit int) ([]ReconSnapshot, error)
+
+	// Custody webhook event linkage (shared custody_events table).
+	InsertCustodyEvent(ctx context.Context, eventID, eventType string, body []byte, now time.Time) error
+	PendingCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)
+	UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error
+}
+
+type CustodyEvent struct {
+	EventID   string
+	EventType string
+	Status    string
+	Detail    string
+	Body      []byte
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}

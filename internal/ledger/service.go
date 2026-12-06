@@ -978,3 +978,61 @@ func (s *Service) HoldByID(ctx context.Context, holdID string) (Hold, error) {
 	})
 	return hold, err
 }
+
+// SettleWithdrawal posts the confirmed-payout journal for a withdrawal
+// hold in one balanced transaction: Dr user hold (gross), Cr custody
+// asset control (net paid out on chain), Cr fee income (explicit user
+// fee). The hold record is consumed exactly; replay by idempotency key
+// never double-settles. Service principal only (withdrawal worker, after
+// canonical upstream completion is verified — never on timeout).
+func (s *Service) SettleWithdrawal(ctx context.Context, actor identity.Principal, holdID string, gross, fee Amount, key string) (Journal, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateAmount(gross); err != nil {
+		return Journal{}, false, err
+	}
+	if fee.Sign() < 0 || fee.Cmp(gross) >= 0 {
+		return Journal{}, false, fmt.Errorf("%w: withdrawal fee must be >=0 and < gross", ErrValidation)
+	}
+	var hold Hold
+	if err := s.Store.WithTx(ctx, func(tx Tx) error {
+		var err error
+		hold, err = tx.HoldByID(ctx, holdID)
+		return err
+	}); err != nil {
+		return Journal{}, false, err
+	}
+	lines := []Line{
+		{Account: UserHold(hold.OwnerUID, hold.AssetID), Side: Debit, Amount: gross},
+		{Account: CustodyAsset(hold.AssetID), Side: Credit, Amount: gross.Sub(fee)},
+	}
+	if fee.Sign() > 0 {
+		lines = append(lines, Line{Account: FeeIncome(hold.AssetID), Side: Credit, Amount: fee})
+	}
+	return s.post(ctx, postRequest{
+		operation: "withdrawal_settle", key: key, actorID: actor.ID,
+		hash:  payloadHash("withdrawal_settle", holdID, gross.String(), fee.String()),
+		lines: lines,
+		mutate: func(ctx context.Context, tx Tx, journalID string) error {
+			cur, err := tx.HoldByID(ctx, holdID)
+			if err != nil {
+				return err
+			}
+			if cur.Status == HoldReleased || cur.Status == HoldConsumed {
+				return ErrHoldState
+			}
+			if gross.Cmp(cur.Remaining) > 0 {
+				return fmt.Errorf("%w: settle exceeds remaining hold", ErrHoldState)
+			}
+			cur.Remaining = cur.Remaining.Sub(gross)
+			cur.UpdatedAt = s.Now()
+			if cur.Remaining.IsZero() {
+				cur.Status = HoldConsumed
+			} else {
+				cur.Status = HoldPartial
+			}
+			return tx.UpdateHold(ctx, cur)
+		},
+	})
+}

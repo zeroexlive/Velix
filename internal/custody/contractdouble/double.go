@@ -33,7 +33,19 @@ type Double struct {
 	assets       []custody.AssetInfo
 	healthDown   bool
 	failNextGETs int
-	Requests     []string // method + path, for assertions (no secrets)
+	// Phase 5 payout fixtures.
+	withdrawals   map[string]custody.Withdrawal // custody id
+	wdByIdem      map[string]string             // idempotency key -> custody id
+	wdSeq         int
+	wdNextStatus  string // status assigned to next created withdrawal
+	wdTimeoutNext bool   // accept then drop response (ambiguous dispatch)
+	wdRejectNext  bool   // 422 pre-broadcast rejection
+	sweeps        map[string]custody.Sweep
+	swByIdem      map[string]string
+	swSeq         int
+	balances      map[string][]custody.WalletBalance // wallet id
+	WithdrawCalls int                                // POST /withdrawals count (double-pay assertions)
+	Requests      []string                           // method + path, for assertions (no secrets)
 }
 
 func New(apiKeyID, apiSecret, webhookSecret string) *Double {
@@ -42,7 +54,10 @@ func New(apiKeyID, apiSecret, webhookSecret string) *Double {
 		Now:         func() time.Time { return time.Now().UTC() },
 		provisioned: map[string]bool{}, wallets: map[string]custody.Wallet{},
 		byUID: map[string]string{}, addresses: map[string]custody.Address{},
-		deposits: map[string][]custody.Deposit{},
+		deposits:    map[string][]custody.Deposit{},
+		withdrawals: map[string]custody.Withdrawal{}, wdByIdem: map[string]string{},
+		sweeps: map[string]custody.Sweep{}, swByIdem: map[string]string{},
+		balances: map[string][]custody.WalletBalance{},
 	}
 }
 
@@ -126,6 +141,12 @@ func (d *Double) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/wallets/{id}/deposits", d.auth(d.listDeposits))
 	mux.HandleFunc("GET /api/v1/transactions/lookup", d.auth(d.lookup))
 	mux.HandleFunc("GET /api/v1/assets", d.auth(d.listAssets))
+	mux.HandleFunc("POST /api/v1/withdrawals", d.auth(d.createWithdrawal))
+	mux.HandleFunc("GET /api/v1/withdrawals", d.auth(d.listWithdrawals))
+	mux.HandleFunc("GET /api/v1/withdrawals/{id}", d.auth(d.getWithdrawal))
+	mux.HandleFunc("POST /api/v1/sweeps", d.auth(d.createSweep))
+	mux.HandleFunc("GET /api/v1/sweeps/{id}", d.auth(d.getSweep))
+	mux.HandleFunc("GET /api/v1/wallets/{id}/balances", d.auth(d.walletBalances))
 	return mux
 }
 
@@ -288,4 +309,224 @@ func (d *Double) listAssets(w http.ResponseWriter, r *http.Request, _ []byte) {
 		items = []custody.AssetInfo{}
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": len(items)})
+}
+
+// --- Phase 5 payout fixtures ---
+
+// SetNextWithdrawalStatus sets the status the next created withdrawal
+// carries (default "approved", i.e. accepted for signing upstream).
+func (d *Double) SetNextWithdrawalStatus(status string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.wdNextStatus = status
+}
+
+// TimeoutAfterAcceptNext makes the next withdrawal POST record the
+// withdrawal upstream, then drop the connection without a response:
+// the classic ambiguous dispatch. The record remains findable by
+// external_reference / idempotency replay.
+func (d *Double) TimeoutAfterAcceptNext() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.wdTimeoutNext = true
+}
+
+// RejectNextWithdrawal makes the next withdrawal POST fail 422
+// (authoritative pre-broadcast rejection; nothing recorded).
+func (d *Double) RejectNextWithdrawal() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.wdRejectNext = true
+}
+
+// SetWithdrawalStatus transitions a recorded withdrawal (polling/webhook
+// fixture: signing -> broadcast -> completed/failed).
+func (d *Double) SetWithdrawalStatus(id, status, txHash string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if wd, ok := d.withdrawals[id]; ok {
+		wd.Status = status
+		if txHash != "" {
+			wd.ChainTxHash = txHash
+		}
+		d.withdrawals[id] = wd
+	}
+}
+
+// WithdrawalCount reports distinct recorded withdrawals.
+func (d *Double) WithdrawalCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.withdrawals)
+}
+
+// SetWalletBalances sets custody-reported balances for a wallet.
+func (d *Double) SetWalletBalances(walletID string, balances []custody.WalletBalance) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.balances[walletID] = balances
+}
+
+func (d *Double) createWithdrawal(w http.ResponseWriter, r *http.Request, body []byte) {
+	var in struct {
+		WalletID           string `json:"wallet_id"`
+		Network            string `json:"network"`
+		AssetID            string `json:"asset_id"`
+		DestinationAddress string `json:"destination_address"`
+		Amount             string `json:"amount"`
+		ExternalReference  string `json:"external_reference"`
+	}
+	idem := r.Header.Get("Idempotency-Key")
+	if json.Unmarshal(body, &in) != nil || in.WalletID == "" || in.AssetID == "" ||
+		in.DestinationAddress == "" || in.Amount == "" || idem == "" {
+		writeJSON(w, 422, map[string]any{"detail": "wallet_id, asset_id, destination_address, amount and Idempotency-Key required"})
+		return
+	}
+	d.mu.Lock()
+	d.WithdrawCalls++
+	if existingID, ok := d.wdByIdem[idem]; ok {
+		existing := d.withdrawals[existingID]
+		d.mu.Unlock()
+		if existing.DestinationAddress != in.DestinationAddress ||
+			existing.AmountAtomic != in.Amount || existing.WalletID != in.WalletID {
+			writeJSON(w, 409, map[string]any{"detail": "idempotency_conflict"})
+			return
+		}
+		writeJSON(w, 201, existing) // replay: no duplicate payout
+		return
+	}
+	if d.wdRejectNext {
+		d.wdRejectNext = false
+		d.mu.Unlock()
+		writeJSON(w, 422, map[string]any{"detail": "destination rejected by policy"})
+		return
+	}
+	d.wdSeq++
+	status := d.wdNextStatus
+	if status == "" {
+		status = "approved"
+	}
+	d.wdNextStatus = ""
+	symbol := ""
+	for _, a := range d.assets {
+		if a.ID == in.AssetID {
+			symbol = a.Symbol
+		}
+	}
+	wd := custody.Withdrawal{
+		ID: fmt.Sprintf("cwd_%d", d.wdSeq), WalletID: in.WalletID,
+		Network: in.Network, AssetSymbol: symbol, AssetID: in.AssetID,
+		DestinationAddress: in.DestinationAddress, AmountAtomic: in.Amount,
+		Status: status, ExternalReference: in.ExternalReference,
+		CreatedAt: d.Now().Format(time.RFC3339),
+	}
+	d.withdrawals[wd.ID] = wd
+	d.wdByIdem[idem] = wd.ID
+	timeout := d.wdTimeoutNext
+	d.wdTimeoutNext = false
+	d.mu.Unlock()
+	if timeout {
+		// Accepted upstream, response lost mid-body: write a partial
+		// response then close, so the client cannot transparently retry.
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, buf, err := hj.Hijack(); err == nil {
+				_, _ = buf.WriteString("HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"id\":\"")
+				_ = buf.Flush()
+				_ = conn.Close()
+				return
+			}
+		}
+		writeJSON(w, 503, map[string]any{"detail": "response lost after accept"})
+		return
+	}
+	writeJSON(w, 201, wd)
+}
+
+func (d *Double) listWithdrawals(w http.ResponseWriter, r *http.Request, _ []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]custody.Withdrawal, 0, len(d.withdrawals))
+	for _, wd := range d.withdrawals {
+		out = append(out, wd)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	writeJSON(w, 200, out)
+}
+
+func (d *Double) getWithdrawal(w http.ResponseWriter, r *http.Request, _ []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	wd, ok := d.withdrawals[r.PathValue("id")]
+	if !ok {
+		writeJSON(w, 404, map[string]any{"detail": "withdrawal not found"})
+		return
+	}
+	writeJSON(w, 200, wd)
+}
+
+func (d *Double) createSweep(w http.ResponseWriter, r *http.Request, body []byte) {
+	var raw map[string]any
+	if json.Unmarshal(body, &raw) != nil {
+		writeJSON(w, 422, map[string]any{"detail": "invalid body"})
+		return
+	}
+	// Resolver discipline: any destination field is rejected, exactly
+	// like Custodium (422 destination_not_allowed).
+	for _, field := range []string{"destination_address", "destination_endpoint_url", "destination"} {
+		if _, present := raw[field]; present {
+			writeJSON(w, 422, map[string]any{"detail": "destination_not_allowed"})
+			return
+		}
+	}
+	walletID, _ := raw["wallet_id"].(string)
+	network, _ := raw["network"].(string)
+	assetID, _ := raw["asset_id"].(string)
+	extRef, _ := raw["external_reference"].(string)
+	idem := r.Header.Get("Idempotency-Key")
+	if walletID == "" || assetID == "" || idem == "" {
+		writeJSON(w, 422, map[string]any{"detail": "wallet_id, asset_id and Idempotency-Key required"})
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if existingID, ok := d.swByIdem[idem]; ok {
+		writeJSON(w, 201, d.sweeps[existingID])
+		return
+	}
+	d.swSeq++
+	symbol := ""
+	for _, a := range d.assets {
+		if a.ID == assetID {
+			symbol = a.Symbol
+		}
+	}
+	sw := custody.Sweep{
+		ID: fmt.Sprintf("csw_%d", d.swSeq), WalletID: walletID, Network: network,
+		AssetSymbol: symbol, Status: "pending", ExternalReference: extRef,
+		CreatedAt: d.Now().Format(time.RFC3339),
+	}
+	d.sweeps[sw.ID] = sw
+	d.swByIdem[idem] = sw.ID
+	writeJSON(w, 201, sw)
+}
+
+func (d *Double) getSweep(w http.ResponseWriter, r *http.Request, _ []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sw, ok := d.sweeps[r.PathValue("id")]
+	if !ok {
+		writeJSON(w, 404, map[string]any{"detail": "sweep not found"})
+		return
+	}
+	writeJSON(w, 200, sw)
+}
+
+func (d *Double) walletBalances(w http.ResponseWriter, r *http.Request, _ []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	items := d.balances[r.PathValue("id")]
+	if items == nil {
+		items = []custody.WalletBalance{}
+	}
+	writeJSON(w, 200, map[string]any{"wallet_id": r.PathValue("id"), "items": items, "total": len(items)})
 }

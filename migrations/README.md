@@ -22,6 +22,9 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
 
 - `0005_trading.sql` — markets registry (ETH/USDT, SOL/USDT disabled),
   engine writers/commands/snapshots, orders, trades, market-data events.
+- `0006_withdrawals.sql` — withdrawals (bound intent, hold/journal FKs,
+  gross=fee+net check), address book with cooling, freezes, audit,
+  sweep jobs (no destination column), reconciliation snapshots.
 
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +

@@ -44,6 +44,10 @@ type Config struct {
 	CustodiumAPISecret  string
 	CustodiumWebhookKey string
 	DepositNetworks     []string // operator policy "network:ASSET"; empty = deposits disabled
+	// Phase 5 withdrawals/treasury. Disabled unless networks AND payout
+	// wallets are configured (Custodium required).
+	WithdrawalNetworks []string          // "network:ASSET"; empty = withdrawals disabled
+	TreasuryWallets    map[string]string // network -> Custodium payout wallet id
 	// Phase 4 trading. Markets are disabled unless explicitly listed for
 	// sandbox; Ourbit reference is off unless explicitly enabled.
 	SandboxMarkets  []string
@@ -174,6 +178,55 @@ func Load(getenv func(string) string) (Config, error) {
 				return Config{}, fmt.Errorf("config: VELIX_DEPOSIT_NETWORKS unknown variant %q", item)
 			}
 			cfg.DepositNetworks = append(cfg.DepositNetworks, network+":"+asset)
+		}
+	}
+	if v := strings.TrimSpace(getenv("VELIX_WITHDRAWAL_NETWORKS")); v != "" {
+		if !cfg.CustodyEnabled {
+			return Config{}, errors.New("config: VELIX_WITHDRAWAL_NETWORKS requires Custodium configured")
+		}
+		for _, item := range strings.Split(v, ",") {
+			item = strings.TrimSpace(item)
+			network, asset, ok := strings.Cut(item, ":")
+			if !ok || network == "" || asset == "" {
+				return Config{}, fmt.Errorf("config: VELIX_WITHDRAWAL_NETWORKS entry %q must be network:ASSET", item)
+			}
+			network, asset = strings.ToLower(network), strings.ToUpper(asset)
+			variant, ok := assets.LookupVariant(network, asset)
+			if !ok {
+				return Config{}, fmt.Errorf("config: VELIX_WITHDRAWAL_NETWORKS unknown variant %q", item)
+			}
+			if err := assets.EnableCheck(variant); err != nil {
+				return Config{}, fmt.Errorf("config: VELIX_WITHDRAWAL_NETWORKS %q refused: %v", item, err)
+			}
+			cfg.WithdrawalNetworks = append(cfg.WithdrawalNetworks, network+":"+asset)
+		}
+	}
+	if v := strings.TrimSpace(getenv("VELIX_TREASURY_WALLETS")); v != "" {
+		if !cfg.CustodyEnabled {
+			return Config{}, errors.New("config: VELIX_TREASURY_WALLETS requires Custodium configured")
+		}
+		cfg.TreasuryWallets = map[string]string{}
+		for _, item := range strings.Split(v, ",") {
+			network, wallet, ok := strings.Cut(strings.TrimSpace(item), ":")
+			network = strings.ToLower(strings.TrimSpace(network))
+			wallet = strings.TrimSpace(wallet)
+			if !ok || network == "" || wallet == "" || strings.Contains(wallet, "@") {
+				return Config{}, fmt.Errorf("config: VELIX_TREASURY_WALLETS entry %q must be network:wallet_id", item)
+			}
+			switch network {
+			case "ethereum", "bsc", "tron", "solana", "ton":
+			default:
+				return Config{}, fmt.Errorf("config: VELIX_TREASURY_WALLETS unknown network %q", network)
+			}
+			cfg.TreasuryWallets[network] = wallet
+		}
+	}
+	if len(cfg.WithdrawalNetworks) > 0 {
+		for _, item := range cfg.WithdrawalNetworks {
+			network, _, _ := strings.Cut(item, ":")
+			if cfg.TreasuryWallets[network] == "" {
+				return Config{}, fmt.Errorf("config: withdrawals on %s require a treasury payout wallet (VELIX_TREASURY_WALLETS)", network)
+			}
 		}
 	}
 	if v := strings.TrimSpace(getenv("VELIX_SANDBOX_MARKETS")); v != "" {

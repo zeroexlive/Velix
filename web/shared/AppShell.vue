@@ -6,9 +6,12 @@ import logoUrl from './assets/velix-logo.svg'
 import tradeArt from './assets/trade.webp'
 import AuthPanel from './AuthPanel.vue'
 import SpotPanel from './SpotPanel.vue'
+import WithdrawalPanel from './WithdrawalPanel.vue'
+import FinancePanel from './FinancePanel.vue'
 
-// Shell: navigation chrome, locale/RTL switching, auth, and (trader only)
-// the Phase 4 spot panel wired to real APIs. Markets are disabled by
+// Shell: navigation chrome, locale/RTL switching, auth, trader spot +
+// withdrawal panels and the admin finance panel, wired to real APIs.
+// Markets/withdrawals are disabled by
 // default; no fake balances/prices/liquidity are ever shown.
 const props = defineProps<{ workspace: 'trader' | 'admin' | 'support' }>()
 
@@ -72,6 +75,8 @@ watchEffect(() => {
         />
       </div>
     </main>
-    <SpotPanel v-if="props.workspace === 'trader'" :t="t" class="mb-10" />
+    <SpotPanel v-if="props.workspace === 'trader'" :t="t" class="mb-6" />
+    <WithdrawalPanel v-if="props.workspace === 'trader'" :t="t" class="mb-10" />
+    <FinancePanel v-if="props.workspace === 'admin'" :t="t" class="mb-10" />
   </div>
 </template>

@@ -95,6 +95,13 @@ func (c *Client) recordResult(ok bool) {
 // do performs one signed request. pathWithQuery must be the exact escaped
 // path+query the server receives (Django get_full_path equivalent).
 func (c *Client) do(ctx context.Context, method, pathWithQuery string, body []byte) (int, []byte, error) {
+	return c.doH(ctx, method, pathWithQuery, body, nil)
+}
+
+// doH is do with extra non-signed headers (e.g. Idempotency-Key, which
+// Custodium requires on money-creation endpoints; it is not part of the
+// HMAC canonical string).
+func (c *Client) doH(ctx context.Context, method, pathWithQuery string, body []byte, headers map[string]string) (int, []byte, error) {
 	if c.BaseURL == "" || c.APIKeyID == "" || c.Secret == "" {
 		return 0, nil, ErrNotConfigured
 	}
@@ -114,7 +121,7 @@ func (c *Client) do(ctx context.Context, method, pathWithQuery string, body []by
 			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
 			}
 		}
-		status, data, err := c.doOnce(ctx, method, pathWithQuery, body)
+		status, data, err := c.doOnce(ctx, method, pathWithQuery, body, headers)
 		if err == nil {
 			if method == http.MethodGet && status >= 500 && attempt+1 < attempts {
 				continue // bounded retry of safe GET on upstream 5xx
@@ -128,7 +135,7 @@ func (c *Client) do(ctx context.Context, method, pathWithQuery string, body []by
 	return 0, nil, lastErr
 }
 
-func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body []byte) (int, []byte, error) {
+func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body []byte, headers map[string]string) (int, []byte, error) {
 	n, err := nonce()
 	if err != nil {
 		return 0, nil, err
@@ -145,6 +152,9 @@ func (c *Client) doOnce(ctx context.Context, method, pathWithQuery string, body 
 	req.Header.Set("X-Nonce", n)
 	req.Header.Set("X-Signature", SignRequest(c.Secret, method, signedPath, ts, n, body))
 	req.Header.Set("X-Correlation-Id", correlationID(ctx))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -326,5 +336,132 @@ func (c *Client) Health(ctx context.Context) error {
 	return decodeOK(status, data, nil)
 }
 
-func (c *Client) CreateWithdrawal(context.Context) error { return ErrPhase5 }
-func (c *Client) CreateSweep(context.Context) error      { return ErrPhase5 }
+// CreateWithdrawal dispatches one bound payout intent. The caller's
+// stable idempotency key is mandatory: same key + same body replays the
+// original upstream record, so an ambiguous outcome is reconciled by
+// re-presenting the SAME key or by lookup — never a fresh key. Transport
+// failure after the request may have been accepted returns ErrAmbiguous.
+func (c *Client) CreateWithdrawal(ctx context.Context, req WithdrawalRequest) (Withdrawal, error) {
+	if req.WalletID == "" || req.AssetID == "" || req.DestinationAddress == "" ||
+		req.AmountAtomic == "" || req.IdempotencyKey == "" || req.ExternalReference == "" {
+		return Withdrawal{}, fmt.Errorf("%w: withdrawal wallet/asset/amount/destination/reference/idempotency-key required", ErrValidation)
+	}
+	slug, err := CustodyNetworkSlug(c.Env, req.Network)
+	if err != nil {
+		return Withdrawal{}, err
+	}
+	body, _ := json.Marshal(map[string]string{
+		"wallet_id": req.WalletID, "network": slug, "asset_id": req.AssetID,
+		"destination_address": req.DestinationAddress, "amount": req.AmountAtomic,
+		"external_reference": req.ExternalReference,
+	})
+	status, data, err := c.doH(ctx, http.MethodPost, "/api/v1/withdrawals", body,
+		map[string]string{"Idempotency-Key": req.IdempotencyKey})
+	if err != nil {
+		return Withdrawal{}, fmt.Errorf("%w: %v", ErrAmbiguous, err)
+	}
+	var out Withdrawal
+	if err := decodeOK(status, data, &out); err != nil {
+		return Withdrawal{}, err
+	}
+	if out.ID == "" {
+		return Withdrawal{}, fmt.Errorf("%w: withdrawal response missing id", ErrAmbiguous)
+	}
+	return out, nil
+}
+
+func (c *Client) GetWithdrawal(ctx context.Context, id string) (Withdrawal, error) {
+	if strings.TrimSpace(id) == "" {
+		return Withdrawal{}, fmt.Errorf("%w: withdrawal id required", ErrValidation)
+	}
+	status, data, err := c.do(ctx, http.MethodGet, "/api/v1/withdrawals/"+url.PathEscape(id), nil)
+	if err != nil {
+		return Withdrawal{}, err
+	}
+	var out Withdrawal
+	if err := decodeOK(status, data, &out); err != nil {
+		return Withdrawal{}, err
+	}
+	return out, nil
+}
+
+// ListWithdrawals returns the tenant's recent withdrawals (upstream caps
+// at 200, newest first). Used to reconcile unknown dispatches by
+// external_reference when no upstream id was recorded.
+func (c *Client) ListWithdrawals(ctx context.Context) ([]Withdrawal, error) {
+	status, data, err := c.do(ctx, http.MethodGet, "/api/v1/withdrawals", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []Withdrawal
+	if err := decodeOK(status, data, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CreateSweep requests consolidation to the registered resolver/static
+// destination. The request type has no destination field by design.
+func (c *Client) CreateSweep(ctx context.Context, req SweepRequest) (Sweep, error) {
+	if req.WalletID == "" || req.AssetID == "" || req.IdempotencyKey == "" {
+		return Sweep{}, fmt.Errorf("%w: sweep wallet/asset/idempotency-key required", ErrValidation)
+	}
+	slug, err := CustodyNetworkSlug(c.Env, req.Network)
+	if err != nil {
+		return Sweep{}, err
+	}
+	body, _ := json.Marshal(map[string]string{
+		"wallet_id": req.WalletID, "network": slug, "asset_id": req.AssetID,
+		"external_reference": req.ExternalReference,
+	})
+	status, data, err := c.doH(ctx, http.MethodPost, "/api/v1/sweeps", body,
+		map[string]string{"Idempotency-Key": req.IdempotencyKey})
+	if err != nil {
+		return Sweep{}, fmt.Errorf("%w: %v", ErrAmbiguous, err)
+	}
+	var out Sweep
+	if err := decodeOK(status, data, &out); err != nil {
+		return Sweep{}, err
+	}
+	if out.ID == "" {
+		return Sweep{}, fmt.Errorf("%w: sweep response missing id", ErrAmbiguous)
+	}
+	return out, nil
+}
+
+func (c *Client) GetSweep(ctx context.Context, id string) (Sweep, error) {
+	if strings.TrimSpace(id) == "" {
+		return Sweep{}, fmt.Errorf("%w: sweep id required", ErrValidation)
+	}
+	status, data, err := c.do(ctx, http.MethodGet, "/api/v1/sweeps/"+url.PathEscape(id), nil)
+	if err != nil {
+		return Sweep{}, err
+	}
+	var out Sweep
+	if err := decodeOK(status, data, &out); err != nil {
+		return Sweep{}, err
+	}
+	return out, nil
+}
+
+// WalletBalances reads custody-reported balances for one wallet
+// (wallets:read scope upstream). Reconciliation input only; never shown
+// as a user's spendable exchange balance.
+func (c *Client) WalletBalances(ctx context.Context, walletID string) ([]WalletBalance, error) {
+	if strings.TrimSpace(walletID) == "" {
+		return nil, fmt.Errorf("%w: wallet id required", ErrValidation)
+	}
+	status, data, err := c.do(ctx, http.MethodGet,
+		"/api/v1/wallets/"+url.PathEscape(walletID)+"/balances", nil)
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Items []WalletBalance `json:"items"`
+		Total int             `json:"total"`
+	}
+	if err := decodeOK(status, data, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Items, nil
+}

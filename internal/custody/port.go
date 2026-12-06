@@ -3,8 +3,10 @@
 // Custodium is the sole custody/signing provider; Velix never sees private
 // keys or MPC shares and never silently switches provider. Only sandbox /
 // contract-double use is wired: configuration refuses production, live
-// funds, mainnet and production signing, and no address or deposit success
-// is ever fabricated. Withdrawal/sweep execution is Phase 5 and refuses.
+// funds, mainnet and production signing, and no address, deposit or payout
+// success is ever fabricated. Phase 5 adds withdrawal/sweep/balance calls
+// against the same sandbox contract; dispatch ambiguity surfaces as an
+// error for the caller to record as unknown, never as success.
 package custody
 
 import (
@@ -16,7 +18,7 @@ import (
 var (
 	ErrNotConfigured = errors.New("custody: Custodium not configured (sandbox credentials required)")
 	ErrProvisioning  = errors.New("custody: wallet not provisioned yet (409)")
-	ErrPhase5        = errors.New("custody: withdrawal/sweep execution is Phase 5, not implemented")
+	ErrAmbiguous     = errors.New("custody: dispatch outcome ambiguous (timeout/transport); reconcile, never blind-retry with a new key")
 	ErrUpstream      = errors.New("custody: upstream error")
 	ErrValidation    = errors.New("custody: validation failed")
 )
@@ -109,9 +111,93 @@ type Port interface {
 	LookupTx(ctx context.Context, network, hash string) (TxLookup, error)
 	ListAssets(ctx context.Context, network string) ([]AssetInfo, error)
 	Health(ctx context.Context) error
-	// Phase 5 refusals: typed so callers cannot mistake them for success.
-	CreateWithdrawal(ctx context.Context) error
-	CreateSweep(ctx context.Context) error
+	// Phase 5 payout/treasury surface. CreateWithdrawal must send the
+	// caller's stable idempotency key; a transport failure returns
+	// ErrAmbiguous. CreateSweep never carries a destination.
+	CreateWithdrawal(ctx context.Context, req WithdrawalRequest) (Withdrawal, error)
+	GetWithdrawal(ctx context.Context, id string) (Withdrawal, error)
+	ListWithdrawals(ctx context.Context) ([]Withdrawal, error)
+	CreateSweep(ctx context.Context, req SweepRequest) (Sweep, error)
+	GetSweep(ctx context.Context, id string) (Sweep, error)
+	WalletBalances(ctx context.Context, walletID string) ([]WalletBalance, error)
+}
+
+// WithdrawalRequest is the bound payout intent sent to Custodium
+// (POST /api/v1/withdrawals at the observed revision): payout wallet,
+// network slug resolved by the adapter, custody asset id (never symbol
+// alone), integer base-unit amount string, destination, and the Velix
+// withdrawal id as external_reference + Idempotency-Key.
+type WithdrawalRequest struct {
+	WalletID           string
+	Network            string // Velix variant network; adapter maps to slug
+	AssetID            string // custody asset id
+	AmountAtomic       string // network-precision integer string
+	DestinationAddress string
+	ExternalReference  string
+	IdempotencyKey     string
+}
+
+// Withdrawal is the canonical upstream withdrawal record. Status values
+// observed upstream: pending_policy|approved|signing|broadcast|
+// confirming|completed|failed|rejected.
+type Withdrawal struct {
+	ID                 string `json:"id"`
+	WalletID           string `json:"wallet_id"`
+	ExternalCustomerID string `json:"external_customer_id,omitempty"`
+	Network            string `json:"network"`
+	AssetSymbol        string `json:"asset"`
+	AssetID            string `json:"asset_id,omitempty"`
+	DestinationAddress string `json:"destination_address"`
+	AmountAtomic       string `json:"amount"`
+	Status             string `json:"status"`
+	StatusReason       string `json:"status_reason,omitempty"`
+	ExternalReference  string `json:"external_reference,omitempty"`
+	ServiceFeeAtomic   string `json:"service_fee,omitempty"`
+	ActualFeeAtomic    string `json:"actual_fee,omitempty"`
+	FeeAssetSymbol     string `json:"fee_asset,omitempty"`
+	ChainTxHash        string `json:"chain_tx_hash,omitempty"`
+	BoundIntentHash    string `json:"bound_intent_hash,omitempty"`
+	CreatedAt          string `json:"created_at,omitempty"`
+}
+
+// SweepRequest names scope only. There is deliberately no destination
+// field: Custodium resolves the registered resolver/static destination
+// and snapshots it; a caller-supplied destination is rejected upstream
+// (422 destination_not_allowed) and impossible in this type.
+type SweepRequest struct {
+	WalletID          string
+	Network           string // Velix variant network
+	AssetID           string // custody asset id
+	ExternalReference string
+	IdempotencyKey    string
+}
+
+type Sweep struct {
+	ID                 string `json:"id"`
+	WalletID           string `json:"wallet_id"`
+	Network            string `json:"network"`
+	AssetSymbol        string `json:"asset"`
+	Status             string `json:"status"`
+	StatusReason       string `json:"status_reason,omitempty"`
+	AmountAtomic       string `json:"amount,omitempty"`
+	DestinationAddress string `json:"destination_address,omitempty"` // resolver snapshot, read-only
+	ChainTxHash        string `json:"chain_tx_hash,omitempty"`
+	ExternalReference  string `json:"external_reference,omitempty"`
+	CreatedAt          string `json:"created_at,omitempty"`
+}
+
+// WalletBalance is one custody-reported balance block
+// (GET /wallets/{id}/balances): integer base-unit strings by account
+// type; available/reserved/pending are convenience projections.
+type WalletBalance struct {
+	AssetID         string            `json:"asset_id"`
+	Symbol          string            `json:"symbol"`
+	Network         string            `json:"network"`
+	Decimals        int               `json:"decimals"`
+	Accounts        map[string]string `json:"accounts"`
+	AvailableAtomic string            `json:"available"`
+	ReservedAtomic  string            `json:"reserved"`
+	PendingAtomic   string            `json:"pending"`
 }
 
 // Unavailable refuses every operation when Custodium is not configured.
@@ -132,27 +218,41 @@ func (Unavailable) LookupTx(context.Context, string, string) (TxLookup, error) {
 func (Unavailable) ListAssets(context.Context, string) ([]AssetInfo, error) {
 	return nil, ErrNotConfigured
 }
-func (Unavailable) Health(context.Context) error           { return ErrNotConfigured }
-func (Unavailable) CreateWithdrawal(context.Context) error { return ErrPhase5 }
-func (Unavailable) CreateSweep(context.Context) error      { return ErrPhase5 }
+func (Unavailable) Health(context.Context) error { return ErrNotConfigured }
+func (Unavailable) CreateWithdrawal(context.Context, WithdrawalRequest) (Withdrawal, error) {
+	return Withdrawal{}, ErrNotConfigured
+}
+func (Unavailable) GetWithdrawal(context.Context, string) (Withdrawal, error) {
+	return Withdrawal{}, ErrNotConfigured
+}
+func (Unavailable) ListWithdrawals(context.Context) ([]Withdrawal, error) {
+	return nil, ErrNotConfigured
+}
+func (Unavailable) CreateSweep(context.Context, SweepRequest) (Sweep, error) {
+	return Sweep{}, ErrNotConfigured
+}
+func (Unavailable) GetSweep(context.Context, string) (Sweep, error) {
+	return Sweep{}, ErrNotConfigured
+}
+func (Unavailable) WalletBalances(context.Context, string) ([]WalletBalance, error) {
+	return nil, ErrNotConfigured
+}
 
-// WithdrawalStatus is the Phase 5 withdrawal state model (types only; no
-// execution exists in Phase 3). See docs/treasury-design.md.
+// WithdrawalStatus is the Velix-side withdrawal state model (Phase 5).
+// See docs/withdrawals-treasury.md.
 type WithdrawalStatus string
 
 const (
-	WithdrawalRequested  WithdrawalStatus = "requested"
-	WithdrawalHeld       WithdrawalStatus = "held"
-	WithdrawalApproved   WithdrawalStatus = "approved"
-	WithdrawalSubmitted  WithdrawalStatus = "submitted"
-	WithdrawalSigning    WithdrawalStatus = "signing"
-	WithdrawalBroadcast  WithdrawalStatus = "broadcast"
-	WithdrawalConfirming WithdrawalStatus = "confirming"
-	WithdrawalCompleted  WithdrawalStatus = "completed"
-	WithdrawalFailed     WithdrawalStatus = "failed"
-	WithdrawalUnknown    WithdrawalStatus = "unknown" // timeout: hold stays
-	WithdrawalRejected   WithdrawalStatus = "rejected"
-	WithdrawalCancelled  WithdrawalStatus = "cancelled"
+	WithdrawalRequested   WithdrawalStatus = "requested"
+	WithdrawalHeld        WithdrawalStatus = "held"
+	WithdrawalUnderReview WithdrawalStatus = "under_review"
+	WithdrawalApproved    WithdrawalStatus = "approved"
+	WithdrawalDispatched  WithdrawalStatus = "dispatched"
+	WithdrawalCompleted   WithdrawalStatus = "completed"
+	WithdrawalFailed      WithdrawalStatus = "failed"
+	WithdrawalUnknown     WithdrawalStatus = "unknown" // timeout: hold stays
+	WithdrawalRejected    WithdrawalStatus = "rejected"
+	WithdrawalCancelled   WithdrawalStatus = "cancelled"
 )
 
 // CustodyNetworkSlug maps a Velix variant network to the Custodium slug

@@ -31,6 +31,8 @@ const (
 	PermJournalPropose         Permission = "finance.journal.propose"
 	PermJournalApprove         Permission = "finance.journal.approve"
 	PermPayoutApprove          Permission = "finance.payout.approve"
+	PermPayoutReview           Permission = "finance.payout.review"
+	PermTreasuryRead           Permission = "treasury.read"
 	PermPolicyPropose          Permission = "policy.propose"
 	PermPolicyApprove          Permission = "policy.approve"
 	PermMarketList             Permission = "market.list"
@@ -90,16 +92,16 @@ var roles = map[string]roleDef{
 	RoleAdminOperations: def(identity.RealmStaff,
 		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose),
 	RoleFinanceOperator: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose),
+		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead),
 	RoleFinanceApprover: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermAuditRead),
+		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermTreasuryRead, PermAuditRead),
 	RoleSecurityAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
 		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead),
 	RoleListingAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermMarketList),
 	RoleAuditor: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermAuditRead, PermAuditExport),
+		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport),
 }
 
 // Authorize is default-deny: unknown role, realm mismatch, invalid

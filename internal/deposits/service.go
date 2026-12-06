@@ -229,7 +229,7 @@ func (s *Service) ProcessPendingEvents(ctx context.Context, limit int) (int, err
 	for _, e := range events {
 		status, detail := "processed", ""
 		if e.EventType != "deposit.credited" {
-			status, detail = "ignored", "event type not handled in Phase 3"
+			status, detail = "ignored", "event type not handled by deposits (withdrawal/sweep routed separately)"
 		} else if err := s.processDepositEvent(ctx, e); err != nil {
 			status, detail = "failed", err.Error()
 		}

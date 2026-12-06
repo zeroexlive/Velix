@@ -103,12 +103,49 @@ func TestClientAgainstContractDouble(t *testing.T) {
 	if _, err := client.GetWallet(ctx, addr.WalletID); err != nil {
 		t.Fatalf("retry should succeed: %v", err)
 	}
-	// Phase 5 refusals.
-	if err := client.CreateWithdrawal(ctx); !errors.Is(err, custody.ErrPhase5) {
-		t.Fatalf("withdrawal %v", err)
+	// Phase 5 payout surface against the double: idempotent create,
+	// replay with same key returns the same record, get/list/balances.
+	wdReq := custody.WithdrawalRequest{
+		WalletID: addr.WalletID, Network: "ethereum", AssetID: "a1",
+		AmountAtomic: "1000", DestinationAddress: "0x1111111111111111111111111111111111111111",
+		ExternalReference: "wd_test_1", IdempotencyKey: "velix-wd_test_1",
 	}
-	if err := client.CreateSweep(ctx); !errors.Is(err, custody.ErrPhase5) {
-		t.Fatalf("sweep %v", err)
+	wd, err := client.CreateWithdrawal(ctx, wdReq)
+	if err != nil || wd.ID == "" || wd.Status != "approved" {
+		t.Fatalf("withdrawal %+v %v", wd, err)
+	}
+	replay, err := client.CreateWithdrawal(ctx, wdReq)
+	if err != nil || replay.ID != wd.ID || double.WithdrawalCount() != 1 {
+		t.Fatalf("replay %+v %v count=%d", replay, err, double.WithdrawalCount())
+	}
+	if got, err := client.GetWithdrawal(ctx, wd.ID); err != nil || got.ID != wd.ID {
+		t.Fatalf("get withdrawal %+v %v", got, err)
+	}
+	if list, err := client.ListWithdrawals(ctx); err != nil || len(list) != 1 {
+		t.Fatalf("list withdrawals %+v %v", list, err)
+	}
+	sw, err := client.CreateSweep(ctx, custody.SweepRequest{
+		WalletID: addr.WalletID, Network: "ethereum", AssetID: "a1",
+		ExternalReference: "sweep_test_1", IdempotencyKey: "velix-sweep_test_1",
+	})
+	if err != nil || sw.ID == "" {
+		t.Fatalf("sweep %+v %v", sw, err)
+	}
+	if got, err := client.GetSweep(ctx, sw.ID); err != nil || got.ID != sw.ID {
+		t.Fatalf("get sweep %+v %v", got, err)
+	}
+	double.SetWalletBalances(addr.WalletID, []custody.WalletBalance{{
+		AssetID: "a1", Symbol: "ETH", Network: "ethereum-sepolia", Decimals: 18,
+		Accounts:        map[string]string{"customer_available": "5000"},
+		AvailableAtomic: "5000",
+	}})
+	bals, err := client.WalletBalances(ctx, addr.WalletID)
+	if err != nil || len(bals) != 1 || bals[0].AvailableAtomic != "5000" {
+		t.Fatalf("balances %+v %v", bals, err)
+	}
+	// Missing idempotency key refused before any call.
+	if _, err := client.CreateWithdrawal(ctx, custody.WithdrawalRequest{}); !errors.Is(err, custody.ErrValidation) {
+		t.Fatalf("empty withdrawal %v", err)
 	}
 	// PII as UID refused before any call.
 	if _, err := client.EnsureDepositAddress(ctx, "user@example.com", "ethereum"); err == nil {

@@ -66,3 +66,32 @@ Discrepancies/gaps:
 - Custodium seed contains verified USDT contract identities, but Velix
   registry intentionally stays disabled/unverified pending listing and
   operator decision. Phase 3 does not enable USDT.
+
+## Phase 5 pinning (2026-12-07, read-only)
+
+Local Custodium checkout observed at
+`a0899039af6e3ed7ddedf023c84d37cb36207b59` (Phase 17 local commit;
+deployed revision/OpenAPI digest still unproven). Custodium was not
+edited/run.
+
+Verified from source/docs:
+- `POST /api/v1/withdrawals` (`withdrawals:write`): body wallet_id,
+  network slug, asset_id (custody UUID), destination_address, integer
+  amount string (base units), external_reference; `Idempotency-Key`
+  header required, same key+body replays, different body 409.
+  Statuses: pending_policy, approved, signing, broadcast, confirming,
+  completed, failed, rejected. Approve/reject/refund are dashboard-only.
+- `GET /api/v1/withdrawals[/{id}]` (`withdrawals:read`): tenant-scoped,
+  list capped at 200 newest first; serializer exposes asset identity,
+  bound-intent hash, fee fields, chain_tx_hash.
+- `POST /api/v1/sweeps` (`sweeps:write`): wallet/network/asset scope
+  only; any destination field rejected 422 `destination_not_allowed`;
+  resolver/static destination snapshotted upstream.
+- `GET /api/v1/wallets/{id}/balances` (`wallets:read`): per-asset
+  account-type integer-string balances + available/reserved/pending.
+- Webhooks withdrawal.completed/failed, sweep.completed/failed carry
+  ids for canonical re-fetch; Velix never settles from payload alone.
+
+Gaps: pooled payout-wallet funding proof against live Custodium,
+funded testnet qualification, and deployed-revision pinning remain
+open; Velix dispatch therefore stays sandbox/double-gated.
