@@ -303,7 +303,65 @@ Failed / unrun (honest):
   estimation and gas expense journals not implemented (flat sandbox
   fees disclosed). Nothing pushed for Phase 5.
 
+Update: Phase 5 was pushed 2026-12-07 as 39 text files to remote `main`
+`0ad4e576` (`trade.webp` + `ci.yml` remain local-only).
+
+## Phase 6 — 2026-12-07 (local only, not pushed)
+
+Delivered: stdlib RFC 6455 WebSocket (no new dependency; SSE kept) —
+public ticker/depth/trades/candles topics with seq snapshot/update +
+resync (EventsAfter + snapshot), private session-auth topics
+orders/fills/balances/deposits/withdrawals/notifications scoped to the
+session UID, origin check, 20-subscription + 60-msg/min limits, bounded
+outbound queue with slow-consumer disconnect, ping/read deadlines;
+`internal/account` (scoped API keys read/trade with IP allowlist,
+SHA-256 hash at rest, secret shown once, step-up create/revoke,
+last-used; in-app notifications from real events via ledger outbox
+consumer + withdrawal/security hooks with dedup keys and preferences,
+email honestly unavailable; own login history); private API (overview,
+profile locale, history with filters/cursor pagination, statement +
+CSV from own journal lines, average-cost PnL from actual local fills
+with valuation only from local last trade, trades CSV, security
+summary, password change revoking other sessions); API-key auth on
+scoped private reads + order place/cancel/replace (never withdraw/key
+management/security); migration `0007_account.sql` + PG/memory stores;
+OpenAPI v0.7.0; trader navigation UI over implemented surfaces
+(32 new strings x 9 locales, unreviewed; `?locale=` override),
+`docs/trader.md` route coverage: 16/40 trader concepts implemented,
+5 partial, 19 pending (copy/DCA/tickets/referral/rewards/reserve/
+closure/transfers/help not claimed).
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages);
+  `go test -race ./internal/account/ ./internal/platform/web/` pass.
+- Account tests: key lifecycle/scopes/IP allowlist/revoke, notification
+  dedup/preferences/security-always, login history own-only. HTTP:
+  anon 401, overview/statement/CSV/PnL/history, cross-user statement
+  isolation, notification from sandbox-credit journal, step-up gate
+  for keys, read key reads balances but cannot order or manage keys,
+  secret never listed, password change revokes other sessions, locale
+  update/validation. WebSocket (real TCP upgrade): public depth
+  snapshot+seq, private topic denied on public, BTC topic denied,
+  resync snapshot, cross-origin 403, anon private 401, private
+  notifications/balances snapshots own-scoped.
+- Frontend `npm run build` passes. Built API smoke: readyz
+  websocket=ok notifications=in_app matching/withdrawals disabled
+  trade_ready=false; anon overview 401; WS upgrade 101.
+- Screenshots via vanilla Chrome Headless Shell outside repo in
+  `~/workspace/your_files/velix-phase6/` (trader 1440, full-height,
+  nav crop, mobile 390, fa RTL), visually inspected: trader tab
+  navigation, honest sign-in-required state, RTL layout. No fake data.
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG account test skips
+  without VELIX_TEST_DATABASE_URL, CI-wired). GitHub CI not run.
+- Browser/Accessibility gate from pack not fully met: no automated
+  browser test suite or a11y audit; screenshots + RTL check only.
+  Authenticated trader panels verified by API tests, not screenshot
+  (screenshot session unauthenticated).
+- Copy trading/DCA and 19 trader concepts pending (see docs/trader.md).
+  Email delivery still unavailable. Nothing pushed for Phase 6.
+
 ## Next
-Phase 6: trader full UI, private API, WebSocket, reports/security,
-notifications. Push of Phase 5 awaits Lucas (`trade.webp` + `ci.yml`
-remain local-only).
+Phase 7: admin/CS full surfaces. Push of Phase 6 awaits Lucas
+(`trade.webp` + `ci.yml` remain local-only).

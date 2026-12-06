@@ -25,6 +25,9 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
 - `0006_withdrawals.sql` — withdrawals (bound intent, hold/journal FKs,
   gross=fee+net check), address book with cooling, freezes, audit,
   sweep jobs (no destination column), reconciliation snapshots.
+- `0007_account.sql` — customer API keys (hashed secrets, read/trade
+  scopes), in-app notifications (dedup-keyed), notification
+  preferences, own-account login history.
 
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +

@@ -105,6 +105,10 @@ func (s *MemoryStore) mutate(realm identity.Realm, uid string, fn func(*Account)
 	return nil
 }
 
+func (s *MemoryStore) UpdateLocale(_ context.Context, realm identity.Realm, uid, locale string) error {
+	return s.mutate(realm, uid, func(a *Account) { a.Locale = locale })
+}
+
 func (s *MemoryStore) UpdatePassword(_ context.Context, realm identity.Realm, uid, hash string) error {
 	return s.mutate(realm, uid, func(a *Account) { a.PasswordHash = hash })
 }

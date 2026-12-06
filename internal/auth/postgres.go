@@ -189,6 +189,10 @@ func (s *PostgresStore) execAccount(ctx context.Context, realm identity.Realm, s
 	return nil
 }
 
+func (s *PostgresStore) UpdateLocale(ctx context.Context, realm identity.Realm, uid, locale string) error {
+	return s.execAccount(ctx, realm, "locale=$2", uid, locale)
+}
+
 func (s *PostgresStore) UpdatePassword(ctx context.Context, realm identity.Realm, uid, hash string) error {
 	return s.execAccount(ctx, realm, "password_hash=$2", uid, hash)
 }

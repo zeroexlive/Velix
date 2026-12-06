@@ -24,8 +24,8 @@ func (s *Server) registerWithdrawalRoutes() {
 	}
 	s.mux.HandleFunc("POST /api/v1/wallet/withdrawal-quote", cust(s.handleWithdrawalQuote))
 	s.mux.HandleFunc("POST /api/v1/wallet/withdrawals", cust(s.requireStepUp(s.handleRequestWithdrawal)))
-	s.mux.HandleFunc("GET /api/v1/wallet/withdrawals", cust(s.handleListWithdrawals))
-	s.mux.HandleFunc("GET /api/v1/wallet/withdrawals/{id}", cust(s.handleGetWithdrawal))
+	s.mux.HandleFunc("GET /api/v1/wallet/withdrawals", s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleListWithdrawals))
+	s.mux.HandleFunc("GET /api/v1/wallet/withdrawals/{id}", s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleGetWithdrawal))
 	s.mux.HandleFunc("POST /api/v1/wallet/withdrawals/{id}/cancel", cust(s.requireStepUp(s.handleCancelWithdrawal)))
 	s.mux.HandleFunc("GET /api/v1/wallet/address-book", cust(s.handleListAddressBook))
 	s.mux.HandleFunc("POST /api/v1/wallet/address-book", cust(s.requireStepUp(s.handleAddAddressBook)))
@@ -136,6 +136,9 @@ func (s *Server) handleRequestWithdrawal(w http.ResponseWriter, r *http.Request)
 		s.withdrawalError(w, r, err)
 		return
 	}
+	if !replayed {
+		s.notifyWithdrawalState(r.Context(), wd)
+	}
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
@@ -170,6 +173,7 @@ func (s *Server) handleCancelWithdrawal(w http.ResponseWriter, r *http.Request) 
 		s.withdrawalError(w, r, err)
 		return
 	}
+	s.notifyWithdrawalState(r.Context(), wd)
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": wd})
 }
 
@@ -246,6 +250,7 @@ func (s *Server) handleReviewWithdrawal(w http.ResponseWriter, r *http.Request) 
 		s.withdrawalError(w, r, err)
 		return
 	}
+	s.notifyWithdrawalState(r.Context(), wd)
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": wd})
 }
 
@@ -255,6 +260,7 @@ func (s *Server) handleApproveWithdrawal(w http.ResponseWriter, r *http.Request)
 		s.withdrawalError(w, r, err)
 		return
 	}
+	s.notifyWithdrawalState(r.Context(), wd)
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": wd})
 }
 
@@ -269,6 +275,7 @@ func (s *Server) handleRejectWithdrawal(w http.ResponseWriter, r *http.Request) 
 		s.withdrawalError(w, r, err)
 		return
 	}
+	s.notifyWithdrawalState(r.Context(), wd)
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": wd})
 }
 
@@ -278,6 +285,7 @@ func (s *Server) handleDispatchWithdrawal(w http.ResponseWriter, r *http.Request
 		s.withdrawalError(w, r, err)
 		return
 	}
+	s.notifyWithdrawalState(r.Context(), wd)
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": wd})
 }
 
@@ -287,6 +295,7 @@ func (s *Server) handlePollWithdrawal(w http.ResponseWriter, r *http.Request) {
 		s.withdrawalError(w, r, err)
 		return
 	}
+	s.notifyWithdrawalState(r.Context(), wd)
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": wd})
 }
 

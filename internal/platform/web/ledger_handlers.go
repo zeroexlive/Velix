@@ -16,8 +16,8 @@ import (
 // transfer endpoints, no sandbox credit endpoint.
 func (s *Server) registerLedgerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/public/assets", s.handlePublicAssets)
-	s.mux.HandleFunc("GET /api/v1/wallet/balances", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerWalletOwn, s.handleOwnBalances)))
+	s.mux.HandleFunc("GET /api/v1/wallet/balances",
+		s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleOwnBalances))
 	s.mux.HandleFunc("GET /staff/v1/admin/finance/trial-balance", s.authed(identity.RealmStaff,
 		s.requirePerm(rbac.PermFinanceRead, s.handleTrialBalance)))
 	s.mux.HandleFunc("GET /staff/v1/admin/finance/reconciliation", s.authed(identity.RealmStaff,

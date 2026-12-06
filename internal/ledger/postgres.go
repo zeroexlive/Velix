@@ -107,6 +107,43 @@ func (s *PostgresStore) JournalByID(ctx context.Context, id string) (Journal, er
 	return journalByID(ctx, s.Pool, id)
 }
 
+func (s *PostgresStore) ListJournals(ctx context.Context, ownerUID string, limit int) ([]Journal, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT j.id, j.created_at FROM journals j
+		JOIN journal_lines l ON l.journal_id = j.id
+		JOIN ledger_accounts a ON a.id = l.account_id
+		WHERE a.owner_type='user' AND a.owner_id=$1
+		ORDER BY j.created_at DESC, j.id DESC LIMIT $2`, ownerUID, limit)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		var created any
+		if err := rows.Scan(&id, &created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Journal, 0, len(ids))
+	for _, id := range ids {
+		j, err := journalByID(ctx, s.Pool, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
 func (s *PostgresStore) OutboxPending(ctx context.Context, limit int) ([]OutboxEvent, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100

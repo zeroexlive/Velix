@@ -5,8 +5,7 @@ import messages from './i18n/messages.json'
 import logoUrl from './assets/velix-logo.svg'
 import tradeArt from './assets/trade.webp'
 import AuthPanel from './AuthPanel.vue'
-import SpotPanel from './SpotPanel.vue'
-import WithdrawalPanel from './WithdrawalPanel.vue'
+import TraderPanel from './TraderPanel.vue'
 import FinancePanel from './FinancePanel.vue'
 
 // Shell: navigation chrome, locale/RTL switching, auth, trader spot +
@@ -15,7 +14,9 @@ import FinancePanel from './FinancePanel.vue'
 // default; no fake balances/prices/liquidity are ever shown.
 const props = defineProps<{ workspace: 'trader' | 'admin' | 'support' }>()
 
-const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('velix-locale') : null
+const stored =
+  new URLSearchParams(location.search).get('locale') ??
+  (typeof localStorage !== 'undefined' ? localStorage.getItem('velix-locale') : null)
 const localeId = ref(lookupLocale(stored).id)
 const locale = computed(() => lookupLocale(localeId.value))
 const t = computed<Record<string, string>>(
@@ -75,8 +76,7 @@ watchEffect(() => {
         />
       </div>
     </main>
-    <SpotPanel v-if="props.workspace === 'trader'" :t="t" class="mb-6" />
-    <WithdrawalPanel v-if="props.workspace === 'trader'" :t="t" class="mb-10" />
+    <TraderPanel v-if="props.workspace === 'trader'" :t="t" />
     <FinancePanel v-if="props.workspace === 'admin'" :t="t" class="mb-10" />
   </div>
 </template>

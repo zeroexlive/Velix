@@ -120,6 +120,7 @@ type Store interface {
 	AccountByUID(ctx context.Context, realm identity.Realm, uid string) (Account, error)
 	ListAccounts(ctx context.Context, realm identity.Realm, limit int) ([]Account, error)
 	UpdatePassword(ctx context.Context, realm identity.Realm, uid, hash string) error
+	UpdateLocale(ctx context.Context, realm identity.Realm, uid, locale string) error
 	UpdateStatus(ctx context.Context, realm identity.Realm, uid, status string, verifiedAt *time.Time) error
 	SetTOTPPending(ctx context.Context, realm identity.Realm, uid string, enc []byte) error
 	SetTOTPEnabled(ctx context.Context, realm identity.Realm, uid string, enc []byte, enabled bool) error

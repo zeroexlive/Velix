@@ -1,15 +1,16 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 5)
-  version: 0.6.0
+  title: Velix API (Phase 6)
+  version: 0.7.0
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
     config; local book/trades/candles only; Ourbit reference price/klines
     only when enabled; Phase 5 withdrawals/treasury/reconciliation
     disabled by default, sandbox/contract-double only; no live
-    Custodium/testnet funds;
-    readiness trade_ready=false). Errors use
+    Custodium/testnet funds; Phase 6 trader private API, WebSocket,
+    notifications/reports/security, scoped API keys (read/trade, never
+    withdraw); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -166,3 +167,48 @@ paths:
     delete: { summary: Clear withdrawal freeze (step-up), responses: { '200': { description: Unfrozen } } }
   /staff/v1/cs/withdrawals/{id}:
     get: { summary: CS redacted withdrawal read (no actions), responses: { '200': { description: Redacted withdrawal }, '403': { description: Forbidden } } }
+  /api/v1/account/overview:
+    get: { summary: Own dashboard overview (balances, markets, open orders, unread), responses: { '200': { description: Overview } } }
+  /api/v1/account/profile:
+    get: { summary: Own profile, responses: { '200': { description: Account } } }
+    patch: { summary: Update own locale (9-locale registry), responses: { '200': { description: Account }, '400': { description: Unknown locale } } }
+  /api/v1/account/history/orders:
+    get: { summary: Own order history (symbol/status filters, cursor pagination), responses: { '200': { description: Orders + next_cursor } } }
+  /api/v1/account/history/trades:
+    get: { summary: Own trade history (cursor pagination), responses: { '200': { description: Trades + next_cursor } } }
+  /api/v1/account/history/deposits:
+    get: { summary: Own deposit history (status filter, cursor pagination), responses: { '200': { description: Deposits + next_cursor } } }
+  /api/v1/account/history/withdrawals:
+    get: { summary: Own withdrawal history (status filter, cursor pagination), responses: { '200': { description: Withdrawals + next_cursor } } }
+  /api/v1/account/statement:
+    get: { summary: Own ledger statement lines (from/to RFC3339, exact atomic), responses: { '200': { description: Entries + next_cursor } } }
+  /api/v1/account/statement.csv:
+    get: { summary: Own statement CSV export, responses: { '200': { description: text/csv } } }
+  /api/v1/account/reports/pnl:
+    get: { summary: Average-cost PnL from actual local fills (valuation only from local last trade), responses: { '200': { description: Positions } } }
+  /api/v1/account/reports/trades.csv:
+    get: { summary: Own trades CSV export, responses: { '200': { description: text/csv } } }
+  /api/v1/account/api-keys:
+    get: { summary: List own API keys (never secrets), responses: { '200': { description: Keys } } }
+    post: { summary: Create scoped API key (step-up; secret shown once, hashed at rest), responses: { '201': { description: Key + secret once } } }
+  /api/v1/account/api-keys/{id}:
+    delete: { summary: Revoke own API key (step-up), responses: { '200': { description: Revoked } } }
+  /api/v1/account/notifications:
+    get: { summary: Own in-app notifications + unread (email_delivery honest), responses: { '200': { description: Notifications } } }
+  /api/v1/account/notifications/{id}/read:
+    post: { summary: Mark own notification read, responses: { '200': { description: Read } } }
+  /api/v1/account/notifications/read-all:
+    post: { summary: Mark all own notifications read, responses: { '200': { description: All read } } }
+  /api/v1/account/notification-preferences:
+    get: { summary: Notification preferences (email is intent only), responses: { '200': { description: Preferences } } }
+    put: { summary: Update notification preferences, responses: { '200': { description: Preferences } } }
+  /api/v1/account/security:
+    get: { summary: Own security summary (MFA, sessions, API keys), responses: { '200': { description: Security } } }
+  /api/v1/account/login-history:
+    get: { summary: Own login history, responses: { '200': { description: Login events } } }
+  /api/v1/auth/password/change:
+    post: { summary: Change password (step-up; revokes other sessions), responses: { '200': { description: Changed } } }
+  /api/v1/ws/public:
+    get: { summary: Public WebSocket (ticker/depth/trades/candles topics, seq snapshot/update, resync), responses: { '101': { description: Switching Protocols } } }
+  /api/v1/ws/private:
+    get: { summary: Private WebSocket (session auth; orders/fills/balances/deposits/withdrawals/notifications, own UID only), responses: { '101': { description: Switching Protocols }, '401': { description: Sign in required } } }

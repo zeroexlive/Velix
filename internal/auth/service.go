@@ -414,6 +414,33 @@ func (s *Service) DisableMFA(ctx context.Context, acc Account, code string) erro
 	return nil
 }
 
+// ChangePassword verifies the current password, sets the new one and
+// revokes every other session for the account (the current session,
+// exceptSessionID, survives). Caller must enforce step-up at HTTP layer.
+func (s *Service) ChangePassword(ctx context.Context, acc Account, exceptSessionID, current, next string) error {
+	if acc.PasswordHash == "" || !VerifyPassword(current, acc.PasswordHash) {
+		return ErrInvalidCredentials
+	}
+	if len(next) < 12 || len(next) > 256 {
+		return fmt.Errorf("%w: password must be 12-256 characters", ErrValidation)
+	}
+	if next == current {
+		return fmt.Errorf("%w: new password must differ from current", ErrValidation)
+	}
+	hash, err := HashPassword(next, s.Params)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.UpdatePassword(ctx, acc.Realm, acc.UID, hash); err != nil {
+		return err
+	}
+	if err := s.Store.RevokeSessionsForSubject(ctx, acc.Realm, acc.UID, exceptSessionID, s.now()); err != nil {
+		return err
+	}
+	_ = s.Store.Audit(ctx, acc.Realm, acc.UID, "auth.password_changed", acc.UID, "")
+	return nil
+}
+
 // ProvisionStaff creates a staff account (admin-only at HTTP layer). The
 // invite token sets the initial password via the reset-purpose flow.
 func (s *Service) ProvisionStaff(ctx context.Context, email string, roles []string, locale string) (RegisterResult, error) {

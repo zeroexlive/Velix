@@ -19,12 +19,12 @@ import (
 func (s *Server) registerDepositRoutes() {
 	s.mux.HandleFunc("POST /api/v1/wallet/deposit-addresses", s.authed(identity.RealmCustomer,
 		s.requirePerm(rbac.PermCustomerWalletOwn, s.handleRequestDepositAddress)))
-	s.mux.HandleFunc("GET /api/v1/wallet/deposit-addresses", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerWalletOwn, s.handleListDepositAddresses)))
-	s.mux.HandleFunc("GET /api/v1/wallet/deposits", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerWalletOwn, s.handleListDeposits)))
-	s.mux.HandleFunc("GET /api/v1/wallet/deposits/{id}", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerWalletOwn, s.handleGetDeposit)))
+	s.mux.HandleFunc("GET /api/v1/wallet/deposit-addresses",
+		s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleListDepositAddresses))
+	s.mux.HandleFunc("GET /api/v1/wallet/deposits",
+		s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleListDeposits))
+	s.mux.HandleFunc("GET /api/v1/wallet/deposits/{id}",
+		s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleGetDeposit))
 	s.mux.HandleFunc("GET /api/v1/public/network-status", s.handleNetworkStatus)
 	s.mux.HandleFunc("POST /api/v1/webhooks/custodium", s.handleCustodiumWebhook)
 	s.mux.HandleFunc("GET /staff/v1/cs/deposits/{id}", s.authed(identity.RealmStaff,

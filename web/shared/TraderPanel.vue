@@ -1,0 +1,407 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { api, ApiFailure } from './api'
+import SpotPanel from './SpotPanel.vue'
+import WithdrawalPanel from './WithdrawalPanel.vue'
+
+// Phase 6 trader shell: navigation across implemented surfaces, wired to
+// real private APIs. Honest empty/disabled states only — no fake
+// balances, prices, or success. Unimplemented route concepts (copy/DCA,
+// tickets, referrals, rewards, reserve, closure) are not shown as done.
+const props = defineProps<{ t: Record<string, string> }>()
+
+type Tab =
+  | 'dashboard' | 'spot' | 'balances' | 'deposits' | 'withdrawals'
+  | 'orders' | 'reports' | 'security' | 'apiKeys' | 'notifications' | 'settings'
+const tab = ref<Tab>('dashboard')
+const tabs: { id: Tab; key: string }[] = [
+  { id: 'dashboard', key: 'dashboard' },
+  { id: 'spot', key: 'trade' },
+  { id: 'balances', key: 'balances' },
+  { id: 'deposits', key: 'deposits' },
+  { id: 'withdrawals', key: 'withdraw' },
+  { id: 'orders', key: 'ordersHistory' },
+  { id: 'reports', key: 'reports' },
+  { id: 'security', key: 'securityCenter' },
+  { id: 'apiKeys', key: 'apiKeys' },
+  { id: 'notifications', key: 'notifications' },
+  { id: 'settings', key: 'settings' },
+]
+
+interface Balance { asset_id: string; available_atomic: string; hold_atomic: string; decimals: number }
+interface Order { id: string; symbol: string; side: string; type: string; status: string; filled_lots: number; qty_lots: number; created_at: string }
+interface Trade { id: string; symbol: string; price_ticks: number; qty_lots: number; created_at: string }
+interface Deposit { id: string; network: string; asset_id: string; status: string; canonical_amount_atomic: string; created_at: string }
+interface Network { network: string; asset_id: string; deposit_status: string; withdrawal_status: string }
+interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; created_at: string; last_used_at?: string; revoked_at?: string }
+interface Notif { id: string; kind: string; detail?: string; created_at: string; read_at?: string }
+interface LoginEvent { id: string; success: boolean; reason?: string; ip?: string; created_at: string }
+interface Prefs { trades: boolean; deposits: boolean; withdrawals: boolean; security: boolean; email: boolean }
+
+const authed = ref(false)
+const error = ref('')
+const notice = ref('')
+const balances = ref<Balance[]>([])
+const markets = ref<{ symbol: string; status: string }[]>([])
+const openOrders = ref(0)
+const unread = ref(0)
+const orders = ref<Order[]>([])
+const trades = ref<Trade[]>([])
+const deposits = ref<Deposit[]>([])
+const networks = ref<Network[]>([])
+const depositAddresses = ref<{ network: string; asset_id: string; address?: string; status: string }[]>([])
+const apiKeys = ref<ApiKey[]>([])
+const notifications = ref<Notif[]>([])
+const loginEvents = ref<LoginEvent[]>([])
+const prefs = ref<Prefs>({ trades: true, deposits: true, withdrawals: true, security: true, email: false })
+const security = ref<Record<string, unknown>>({})
+const pnl = ref<Record<string, unknown>[]>([])
+const pnlMethod = ref('')
+const statement = ref<{ journal_id: string; operation: string; asset_id: string; delta_atomic: string; created_at: string }[]>([])
+
+const keyName = ref('')
+const keyScope = ref('read')
+const newSecret = ref('')
+const stepUpPassword = ref('')
+const currentPassword = ref('')
+const newPassword = ref('')
+const depNetwork = ref('ethereum')
+const depAsset = ref('ETH')
+
+let retry: ReturnType<typeof setInterval> | undefined
+
+function fail(e: unknown) {
+  error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+}
+
+async function load() {
+  error.value = ''
+  try {
+    const ov = await api<{ balances: Balance[]; markets: { symbol: string; status: string }[]; open_orders: number; unread_notifications: number }>(
+      '/api/v1/account/overview',
+    )
+    authed.value = true
+    balances.value = ov.balances
+    markets.value = ov.markets
+    openOrders.value = ov.open_orders
+    unread.value = ov.unread_notifications
+    if (retry) { clearInterval(retry); retry = undefined }
+  } catch (e) {
+    authed.value = false
+    if (e instanceof ApiFailure && e.status !== 401) fail(e)
+    return
+  }
+  // Secondary loads are best-effort per tab data.
+  const jobs: [string, (v: never) => void][] = []
+  void jobs
+  try {
+    orders.value = (await api<{ orders: Order[] }>('/api/v1/account/history/orders?limit=50')).orders
+    trades.value = (await api<{ trades: Trade[] }>('/api/v1/account/history/trades?limit=50')).trades
+    deposits.value = (await api<{ deposits: Deposit[] }>('/api/v1/account/history/deposits?limit=50')).deposits
+    networks.value = (await api<{ networks: Network[] }>('/api/v1/public/network-status')).networks
+    depositAddresses.value = (await api<{ deposit_addresses: typeof depositAddresses.value }>('/api/v1/wallet/deposit-addresses')).deposit_addresses
+    apiKeys.value = (await api<{ api_keys: ApiKey[] }>('/api/v1/account/api-keys')).api_keys
+    const n = await api<{ notifications: Notif[]; unread: number }>('/api/v1/account/notifications?limit=50')
+    notifications.value = n.notifications
+    unread.value = n.unread
+    prefs.value = (await api<{ preferences: Prefs }>('/api/v1/account/notification-preferences')).preferences
+    security.value = await api<Record<string, unknown>>('/api/v1/account/security')
+    loginEvents.value = (await api<{ login_events: LoginEvent[] }>('/api/v1/account/login-history?limit=20')).login_events
+    const p = await api<{ method: string; positions: Record<string, unknown>[] }>('/api/v1/account/reports/pnl')
+    pnl.value = p.positions
+    pnlMethod.value = p.method
+    statement.value = (await api<{ entries: typeof statement.value }>('/api/v1/account/statement?limit=50')).entries
+  } catch (e) {
+    fail(e)
+  }
+}
+
+async function act(fn: () => Promise<void>) {
+  error.value = ''
+  notice.value = ''
+  try {
+    await fn()
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+async function stepUp() {
+  await api('/api/v1/auth/step-up', {
+    method: 'POST',
+    body: JSON.stringify({ password: stepUpPassword.value }),
+  })
+  stepUpPassword.value = ''
+}
+
+const createKey = () =>
+  act(async () => {
+    await stepUp()
+    const res = await api<{ secret: string }>('/api/v1/account/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name: keyName.value, scopes: [keyScope.value] }),
+    })
+    newSecret.value = res.secret
+    keyName.value = ''
+  })
+
+const revokeKey = (id: string) =>
+  act(async () => {
+    await stepUp()
+    await api(`/api/v1/account/api-keys/${id}`, { method: 'DELETE' })
+    newSecret.value = ''
+  })
+
+const changePassword = () =>
+  act(async () => {
+    await stepUp()
+    await api('/api/v1/auth/password/change', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword.value, new_password: newPassword.value }),
+    })
+    currentPassword.value = ''
+    newPassword.value = ''
+    notice.value = props.t.passwordChanged ?? ''
+  })
+
+const markAllRead = () =>
+  act(async () => {
+    await api('/api/v1/account/notifications/read-all', { method: 'POST', body: '{}' })
+  })
+
+const markRead = (id: string) =>
+  act(async () => {
+    await api(`/api/v1/account/notifications/${id}/read`, { method: 'POST', body: '{}' })
+  })
+
+const savePrefs = () =>
+  act(async () => {
+    await api('/api/v1/account/notification-preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs.value),
+    })
+  })
+
+const requestAddress = () =>
+  act(async () => {
+    await api('/api/v1/wallet/deposit-addresses', {
+      method: 'POST',
+      body: JSON.stringify({ network: depNetwork.value, asset_id: depAsset.value }),
+    })
+  })
+
+onMounted(() => {
+  void load()
+  // After sign-in above, pick up the session without a page reload.
+  retry = setInterval(() => { if (!authed.value) void load() }, 5000)
+})
+onUnmounted(() => { if (retry) clearInterval(retry) })
+</script>
+
+<template>
+  <section class="mb-10 rounded-[24px] border border-line bg-white p-5" :aria-label="props.t.dashboard">
+    <div class="flex flex-wrap items-center gap-2" role="tablist">
+      <button
+        v-for="item in tabs"
+        :key="item.id"
+        role="tab"
+        :aria-selected="tab === item.id"
+        class="rounded-full border border-line px-3 py-1 text-sm"
+        :class="tab === item.id ? 'bg-accent font-semibold' : 'bg-white'"
+        @click="tab = item.id"
+      >
+        {{ props.t[item.key] ?? item.id }}
+        <span v-if="item.id === 'notifications' && unread > 0">({{ unread }})</span>
+      </button>
+      <button class="ms-auto rounded-full border border-line px-3 py-1 text-sm" @click="load">
+        {{ props.t.refresh }}
+      </button>
+    </div>
+
+    <p v-if="error" class="mt-3 text-sm text-red-700" role="alert">{{ error }}</p>
+    <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
+    <p v-if="!authed && tab !== 'spot'" class="mt-4 text-sm text-subdued">
+      {{ props.t.signInRequired }}
+    </p>
+
+    <div v-if="tab === 'spot'" class="mt-4">
+      <SpotPanel :t="props.t" />
+    </div>
+    <div v-else-if="tab === 'withdrawals'" class="mt-4">
+      <WithdrawalPanel :t="props.t" />
+    </div>
+
+    <template v-else-if="authed">
+      <div v-if="tab === 'dashboard'" class="mt-4 space-y-3 text-sm">
+        <p>{{ props.t.openOrders }}: {{ openOrders }} · {{ props.t.notifications }}: {{ unread }}</p>
+        <ul>
+          <li v-for="m in markets" :key="m.symbol">{{ m.symbol }} — {{ m.status }}</li>
+        </ul>
+        <p v-if="balances.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
+        <ul v-else>
+          <li v-for="b in balances" :key="b.asset_id">
+            {{ b.asset_id }}: {{ b.available_atomic }} ({{ props.t.availableBalance }}, atomic)
+          </li>
+        </ul>
+      </div>
+
+      <div v-else-if="tab === 'balances'" class="mt-4 text-sm">
+        <p v-if="balances.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
+        <table v-else class="w-full text-start">
+          <thead><tr><th class="text-start">{{ props.t.balances }}</th><th class="text-start">available_atomic</th><th class="text-start">hold_atomic</th></tr></thead>
+          <tbody>
+            <tr v-for="b in balances" :key="b.asset_id">
+              <td>{{ b.asset_id }}</td><td>{{ b.available_atomic }}</td><td>{{ b.hold_atomic }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 class="mt-4 font-semibold">{{ props.t.statement }}</h3>
+        <p v-if="statement.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+        <ul v-else>
+          <li v-for="e in statement" :key="e.journal_id + e.asset_id + e.delta_atomic">
+            {{ e.created_at }} · {{ e.operation }} · {{ e.asset_id }} · {{ e.delta_atomic }}
+          </li>
+        </ul>
+        <a class="mt-2 inline-block underline" href="/api/v1/account/statement.csv">{{ props.t.downloadCsv }}</a>
+      </div>
+
+      <div v-else-if="tab === 'deposits'" class="mt-4 space-y-3 text-sm">
+        <h3 class="font-semibold">{{ props.t.networkStatus }}</h3>
+        <ul>
+          <li v-for="n in networks" :key="n.network + n.asset_id">
+            {{ n.network }}/{{ n.asset_id }} — {{ n.deposit_status }} / {{ n.withdrawal_status }}
+          </li>
+        </ul>
+        <div class="flex flex-wrap gap-2">
+          <input v-model="depNetwork" class="rounded border border-line px-2 py-1" aria-label="network" />
+          <input v-model="depAsset" class="rounded border border-line px-2 py-1" aria-label="asset" />
+          <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="requestAddress">
+            {{ props.t.requestAddress }}
+          </button>
+        </div>
+        <ul>
+          <li v-for="a in depositAddresses" :key="a.network + a.asset_id">
+            {{ a.network }}/{{ a.asset_id }} — {{ a.status }} {{ a.address ?? '' }}
+          </li>
+        </ul>
+        <h3 class="font-semibold">{{ props.t.depositHistory }}</h3>
+        <p v-if="deposits.length === 0" class="text-subdued">{{ props.t.noDeposits }}</p>
+        <ul v-else>
+          <li v-for="d in deposits" :key="d.id">
+            {{ d.created_at }} · {{ d.network }}/{{ d.asset_id }} · {{ d.status }} · {{ d.canonical_amount_atomic }}
+          </li>
+        </ul>
+      </div>
+
+      <div v-else-if="tab === 'orders'" class="mt-4 text-sm">
+        <h3 class="font-semibold">{{ props.t.ordersHistory }}</h3>
+        <p v-if="orders.length === 0" class="text-subdued">{{ props.t.noOrders }}</p>
+        <ul v-else>
+          <li v-for="o in orders" :key="o.id">
+            {{ o.created_at }} · {{ o.symbol }} {{ o.side }} {{ o.type }} · {{ o.status }} · {{ o.filled_lots }}/{{ o.qty_lots }}
+          </li>
+        </ul>
+        <h3 class="mt-4 font-semibold">{{ props.t.recentTrades }}</h3>
+        <p v-if="trades.length === 0" class="text-subdued">{{ props.t.noLocalTrades }}</p>
+        <ul v-else>
+          <li v-for="tr in trades" :key="tr.id">
+            {{ tr.created_at }} · {{ tr.symbol }} · {{ tr.price_ticks }} ticks · {{ tr.qty_lots }} lots
+          </li>
+        </ul>
+      </div>
+
+      <div v-else-if="tab === 'reports'" class="mt-4 text-sm">
+        <h3 class="font-semibold">{{ props.t.pnlReport }} ({{ pnlMethod }})</h3>
+        <p v-if="pnl.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+        <ul v-else>
+          <li v-for="(row, i) in pnl" :key="i">
+            {{ row.symbol }} · realized {{ row.realized_pnl_quote_atomic }} · {{ row.valuation }}
+          </li>
+        </ul>
+        <div class="mt-3 flex gap-4">
+          <a class="underline" href="/api/v1/account/statement.csv">{{ props.t.statement }} CSV</a>
+          <a class="underline" href="/api/v1/account/reports/trades.csv">{{ props.t.recentTrades }} CSV</a>
+        </div>
+      </div>
+
+      <div v-else-if="tab === 'security'" class="mt-4 space-y-3 text-sm">
+        <ul>
+          <li v-for="(v, k) in security" :key="k">{{ k }}: {{ String(v) }}</li>
+        </ul>
+        <div class="flex flex-wrap gap-2">
+          <input v-model="stepUpPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.stepUp" :aria-label="props.t.stepUp" />
+          <input v-model="currentPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.currentPassword" :aria-label="props.t.currentPassword" />
+          <input v-model="newPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.newPassword" :aria-label="props.t.newPassword" />
+          <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="changePassword">
+            {{ props.t.changePassword }}
+          </button>
+        </div>
+        <h3 class="font-semibold">{{ props.t.loginHistory }}</h3>
+        <p v-if="loginEvents.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+        <ul v-else>
+          <li v-for="e in loginEvents" :key="e.id">
+            {{ e.created_at }} · {{ e.success ? 'ok' : (e.reason ?? 'failed') }} · {{ e.ip ?? '' }}
+          </li>
+        </ul>
+      </div>
+
+      <div v-else-if="tab === 'apiKeys'" class="mt-4 space-y-3 text-sm">
+        <div class="flex flex-wrap gap-2">
+          <input v-model="stepUpPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.stepUp" :aria-label="props.t.stepUp" />
+          <input v-model="keyName" class="rounded border border-line px-2 py-1" :placeholder="props.t.keyName" :aria-label="props.t.keyName" />
+          <select v-model="keyScope" class="rounded border border-line px-2 py-1" :aria-label="props.t.scopes">
+            <option value="read">read</option>
+            <option value="trade">trade</option>
+          </select>
+          <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="createKey">
+            {{ props.t.createApiKey }}
+          </button>
+        </div>
+        <p v-if="newSecret" class="break-all rounded border border-line p-2">
+          {{ props.t.secretOnce }}: <code>{{ newSecret }}</code>
+        </p>
+        <p v-if="apiKeys.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+        <ul v-else>
+          <li v-for="k in apiKeys" :key="k.id" class="flex flex-wrap items-center gap-2">
+            <span>{{ k.name }} · {{ k.prefix }}… · {{ k.scopes.join(',') }} · {{ k.revoked_at ? 'revoked' : 'active' }}</span>
+            <button v-if="!k.revoked_at" class="rounded-full border border-line px-2 py-0.5" @click="revokeKey(k.id)">
+              {{ props.t.revoke }}
+            </button>
+          </li>
+        </ul>
+      </div>
+
+      <div v-else-if="tab === 'notifications'" class="mt-4 space-y-3 text-sm">
+        <button class="rounded-full border border-line px-3 py-1" @click="markAllRead">
+          {{ props.t.markAllRead }}
+        </button>
+        <p v-if="notifications.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+        <ul v-else>
+          <li v-for="n in notifications" :key="n.id" class="flex flex-wrap items-center gap-2">
+            <span :class="n.read_at ? 'text-subdued' : 'font-semibold'">
+              {{ n.created_at }} · {{ n.kind }} · {{ n.detail ?? '' }}
+            </span>
+            <button v-if="!n.read_at" class="rounded-full border border-line px-2 py-0.5" @click="markRead(n.id)">
+              {{ props.t.confirm }}
+            </button>
+          </li>
+        </ul>
+        <h3 class="font-semibold">{{ props.t.preferences }}</h3>
+        <label class="flex gap-2"><input v-model="prefs.trades" type="checkbox" /> trades</label>
+        <label class="flex gap-2"><input v-model="prefs.deposits" type="checkbox" /> deposits</label>
+        <label class="flex gap-2"><input v-model="prefs.withdrawals" type="checkbox" /> withdrawals</label>
+        <label class="flex gap-2"><input v-model="prefs.security" type="checkbox" /> security</label>
+        <label class="flex gap-2"><input v-model="prefs.email" type="checkbox" /> email ({{ props.t.emailIntent }})</label>
+        <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="savePrefs">
+          {{ props.t.confirm }}
+        </button>
+      </div>
+
+      <div v-else-if="tab === 'settings'" class="mt-4 text-sm">
+        <p>{{ props.t.profile }} · {{ props.t.language }}: {{ props.t.settings }}</p>
+        <p class="text-subdued">{{ props.t.emailDeliveryUnavailable }}</p>
+      </div>
+    </template>
+  </section>
+</template>

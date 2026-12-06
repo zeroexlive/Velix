@@ -103,6 +103,33 @@ func (s *MemoryStore) JournalByID(_ context.Context, id string) (Journal, error)
 	return j, nil
 }
 
+func (s *MemoryStore) ListJournals(_ context.Context, ownerUID string, limit int) ([]Journal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	var out []Journal
+	for _, j := range s.state.journals {
+		for _, l := range j.Lines {
+			if l.Account.OwnerType == "user" && l.Account.OwnerID == ownerUID {
+				out = append(out, j)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		if !out[i].CreatedAt.Equal(out[k].CreatedAt) {
+			return out[i].CreatedAt.After(out[k].CreatedAt)
+		}
+		return out[i].ID > out[k].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *MemoryStore) OutboxPending(_ context.Context, limit int) ([]OutboxEvent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

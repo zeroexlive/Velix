@@ -6,15 +6,19 @@
 package web
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/zeroexlive/Velix/internal/account"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/custody"
@@ -36,6 +40,9 @@ type Server struct {
 	trading           *trading.Service
 	reference         *trading.ReferenceClient
 	withdrawals       *withdrawals.Service
+	account           *account.Service
+	wsMu              sync.Mutex
+	wsClients         map[*wsClient]bool
 	orderLimiter      *auth.Limiter
 	withdrawalLimiter *auth.Limiter
 	storeKind         string // "postgres" | "memory_dev_only"
@@ -68,6 +75,15 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
 }
 
+// NewWithAccount is the full Phase 6 constructor.
+func NewWithAccount(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service) *Server {
+	s := NewWithWithdrawals(cfg, log, svc, storeKind, led, dep, trd, ref, wd)
+	if acct != nil {
+		s.account = acct
+	}
+	return s
+}
+
 // NewWithWithdrawals is the full Phase 5 constructor.
 func NewWithWithdrawals(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service) *Server {
 	s := NewWithTrading(cfg, log, svc, storeKind, led, dep, trd, ref)
@@ -84,6 +100,8 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		cfg.CustodiumWebhookKey, string(cfg.Env))
 	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep,
 		trading: trd, reference: ref, withdrawals: wd,
+		account:           account.NewService(account.NewMemoryStore()),
+		wsClients:         map[*wsClient]bool{},
 		orderLimiter:      auth.NewLimiter(60, time.Minute, nil),
 		withdrawalLimiter: auth.NewLimiter(10, time.Minute, nil),
 		storeKind:         storeKind, metrics: newMetrics()}
@@ -97,6 +115,8 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerDepositRoutes()
 	s.registerTradingRoutes()
 	s.registerWithdrawalRoutes()
+	s.registerAccountRoutes()
+	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
 }
@@ -173,6 +193,15 @@ func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Hijack delegates for WebSocket upgrade.
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	return hj.Hijack()
 }
 
 func (s *Server) middleware(next http.Handler) http.Handler {
@@ -275,7 +304,8 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
 			"custody": custodyState, "ledger": "foundation",
 			"matching": matchingState, "database": dbState,
-			"withdrawals": withdrawalsState,
+			"withdrawals": withdrawalsState, "websocket": "ok",
+			"notifications": "in_app",
 		},
 	})
 }

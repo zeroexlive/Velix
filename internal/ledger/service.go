@@ -742,6 +742,62 @@ func (s *Service) JournalByID(ctx context.Context, id string) (Journal, error) {
 	return s.Store.JournalByID(ctx, id)
 }
 
+// StatementEntry is one own-account journal line for statements/exports.
+// DeltaAtomic is signed in normal-side terms for the user's account
+// (positive = balance increased). Other parties' lines are never exposed.
+type StatementEntry struct {
+	JournalID   string    `json:"journal_id"`
+	Operation   string    `json:"operation"`
+	AssetID     string    `json:"asset_id"`
+	AccountKind string    `json:"account_kind"`
+	Side        Side      `json:"side"`
+	Amount      Amount    `json:"amount_atomic"`
+	Delta       Amount    `json:"delta_atomic"`
+	Decimals    int       `json:"decimals"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// UserStatement returns own journal lines in [from, to), newest first.
+// Zero from/to means unbounded.
+func (s *Service) UserStatement(ctx context.Context, uid string, from, to time.Time, limit int) ([]StatementEntry, error) {
+	if err := validateUID(uid); err != nil {
+		return nil, err
+	}
+	journals, err := s.Store.ListJournals(ctx, uid, 1000)
+	if err != nil {
+		return nil, err
+	}
+	var out []StatementEntry
+	for _, j := range journals {
+		if !from.IsZero() && j.CreatedAt.Before(from) {
+			continue
+		}
+		if !to.IsZero() && !j.CreatedAt.Before(to) {
+			continue
+		}
+		for _, l := range j.Lines {
+			if l.Account.OwnerType != "user" || l.Account.OwnerID != uid {
+				continue
+			}
+			delta := l.Amount
+			if l.Side != l.Account.NormalSide {
+				delta = delta.Neg()
+			}
+			a, _ := assets.Lookup(l.Account.AssetID)
+			out = append(out, StatementEntry{
+				JournalID: j.ID, Operation: j.Operation,
+				AssetID: l.Account.AssetID, AccountKind: string(l.Account.Kind),
+				Side: l.Side, Amount: l.Amount, Delta: delta,
+				Decimals: a.Decimals, CreatedAt: j.CreatedAt,
+			})
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // Reconciliation compares internal control totals and, when provided,
 // external custody totals. Missing external data is "unknown"
 // (fail-closed), never "ok".

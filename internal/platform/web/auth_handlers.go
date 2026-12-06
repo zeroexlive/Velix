@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeroexlive/Velix/internal/account"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/rbac"
@@ -74,6 +75,8 @@ func (s *Server) registerAuthRoutes() {
 type authCtx struct {
 	Account auth.Account
 	Session auth.Session
+	// APIKey is set when authenticated via X-Velix-Api-Key (no session).
+	APIKey *account.APIKey
 }
 
 type ctxKeyAuth struct{}
@@ -116,7 +119,7 @@ func (s *Server) authed(realm identity.Realm, next http.HandlerFunc) http.Handle
 				return
 			}
 		}
-		ctx := context.WithValue(r.Context(), ctxKeyAuth{}, authCtx{acc, sess})
+		ctx := context.WithValue(r.Context(), ctxKeyAuth{}, authCtx{Account: acc, Session: sess})
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -304,9 +307,27 @@ func (s *Server) loginHandler(realm identity.Realm) http.HandlerFunc {
 		rateKey := clientIP(r) + "|" + strings.ToLower(strings.TrimSpace(req.Email))
 		res, err := s.auth.Login(r.Context(), realm, req.Email, req.Password, req.MFACode, rateKey)
 		if err != nil {
+			// Own-account login history: record failures only when the
+			// account exists (never leak existence in the response).
+			if acc, aerr := s.auth.Store.AccountByEmail(r.Context(), realm,
+				strings.ToLower(strings.TrimSpace(req.Email))); aerr == nil {
+				reason := "invalid_credentials"
+				switch {
+				case errors.Is(err, auth.ErrMFARequired), errors.Is(err, auth.ErrMFAInvalid):
+					reason = "mfa_failed"
+				case errors.Is(err, auth.ErrRateLimited):
+					reason = "rate_limited"
+				case errors.Is(err, auth.ErrAccountInactive):
+					reason = "inactive"
+				}
+				s.account.RecordLoginEvent(r.Context(), acc.UID, string(realm),
+					false, reason, clientIP(r), r.UserAgent())
+			}
 			s.authError(w, r, err)
 			return
 		}
+		s.account.RecordLoginEvent(r.Context(), res.Account.UID, string(realm),
+			true, "ok", clientIP(r), r.UserAgent())
 		s.setSessionCookies(w, realm, res)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"account": accountView(res.Account), "mfa_enrolment_required": res.MFAEnrolment,

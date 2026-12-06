@@ -42,6 +42,9 @@ type Store interface {
 	WithTx(ctx context.Context, fn func(Tx) error) error
 	ListAccountBalances(ctx context.Context) ([]AccountBalance, error)
 	JournalByID(ctx context.Context, id string) (Journal, error)
+	// ListJournals returns journals touching the given user owner's
+	// accounts, newest first, with all lines (service filters to own).
+	ListJournals(ctx context.Context, ownerUID string, limit int) ([]Journal, error)
 	OutboxPending(ctx context.Context, limit int) ([]OutboxEvent, error)
 	MarkOutboxPublished(ctx context.Context, id string, now time.Time) error
 }

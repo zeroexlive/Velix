@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zeroexlive/Velix/internal/account"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/custody"
@@ -34,6 +35,7 @@ func main() {
 	var depStore deposits.Store
 	var trdStore trading.Store
 	var wdStore withdrawals.Store
+	var acctStore account.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -49,6 +51,7 @@ func main() {
 		depStore = deposits.NewPostgresStore(store.Pool)
 		trdStore = trading.NewPostgresStore(store.Pool)
 		wdStore = withdrawals.NewPostgresStore(store.Pool)
+		acctStore = account.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -58,6 +61,7 @@ func main() {
 		depStore = deposits.NewMemoryStore()
 		trdStore = trading.NewMemoryStore()
 		wdStore = withdrawals.NewMemoryStore()
+		acctStore = account.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -80,9 +84,11 @@ func main() {
 		ref = trading.NewReferenceClient("")
 	}
 
+	webSrv := web.NewWithAccount(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+		account.NewService(acctStore))
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.NewWithWithdrawals(cfg, log, svc, storeKind, led, dep, trd, ref, wd).Handler(),
+		Handler:           webSrv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -110,6 +116,20 @@ func main() {
 			}
 		}()
 	}
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				_, _ = webSrv.ConsumeOutbox(wctx)
+				cancel()
+			}
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

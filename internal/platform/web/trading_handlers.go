@@ -27,18 +27,18 @@ func (s *Server) registerTradingRoutes() {
 	s.mux.HandleFunc("GET /api/v1/public/markets/{symbol}/candles", s.handleCandles)
 	s.mux.HandleFunc("GET /api/v1/public/markets/{symbol}/reference", s.handleReference)
 	s.mux.HandleFunc("GET /api/v1/public/markets/{symbol}/stream", s.handleStream)
-	s.mux.HandleFunc("POST /api/v1/orders", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerTradeOwn, s.handlePlaceOrder)))
-	s.mux.HandleFunc("GET /api/v1/orders", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerTradeOwn, s.handleOwnOrders)))
-	s.mux.HandleFunc("GET /api/v1/orders/{id}", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerTradeOwn, s.handleOwnOrder)))
-	s.mux.HandleFunc("POST /api/v1/orders/{id}/cancel", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerTradeOwn, s.handleCancelOrder)))
-	s.mux.HandleFunc("POST /api/v1/orders/{id}/replace", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerTradeOwn, s.handleReplaceOrder)))
-	s.mux.HandleFunc("GET /api/v1/trades", s.authed(identity.RealmCustomer,
-		s.requirePerm(rbac.PermCustomerTradeOwn, s.handleOwnTrades)))
+	s.mux.HandleFunc("POST /api/v1/orders",
+		s.customerAuth("trade", rbac.PermCustomerTradeOwn, s.handlePlaceOrder))
+	s.mux.HandleFunc("GET /api/v1/orders",
+		s.customerAuth("read", rbac.PermCustomerTradeOwn, s.handleOwnOrders))
+	s.mux.HandleFunc("GET /api/v1/orders/{id}",
+		s.customerAuth("read", rbac.PermCustomerTradeOwn, s.handleOwnOrder))
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/cancel",
+		s.customerAuth("trade", rbac.PermCustomerTradeOwn, s.handleCancelOrder))
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/replace",
+		s.customerAuth("trade", rbac.PermCustomerTradeOwn, s.handleReplaceOrder))
+	s.mux.HandleFunc("GET /api/v1/trades",
+		s.customerAuth("read", rbac.PermCustomerTradeOwn, s.handleOwnTrades))
 	s.mux.HandleFunc("GET /staff/v1/admin/markets/{symbol}/orders", s.authed(identity.RealmStaff,
 		s.handleStaffMarketOrders))
 }
@@ -267,6 +267,9 @@ func (s *Server) handlePlaceOrder(w http.ResponseWriter, r *http.Request) {
 		s.tradingError(w, r, err)
 		return
 	}
+	_, _ = s.consumeOutbox(r.Context())
+	s.publishUser(ac.Account.UID, "orders")
+	s.publishUser(ac.Account.UID, "balances")
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
@@ -323,6 +326,7 @@ func (s *Server) handleCancelOrder(w http.ResponseWriter, r *http.Request) {
 		s.tradingError(w, r, err)
 		return
 	}
+	s.publishUser(ac.Account.UID, "orders")
 	writeJSON(w, http.StatusOK, map[string]any{"order": order})
 }
 
