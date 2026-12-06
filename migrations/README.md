@@ -1,7 +1,20 @@
 # Migrations
 
-PostgreSQL migrations, applied in filename order. Phase 1 ships
-`0001_identity_rbac_audit.sql` only. No migration runner is wired yet and
-no live PostgreSQL verification was run in Phase 1 (no `psql`/server on the
-build cell); CI must apply migrations to a real PostgreSQL before Phase 2.
-Never edit an applied migration; add a new numbered file.
+PostgreSQL migrations, applied in filename order by `cmd/migrate`
+(checksum-tracked in `schema_migrations`, one transaction per file,
+idempotent re-runs, hard failure if an applied file changes):
+
+```sh
+VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations apply
+VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
+```
+
+- `0001_identity_rbac_audit.sql` — identity realms, RBAC catalogue,
+  sessions, append-only audit.
+- `0002_auth.sql` — auth tokens, TOTP/recovery codes, email outbox,
+  session CSRF/step-up metadata.
+
+Never edit an applied migration; add a new numbered file. Live
+PostgreSQL verification runs in CI (postgres service + apply twice +
+integration tests). It was NOT run on the build cell (no PostgreSQL /
+Docker available there) — see AGENTS.md.

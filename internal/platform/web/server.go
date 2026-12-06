@@ -1,43 +1,98 @@
-// Package web is the Phase 1 HTTP foundation: health/readiness, public
-// locale and route registries, request IDs, security headers and the
-// pack's error envelope {code,message,request_id,details}. No trading,
-// wallet or auth endpoints exist yet; unknown paths return the envelope,
-// never a fake success.
+// Package web is the Phase 1 HTTP layer: health/readiness/metrics, public
+// registries, customer + staff auth (separate realms/cookies), CSRF,
+// default-deny RBAC middleware and the error envelope
+// {code,message,request_id,details}. No trading/wallet endpoints exist;
+// unknown paths return the envelope, never a fake success.
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
+	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/routes"
 )
 
 type Server struct {
-	cfg config.Config
-	log *slog.Logger
-	mux *http.ServeMux
+	cfg       config.Config
+	log       *slog.Logger
+	mux       *http.ServeMux
+	auth      *auth.Service
+	storeKind string // "postgres" | "memory_dev_only"
+	metrics   *metrics
 }
 
+// New builds a server with an in-memory auth store (sandbox dev/tests).
 func New(cfg config.Config, log *slog.Logger) *Server {
+	store := auth.NewMemoryStore()
+	return NewWithAuth(cfg, log, auth.NewService(store, nil, cfg.MFAKey), "memory_dev_only")
+}
+
+func NewWithAuth(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, storeKind: storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
+	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
 	s.mux.HandleFunc("GET /api/v1/public/locales", s.locales)
 	s.mux.HandleFunc("GET /api/v1/public/routes", s.routeRegistry)
+	s.registerAuthRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
 }
 
-func (s *Server) Handler() http.Handler {
-	return s.middleware(s.mux)
+func (s *Server) Handler() http.Handler { return s.middleware(s.mux) }
+
+// RedactingHandler wraps a slog handler, replacing sensitive attribute
+// values. Use for all Velix logging.
+func RedactingHandler(next slog.Handler) slog.Handler {
+	return &redactHandler{next: next}
+}
+
+type redactHandler struct{ next slog.Handler }
+
+func (h *redactHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.next.Enabled(ctx, l)
+}
+func (h *redactHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &redactHandler{next: h.next.WithAttrs(redactAttrs(attrs))}
+}
+func (h *redactHandler) WithGroup(name string) slog.Handler {
+	return &redactHandler{next: h.next.WithGroup(name)}
+}
+func (h *redactHandler) Handle(ctx context.Context, r slog.Record) error {
+	nr := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		nr.AddAttrs(redactAttrs([]slog.Attr{a})...)
+		return true
+	})
+	return h.next.Handle(ctx, nr)
+}
+
+func redactAttrs(attrs []slog.Attr) []slog.Attr {
+	out := make([]slog.Attr, len(attrs))
+	for i, a := range attrs {
+		k := strings.ToLower(a.Key)
+		if strings.Contains(k, "password") || strings.Contains(k, "token") ||
+			strings.Contains(k, "secret") || strings.Contains(k, "cookie") ||
+			strings.Contains(k, "authorization") || strings.Contains(k, "email") ||
+			strings.Contains(k, "database_url") || strings.Contains(k, "mfa_key") {
+			out[i] = slog.String(a.Key, "[redacted]")
+		} else {
+			out[i] = a
+		}
+	}
+	return out
 }
 
 func requestID() string {
@@ -52,8 +107,19 @@ type ctxKey string
 
 const requestIDKey ctxKey = "request_id"
 
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		id := requestID()
 		w.Header().Set("X-Request-Id", id)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -61,15 +127,36 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		w.Header().Set("Cache-Control", "no-store")
-		ctx := contextWithID(r, id)
-		s.log.Info("request", "request_id", id, "method", r.Method, "path", r.URL.Path)
+		sw := &statusWriter{ResponseWriter: w, status: 200}
 		defer func() {
 			if rec := recover(); rec != nil {
 				s.log.Error("panic", "request_id", id, "panic", rec)
-				writeError(w, id, http.StatusInternalServerError, "internal", "internal error")
+				writeError(sw, id, http.StatusInternalServerError, "internal", "internal error")
 			}
+			route := r.Pattern
+			if route == "" {
+				route = "unmatched"
+			}
+			s.metrics.observe(route, sw.status, time.Since(start))
+			s.log.Info("request", "request_id", id, "method", r.Method,
+				"path", r.URL.Path, "status", sw.status,
+				"duration_ms", time.Since(start).Milliseconds())
 		}()
-		next.ServeHTTP(w, ctx)
+		// Staff routes may be pinned to admin/support hostnames.
+		if strings.HasPrefix(r.URL.Path, "/staff/") && len(s.cfg.StaffHosts) > 0 {
+			host := strings.ToLower(r.Host)
+			allowed := false
+			for _, h := range s.cfg.StaffHosts {
+				if host == h {
+					allowed = true
+				}
+			}
+			if !allowed {
+				writeError(sw, id, http.StatusForbidden, "staff_host_denied", "staff routes are not served on this host")
+				return
+			}
+		}
+		next.ServeHTTP(sw, contextWithID(r, id))
 	})
 }
 
@@ -90,26 +177,36 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "environment": s.cfg.Env})
 }
 
-// ready reports foundation readiness honestly: custody, ledger and
-// matching are not implemented, so the service is not trade-ready.
+// ready reports readiness honestly: trade_ready stays false until ledger,
+// matching and custody exist and pass their gates.
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	dbState := s.storeKind
+	status := http.StatusOK
+	if s.storeKind == "postgres" {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := s.auth.Store.Ping(ctx); err != nil {
+			dbState = "unreachable"
+			status = http.StatusServiceUnavailable
+		} else {
+			dbState = "ok"
+		}
+	}
+	mfa := "unavailable_no_key"
+	if len(s.cfg.MFAKey) == 32 {
+		mfa = "ok"
+	}
+	writeJSON(w, status, map[string]any{
 		"status":      "foundation",
 		"environment": s.cfg.Env,
 		"trade_ready": false,
 		"components": map[string]string{
-			"config": "ok", "locales": "ok", "routes": "ok",
+			"config": "ok", "locales": "ok", "routes": "ok", "auth": "ok",
+			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
 			"custody": "not_implemented", "ledger": "not_implemented",
-			"matching": "not_implemented", "database": databaseState(s.cfg),
+			"matching": "not_implemented", "database": dbState,
 		},
 	})
-}
-
-func databaseState(cfg config.Config) string {
-	if cfg.DatabaseURL == "" {
-		return "not_configured"
-	}
-	return "configured_unverified"
 }
 
 func (s *Server) locales(w http.ResponseWriter, r *http.Request) {

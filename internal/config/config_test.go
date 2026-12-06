@@ -45,3 +45,24 @@ func TestTestnetAndLocaleAlias(t *testing.T) {
 		t.Fatalf("unexpected %+v", cfg)
 	}
 }
+
+func TestPhase1ConfigGates(t *testing.T) {
+	for name, m := range map[string]map[string]string{
+		"testnet without database": {"VELIX_ENV": "testnet"},
+		"insecure cookie testnet":  {"VELIX_ENV": "testnet", "VELIX_DATABASE_URL": "postgres://u:p@localhost/db", "VELIX_COOKIE_SECURE": "false"},
+		"bad mfa key":              {"VELIX_MFA_KEY": "not-base64!!"},
+		"short mfa key":            {"VELIX_MFA_KEY": "aGk="},
+		"email delivery invented":  {"VELIX_EMAIL_DELIVERY": "smtp"},
+	} {
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s: expected refusal", name)
+		}
+	}
+	cfg, err := Load(env(map[string]string{"VELIX_COOKIE_SECURE": "false", "VELIX_STAFF_HOSTS": "Admin.Example, support.example"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CookieSecure || len(cfg.StaffHosts) != 2 || cfg.StaffHosts[0] != "admin.example" {
+		t.Fatalf("unexpected %+v", cfg)
+	}
+}

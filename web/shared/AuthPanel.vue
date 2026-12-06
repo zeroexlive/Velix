@@ -1,0 +1,274 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { api, ApiFailure, type AccountView, type SessionView } from './api'
+
+// Auth panel wired to the real Phase 1 API. States are honest: email
+// delivery unavailable is shown as such, never as a sent email.
+const props = defineProps<{
+  workspace: 'trader' | 'admin' | 'support'
+  t: Record<string, string>
+  locale: string
+}>()
+
+const staff = props.workspace !== 'trader'
+const base = staff ? '/staff/v1/auth' : '/api/v1/auth'
+
+type View = 'loading' | 'login' | 'register' | 'verify' | 'reset' | 'invite' | 'account'
+const view = ref<View>('loading')
+const account = ref<AccountView | null>(null)
+const sessions = ref<SessionView[]>([])
+const error = ref('')
+const notice = ref('')
+const busy = ref(false)
+const email = ref('')
+const password = ref('')
+const mfaCode = ref('')
+const token = ref('')
+const newPassword = ref('')
+const totpSecret = ref('')
+const recoveryCodes = ref<string[]>([])
+const mfaEnrolmentRequired = ref(false)
+
+function fail(e: unknown) {
+  error.value = e instanceof ApiFailure ? `${props.t.authFailed ?? ''}: ${e.message} (${e.code})` : (props.t.authFailed ?? '')
+}
+
+async function loadMe() {
+  try {
+    const res = await api<{ account: AccountView }>(`${base}/me`)
+    account.value = res.account
+    mfaEnrolmentRequired.value = res.account.mfa_required && !res.account.mfa_enabled
+    view.value = 'account'
+    await loadSessions()
+  } catch {
+    view.value = 'login'
+  }
+}
+
+async function loadSessions() {
+  try {
+    const res = await api<{ sessions: SessionView[] }>(`${base}/sessions`)
+    sessions.value = res.sessions
+  } catch {
+    sessions.value = []
+  }
+}
+
+async function submit(fn: () => Promise<void>) {
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await fn()
+  } catch (e) {
+    fail(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+const login = () =>
+  submit(async () => {
+    const res = await api<{ account: AccountView; mfa_enrolment_required: boolean }>(`${base}/login`, {
+      method: 'POST',
+      body: JSON.stringify({ email: email.value, password: password.value, mfa_code: mfaCode.value }),
+    })
+    account.value = res.account
+    mfaEnrolmentRequired.value = res.mfa_enrolment_required
+    password.value = ''
+    mfaCode.value = ''
+    view.value = 'account'
+    await loadSessions()
+  })
+
+const register = () =>
+  submit(async () => {
+    const res = await api<{ email_delivery: string }>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email: email.value, password: password.value, locale: props.locale }),
+    })
+    password.value = ''
+    notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
+    view.value = 'verify'
+  })
+
+const verify = () =>
+  submit(async () => {
+    await api('/api/v1/auth/verify-email', { method: 'POST', body: JSON.stringify({ token: token.value }) })
+    token.value = ''
+    view.value = 'login'
+  })
+
+const resend = () =>
+  submit(async () => {
+    const res = await api<{ email_delivery: string }>('/api/v1/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email: email.value }),
+    })
+    notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
+  })
+
+const requestReset = () =>
+  submit(async () => {
+    const res = await api<{ email_delivery: string }>(`${base}/password-reset/request`, {
+      method: 'POST',
+      body: JSON.stringify({ email: email.value }),
+    })
+    notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
+  })
+
+const confirmReset = () =>
+  submit(async () => {
+    await api('/api/v1/auth/password-reset/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ token: token.value, password: newPassword.value }),
+    })
+    token.value = ''
+    newPassword.value = ''
+    view.value = 'login'
+  })
+
+const acceptInvite = () =>
+  submit(async () => {
+    await api('/staff/v1/auth/invite/accept', {
+      method: 'POST',
+      body: JSON.stringify({ token: token.value, password: newPassword.value }),
+    })
+    token.value = ''
+    newPassword.value = ''
+    view.value = 'login'
+  })
+
+const logout = () =>
+  submit(async () => {
+    await api(`${base}/logout`, { method: 'POST', body: '{}' })
+    account.value = null
+    sessions.value = []
+    view.value = 'login'
+  })
+
+const enrolMfa = () =>
+  submit(async () => {
+    const res = await api<{ secret: string }>(`${base}/mfa/enrol`, { method: 'POST', body: '{}' })
+    totpSecret.value = res.secret
+  })
+
+const confirmMfa = () =>
+  submit(async () => {
+    const res = await api<{ recovery_codes: string[] }>(`${base}/mfa/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ code: mfaCode.value }),
+    })
+    recoveryCodes.value = res.recovery_codes
+    totpSecret.value = ''
+    mfaCode.value = ''
+    mfaEnrolmentRequired.value = false
+    await loadMe()
+  })
+
+const revoke = (id: string) =>
+  submit(async () => {
+    await api(`${base}/sessions/revoke`, { method: 'POST', body: JSON.stringify({ session_id: id }) })
+    await loadSessions()
+  })
+
+const revokeOthers = () =>
+  submit(async () => {
+    await api(`${base}/sessions/revoke`, { method: 'POST', body: JSON.stringify({ others: true }) })
+    await loadSessions()
+  })
+
+onMounted(loadMe)
+</script>
+
+<template>
+  <section class="rounded-[24px] border border-line bg-white p-6" aria-live="polite">
+    <p v-if="view === 'loading'" class="text-subdued">{{ t.loadingAccount }}</p>
+
+    <template v-else-if="view === 'account' && account">
+      <h2 class="text-xl font-bold">{{ t.signedInAs }} {{ account.email }}</h2>
+      <p class="mt-1 text-sm text-subdued">{{ account.uid }} · {{ account.status }} · {{ account.roles.join(', ') }}</p>
+      <p v-if="mfaEnrolmentRequired" class="mt-3 rounded-[11px] bg-accent px-3 py-2 text-sm font-semibold">
+        {{ t.mfaRequired }}
+      </p>
+      <div v-if="!account.mfa_enabled" class="mt-4 space-y-3">
+        <button class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy" @click="enrolMfa">
+          {{ t.enrolMfa }}
+        </button>
+        <p v-if="totpSecret" class="break-all text-sm">{{ t.totpSecret }}: <code>{{ totpSecret }}</code></p>
+        <div v-if="totpSecret" class="flex gap-2">
+          <input v-model="mfaCode" inputmode="numeric" autocomplete="one-time-code" :placeholder="t.mfaCode" class="w-full rounded-[11px] border border-line px-3 py-2" />
+          <button class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy" @click="confirmMfa">
+            {{ t.confirmMfa }}
+          </button>
+        </div>
+      </div>
+      <div v-if="recoveryCodes.length" class="mt-4">
+        <p class="text-sm font-semibold">{{ t.recoveryCodes }}</p>
+        <ul class="mt-2 grid grid-cols-2 gap-1 font-mono text-sm">
+          <li v-for="c in recoveryCodes" :key="c">{{ c }}</li>
+        </ul>
+      </div>
+      <h3 class="mt-6 font-semibold">{{ t.sessions }}</h3>
+      <ul class="mt-2 space-y-2 text-sm">
+        <li v-for="s in sessions" :key="s.id" class="flex flex-wrap items-center gap-2">
+          <span class="font-mono">{{ s.id.slice(0, 8) }}</span>
+          <span class="text-subdued">{{ s.created_at }}</span>
+          <span v-if="s.current" class="rounded-full bg-accent px-2 py-0.5">{{ t.currentSession }}</span>
+          <button v-if="s.active && !s.current" class="underline disabled:opacity-50" :disabled="busy" @click="revoke(s.id)">
+            {{ t.revoke }}
+          </button>
+        </li>
+      </ul>
+      <div class="mt-4 flex gap-3">
+        <button class="rounded-full border border-line px-4 py-2 text-sm disabled:opacity-50" :disabled="busy" @click="revokeOthers">
+          {{ t.revokeOthers }}
+        </button>
+        <button class="rounded-full border border-line px-4 py-2 text-sm disabled:opacity-50" :disabled="busy" @click="logout">
+          {{ t.signOut }}
+        </button>
+      </div>
+    </template>
+
+    <form v-else class="space-y-3" @submit.prevent="view === 'login' ? login() : view === 'register' ? register() : view === 'verify' ? verify() : view === 'invite' ? acceptInvite() : confirmReset()">
+      <h2 class="text-xl font-bold">
+        {{ staff ? t.staffSignIn : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'reset' ? t.resetPassword : t.signIn }}
+      </h2>
+      <label v-if="view === 'login' || view === 'register' || view === 'reset'" class="block text-sm">
+        {{ t.email }}
+        <input v-model="email" type="email" required autocomplete="email" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <label v-if="view === 'login' || view === 'register'" class="block text-sm">
+        {{ t.password }}
+        <input v-model="password" type="password" required minlength="12" :autocomplete="view === 'register' ? 'new-password' : 'current-password'" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <label v-if="view === 'login'" class="block text-sm">
+        {{ t.mfaCode }}
+        <input v-model="mfaCode" autocomplete="one-time-code" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <label v-if="view === 'verify' || view === 'reset' || view === 'invite'" class="block text-sm">
+        {{ view === 'invite' ? t.inviteToken : t.verificationToken }}
+        <input v-model="token" required class="mt-1 w-full rounded-[11px] border border-line px-3 py-2 font-mono" />
+      </label>
+      <label v-if="view === 'reset' || view === 'invite'" class="block text-sm">
+        {{ t.newPassword }}
+        <input v-model="newPassword" type="password" required minlength="12" autocomplete="new-password" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <button type="submit" class="rounded-full bg-brand px-5 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy">
+        {{ busy ? t.loading : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'reset' ? t.resetPassword : view === 'invite' ? t.acceptInvite : t.signIn }}
+      </button>
+      <div class="flex flex-wrap gap-3 text-sm">
+        <button v-if="!staff && view !== 'register'" type="button" class="underline" @click="view = 'register'">{{ t.signUp }}</button>
+        <button v-if="view !== 'login'" type="button" class="underline" @click="view = 'login'">{{ t.signIn }}</button>
+        <button v-if="!staff && view === 'login'" type="button" class="underline" @click="view = 'verify'">{{ t.verifyEmail }}</button>
+        <button v-if="view === 'login'" type="button" class="underline" @click="view = 'reset'">{{ t.forgotPassword }}</button>
+        <button v-if="staff && view === 'login'" type="button" class="underline" @click="view = 'invite'">{{ t.acceptInvite }}</button>
+        <button v-if="view === 'verify'" type="button" class="underline" :disabled="busy" @click="resend">{{ t.resendVerification }}</button>
+        <button v-if="view === 'reset'" type="button" class="underline" :disabled="busy" @click="requestReset">{{ t.resetPassword }}</button>
+      </div>
+    </form>
+
+    <p v-if="notice" class="mt-3 text-sm text-subdued">{{ notice }}</p>
+    <p v-if="error" role="alert" class="mt-3 text-sm font-semibold text-red-700">{{ error }}</p>
+  </section>
+</template>

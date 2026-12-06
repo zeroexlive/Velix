@@ -8,6 +8,15 @@ import tailwindcss from '@tailwindcss/vite'
 // gateway; this config only guarantees entry separation.
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
+  server: {
+    // Dev only: API runs separately (go run ./cmd/api or docker compose).
+    proxy: {
+      '/api': 'http://127.0.0.1:8080',
+      '/staff': 'http://127.0.0.1:8080',
+      '/healthz': 'http://127.0.0.1:8080',
+      '/readyz': 'http://127.0.0.1:8080',
+    },
+  },
   build: {
     rollupOptions: {
       input: {

@@ -142,3 +142,35 @@ func AllRoles() map[string]identity.Realm {
 	}
 	return out
 }
+
+// PermissionsFor lists the principal's granted permissions (sorted by
+// catalogue order of first grant). Default-deny: invalid principals and
+// realm-mismatched roles contribute nothing.
+func PermissionsFor(p identity.Principal) []Permission {
+	if p.Validate() != nil {
+		return nil
+	}
+	seen := map[Permission]bool{}
+	var out []Permission
+	for _, role := range p.Roles {
+		d, ok := roles[role]
+		if !ok || d.realm != p.Realm {
+			continue
+		}
+		for perm := range d.perms {
+			if !seen[perm] {
+				seen[perm] = true
+				out = append(out, perm)
+			}
+		}
+	}
+	// Deterministic order for API responses/tests.
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j] < out[i] {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
+}

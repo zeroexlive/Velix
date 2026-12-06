@@ -4,6 +4,7 @@ import { LOCALES, lookupLocale } from './i18n/registry'
 import messages from './i18n/messages.json'
 import logoUrl from './assets/velix-logo.svg'
 import tradeArt from './assets/trade.webp'
+import AuthPanel from './AuthPanel.vue'
 
 // Phase 1 shell only: navigation chrome, locale/RTL switching and an
 // honest unavailable state. No balances, prices or trading controls are
@@ -61,11 +62,14 @@ watchEffect(() => {
           {{ t.noResults }}
         </p>
       </section>
-      <img
-        :src="tradeArt"
-        alt=""
-        class="w-full rounded-[32px] border border-line bg-white object-cover"
-      />
+      <div class="space-y-6">
+        <AuthPanel :workspace="props.workspace" :t="t" :locale="localeId" />
+        <img
+          :src="tradeArt"
+          alt=""
+          class="w-full rounded-[32px] border border-line bg-white object-cover"
+        />
+      </div>
     </main>
   </div>
 </template>

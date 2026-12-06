@@ -42,8 +42,58 @@ Failed / unrun (honest):
   unreviewed; shell seed translations are pack-provided, also unreviewed.
 - CI not run on GitHub; nothing pushed. Remote write access unproven.
 
+Update: Phase 0/1 was pushed 2026-12-07 as 45 text files to remote `main`
+`48d14bca` (generated initial commit `da2db43` first; `trade.webp` +
+`ci.yml` local-only). Write access proven.
+
+## Phase 1 remainder — 2026-12-07 (local only, not pushed)
+Delivered: customer auth (register/verify/resend/login/logout, password
+reset revoking sessions), staff realm (invite accept, separate
+cookies/host gate, mandatory MFA enrolment gate, provisioning behind
+`staff.provision` + step-up, `cmd/admin` bootstrap), Argon2id passwords,
+hashed single-use tokens/sessions/recovery codes, TOTP MFA with
+AES-GCM-encrypted secrets, CSRF double-submit, rate limiting, step-up,
+session list/revoke, HTTP deny-matrix tests (CS denied admin/provision,
+customer denied staff routes), `auth.Store` port with in-memory +
+PostgreSQL implementations, migration `0002_auth.sql`, checksum
+migration runner (`cmd/migrate`), Docker Compose sandbox
+(api/postgres/redis/nats + migrate job, non-root Dockerfile),
+observability (redacted structured logs, `/metrics`, honest readiness,
+graceful shutdown), wired auth UI in trader/admin/support shells with
+51 keys x 9 locales (new translations unreviewed), OpenAPI expanded.
+Email delivery remains honestly unavailable (outbox intent, no raw token
+stored, responses say so). Unverified customers can sign in as
+`pending_verification`; verification must gate future financial features.
+
+Verified (exact):
+- `go vet ./...` pass; `go test ./...` pass (auth flows, token
+  single-use/expiry, reset revokes sessions, MFA/recovery single-use,
+  rate limit, step-up, staff invite/mandatory MFA, HTTP flow + CSRF +
+  cookie flags, HTTP deny matrix, metrics/readiness, staff host gate,
+  migration runner order/idempotency/checksum, config gates).
+  PostgreSQL integration test skipped locally (no
+  `VELIX_TEST_DATABASE_URL`); CI workflow (local-only) now defines a real
+  postgres:17 service, applies migrations twice, runs tests with it.
+- `npm run build` (vue-tsc strict + Vite) pass, three entries.
+- Built API smoke (in-memory, sandbox): register 201
+  `email_delivery:unavailable` -> login 200 + cookies -> me 200 ->
+  logout without CSRF 403 -> logout with CSRF 200 -> me 401;
+  readyz `trade_ready:false`, `database:memory_dev_only`; metrics
+  `velix_trade_ready 0`; logs contain no smoke email.
+- Compose/CI YAML parsed OK (services api/migrate/nats/postgres/redis).
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT verified locally: no PostgreSQL/Docker on cell;
+  compose stack not started, images not pulled (concurrent NI/Custodium
+  load). PG store + migrations are CI-verified only once Lucas pushes
+  the workflow or runs compose.
+- Screenshot check still blocked by environment policy (not retried);
+  UI verified by typecheck/build only.
+- No real email provider, passkeys, Redis-backed rate limiting,
+  OpenTelemetry tracing, ledger/matching/custody/Ourbit calls, or 131
+  screens. New auth translations unreviewed by native speakers.
+
 ## Next
-Phase 1 remainder: auth (register/verify/login/MFA/sessions, staff realm),
-migration runner + real PostgreSQL CI, Docker Compose dev, observability.
 Phase 2: assets/networks, exact ledger/holds/journals/outbox with
-concurrent PostgreSQL conservation tests. Push/PR awaits Lucas.
+concurrent PostgreSQL conservation tests. Push of this slice awaits
+Lucas (`trade.webp` + `ci.yml` remain local-only).

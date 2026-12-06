@@ -1,0 +1,251 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/zeroexlive/Velix/internal/identity"
+)
+
+// MemoryStore is the test/dev Store. It is not durable and must never be
+// presented as production persistence; readiness reports it as such.
+type MemoryStore struct {
+	mu       sync.Mutex
+	accounts map[string]*Account // realm|uid
+	byEmail  map[string]string   // realm|email -> realm|uid
+	sessions map[string]*Session
+	tokens   map[string]*memToken // purpose|hash -> token
+	recovery map[string][][]byte  // realm|uid -> hashes (consumed = nil entry)
+	outbox   []OutboxIntent
+	audit    []string
+}
+
+type memToken struct {
+	realm   identity.Realm
+	uid     string
+	expires time.Time
+	used    bool
+}
+
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		accounts: map[string]*Account{}, byEmail: map[string]string{},
+		sessions: map[string]*Session{}, tokens: map[string]*memToken{},
+		recovery: map[string][][]byte{},
+	}
+}
+
+func key(realm identity.Realm, id string) string { return string(realm) + "|" + id }
+
+func (s *MemoryStore) Ping(context.Context) error { return nil }
+
+func (s *MemoryStore) CreateAccount(_ context.Context, a Account) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, dup := s.byEmail[key(a.Realm, a.Email)]; dup {
+		return ErrEmailTaken
+	}
+	cp := a
+	s.accounts[key(a.Realm, a.UID)] = &cp
+	s.byEmail[key(a.Realm, a.Email)] = key(a.Realm, a.UID)
+	return nil
+}
+
+func (s *MemoryStore) AccountByEmail(_ context.Context, realm identity.Realm, email string) (Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, ok := s.byEmail[key(realm, email)]
+	if !ok {
+		return Account{}, ErrNotFound
+	}
+	return *s.accounts[k], nil
+}
+
+func (s *MemoryStore) AccountByUID(_ context.Context, realm identity.Realm, uid string) (Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.accounts[key(realm, uid)]
+	if !ok {
+		return Account{}, ErrNotFound
+	}
+	return *a, nil
+}
+
+func (s *MemoryStore) ListAccounts(_ context.Context, realm identity.Realm, limit int) ([]Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Account
+	for _, a := range s.accounts {
+		if a.Realm == realm {
+			cp := *a
+			cp.PasswordHash = ""
+			cp.TOTPSecretEnc, cp.TOTPPendingEnc = nil, nil
+			out = append(out, cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) mutate(realm identity.Realm, uid string, fn func(*Account)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.accounts[key(realm, uid)]
+	if !ok {
+		return ErrNotFound
+	}
+	fn(a)
+	a.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+func (s *MemoryStore) UpdatePassword(_ context.Context, realm identity.Realm, uid, hash string) error {
+	return s.mutate(realm, uid, func(a *Account) { a.PasswordHash = hash })
+}
+func (s *MemoryStore) UpdateStatus(_ context.Context, realm identity.Realm, uid, status string, verifiedAt *time.Time) error {
+	return s.mutate(realm, uid, func(a *Account) {
+		a.Status = status
+		if verifiedAt != nil {
+			a.EmailVerifiedAt = verifiedAt
+		}
+	})
+}
+func (s *MemoryStore) SetTOTPPending(_ context.Context, realm identity.Realm, uid string, enc []byte) error {
+	return s.mutate(realm, uid, func(a *Account) { a.TOTPPendingEnc = enc })
+}
+func (s *MemoryStore) SetTOTPEnabled(_ context.Context, realm identity.Realm, uid string, enc []byte, enabled bool) error {
+	return s.mutate(realm, uid, func(a *Account) {
+		a.TOTPSecretEnc = enc
+		a.TOTPPendingEnc = nil
+		a.TOTPEnabled = enabled
+	})
+}
+func (s *MemoryStore) SetStaffRoles(_ context.Context, uid string, roles []string, _ string) error {
+	return s.mutate(identity.RealmStaff, uid, func(a *Account) { a.Roles = append([]string(nil), roles...) })
+}
+
+func (s *MemoryStore) CreateSession(_ context.Context, sess Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := sess
+	s.sessions[sess.ID] = &cp
+	return nil
+}
+func (s *MemoryStore) SessionByTokenHash(_ context.Context, hash []byte) (Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if bytes.Equal(sess.TokenHash, hash) {
+			return *sess, nil
+		}
+	}
+	return Session{}, ErrNotFound
+}
+func (s *MemoryStore) ListSessions(_ context.Context, realm identity.Realm, uid string) ([]Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Session
+	for _, sess := range s.sessions {
+		if sess.Realm == realm && sess.SubjectUID == uid {
+			out = append(out, *sess)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+func (s *MemoryStore) RevokeSession(_ context.Context, id string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if sess.RevokedAt == nil {
+		sess.RevokedAt = &now
+	}
+	return nil
+}
+func (s *MemoryStore) RevokeSessionsForSubject(_ context.Context, realm identity.Realm, uid, exceptID string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if sess.Realm == realm && sess.SubjectUID == uid && sess.ID != exceptID && sess.RevokedAt == nil {
+			t := now
+			sess.RevokedAt = &t
+		}
+	}
+	return nil
+}
+func (s *MemoryStore) UpdateSessionStepUp(_ context.Context, id string, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return ErrNotFound
+	}
+	sess.StepUpUntil = &until
+	return nil
+}
+func (s *MemoryStore) TouchSession(_ context.Context, id string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[id]; ok {
+		sess.LastSeenAt = now
+	}
+	return nil
+}
+
+func (s *MemoryStore) CreateToken(_ context.Context, realm identity.Realm, uid string, purpose TokenPurpose, hash []byte, expires time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens[string(purpose)+"|"+string(hash)] = &memToken{realm, uid, expires, false}
+	return nil
+}
+func (s *MemoryStore) ConsumeToken(_ context.Context, purpose TokenPurpose, hash []byte, now time.Time) (identity.Realm, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tokens[string(purpose)+"|"+string(hash)]
+	if !ok || t.used || !now.Before(t.expires) {
+		return "", "", ErrTokenInvalid
+	}
+	t.used = true
+	return t.realm, t.uid, nil
+}
+
+func (s *MemoryStore) ReplaceRecoveryCodes(_ context.Context, realm identity.Realm, uid string, hashes [][]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recovery[key(realm, uid)] = hashes
+	return nil
+}
+func (s *MemoryStore) ConsumeRecoveryCode(_ context.Context, realm identity.Realm, uid string, hash []byte, _ time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	codes := s.recovery[key(realm, uid)]
+	for i, h := range codes {
+		if h != nil && bytes.Equal(h, hash) {
+			codes[i] = nil
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *MemoryStore) CreateOutbox(_ context.Context, o OutboxIntent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outbox = append(s.outbox, o)
+	return nil
+}
+func (s *MemoryStore) Audit(_ context.Context, realm identity.Realm, actorUID, action, resource, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.audit = append(s.audit, string(realm)+"|"+actorUID+"|"+action+"|"+resource)
+	return nil
+}

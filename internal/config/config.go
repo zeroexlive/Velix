@@ -7,6 +7,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -28,8 +29,12 @@ const (
 type Config struct {
 	Env           Environment
 	Addr          string
-	DatabaseURL   string // optional in Phase 1; never logged
+	DatabaseURL   string // optional in sandbox; never logged
 	DefaultLocale string
+	CookieSecure  bool     // default true; sandbox compose may set false
+	MFAKey        []byte   // 32-byte AES key from VELIX_MFA_KEY (base64); never logged
+	StaffHosts    []string // optional Host allowlist for /staff/* routes
+	EmailDelivery string   // only "unavailable" exists in Phase 1
 }
 
 func truthy(v string) bool {
@@ -50,6 +55,8 @@ func Load(getenv func(string) string) (Config, error) {
 		Env:           EnvSandbox,
 		Addr:          "127.0.0.1:8080",
 		DefaultLocale: i18n.Default,
+		CookieSecure:  true,
+		EmailDelivery: "unavailable",
 	}
 	if v := strings.TrimSpace(getenv("VELIX_ENV")); v != "" {
 		cfg.Env = Environment(strings.ToLower(v))
@@ -79,6 +86,35 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("config: VELIX_DATABASE_URL must be a postgres:// URL")
 		}
 		cfg.DatabaseURL = v
+	}
+	if v := strings.TrimSpace(getenv("VELIX_COOKIE_SECURE")); v != "" {
+		cfg.CookieSecure = truthy(v)
+		if !cfg.CookieSecure && cfg.Env != EnvSandbox {
+			return Config{}, errors.New("config: VELIX_COOKIE_SECURE=false refused outside sandbox")
+		}
+	}
+	if v := strings.TrimSpace(getenv("VELIX_MFA_KEY")); v != "" {
+		key, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(key) != 32 {
+			return Config{}, errors.New("config: VELIX_MFA_KEY must be base64-encoded 32 bytes")
+		}
+		cfg.MFAKey = key
+	}
+	if v := strings.TrimSpace(getenv("VELIX_STAFF_HOSTS")); v != "" {
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+				cfg.StaffHosts = append(cfg.StaffHosts, h)
+			}
+		}
+	}
+	if v := strings.TrimSpace(getenv("VELIX_EMAIL_DELIVERY")); v != "" {
+		if v != "unavailable" {
+			return Config{}, fmt.Errorf("config: VELIX_EMAIL_DELIVERY %q not implemented in Phase 1 (only unavailable)", v)
+		}
+		cfg.EmailDelivery = v
+	}
+	if cfg.Env == EnvTestnet && cfg.DatabaseURL == "" {
+		return Config{}, errors.New("config: testnet requires VELIX_DATABASE_URL (in-memory store is sandbox-dev only)")
 	}
 	if v := strings.TrimSpace(getenv("VELIX_DEFAULT_LOCALE")); v != "" {
 		loc, ok := i18n.Lookup(v)

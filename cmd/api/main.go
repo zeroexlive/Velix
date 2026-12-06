@@ -1,4 +1,4 @@
-// Command api runs the Velix Phase 1 foundation API (sandbox/testnet only).
+// Command api runs the Velix Phase 1 API (sandbox/testnet only).
 package main
 
 import (
@@ -11,20 +11,41 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/platform/web"
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := slog.New(web.RedactingHandler(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		log.Error("config refused", "error", err.Error())
 		os.Exit(2)
 	}
+
+	var svc *auth.Service
+	storeKind := "memory_dev_only"
+	if cfg.DatabaseURL != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		store, err := auth.NewPostgresStore(ctx, cfg.DatabaseURL)
+		cancel()
+		if err != nil {
+			log.Error("database connect refused", "error", err.Error())
+			os.Exit(1)
+		}
+		defer store.Pool.Close()
+		svc = auth.NewService(store, nil, cfg.MFAKey)
+		storeKind = "postgres"
+	} else {
+		// Sandbox-dev only; config refuses this for testnet.
+		log.Warn("no VELIX_DATABASE_URL: using in-memory auth store (not durable, sandbox only)")
+		svc = auth.NewService(auth.NewMemoryStore(), nil, cfg.MFAKey)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.New(cfg, log).Handler(),
+		Handler:           web.NewWithAuth(cfg, log, svc, storeKind).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -38,9 +59,11 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	log.Info("velix api listening", "addr", cfg.Addr, "environment", cfg.Env, "trade_ready", false)
+	log.Info("velix api listening", "addr", cfg.Addr, "environment", cfg.Env,
+		"store", storeKind, "email_delivery", cfg.EmailDelivery, "trade_ready", false)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("serve", "error", err.Error())
 		os.Exit(1)
 	}
+	log.Info("velix api stopped")
 }

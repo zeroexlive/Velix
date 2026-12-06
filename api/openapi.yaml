@@ -1,28 +1,67 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 1 foundation)
-  version: 0.1.0
+  title: Velix API (Phase 1)
+  version: 0.2.0
   description: >
-    Foundation endpoints only. No trading, wallet or auth endpoints exist
-    yet. Errors use the envelope {code, message, request_id, details}.
+    Foundation + auth endpoints. No trading, wallet, ledger or custody
+    endpoints exist yet; readiness reports trade_ready=false. Errors use
+    the envelope {code, message, request_id, details}. Customer and staff
+    are separate realms with separate session/CSRF cookies; cookie-auth
+    mutations require the X-CSRF-Token double-submit header. Email
+    delivery is unavailable in this phase: token endpoints report
+    email_delivery=unavailable honestly instead of claiming a send.
 paths:
   /healthz:
-    get:
-      summary: Liveness
-      responses:
-        '200': { description: OK }
+    get: { summary: Liveness, responses: { '200': { description: OK } } }
   /readyz:
-    get:
-      summary: Foundation readiness (trade_ready is false in Phase 1)
-      responses:
-        '200': { description: Component states }
+    get: { summary: Readiness (trade_ready false in Phase 1), responses: { '200': { description: Component states }, '503': { description: Database unreachable } } }
+  /metrics:
+    get: { summary: Prometheus text metrics (bounded cardinality), responses: { '200': { description: Metrics } } }
   /api/v1/public/locales:
-    get:
-      summary: Nine-locale registry
-      responses:
-        '200': { description: Locales with direction flags }
+    get: { summary: Nine-locale registry, responses: { '200': { description: Locales } } }
   /api/v1/public/routes:
-    get:
-      summary: 131-route catalogue derived from the design pack
-      responses:
-        '200': { description: Route counts and registry }
+    get: { summary: 131-route catalogue, responses: { '200': { description: Routes } } }
+  /api/v1/auth/register:
+    post: { summary: Register customer (pending verification), responses: { '201': { description: Account + email_delivery }, '409': { description: Email taken } } }
+  /api/v1/auth/verify-email:
+    post: { summary: Consume verification token (single-use), responses: { '200': { description: Verified } } }
+  /api/v1/auth/resend-verification:
+    post: { summary: Resend verification (enumeration-safe), responses: { '202': { description: Accepted } } }
+  /api/v1/auth/login:
+    post: { summary: Customer login (sets session+CSRF cookies), responses: { '200': { description: Account }, '401': { description: Invalid credentials or MFA required }, '429': { description: Rate limited } } }
+  /api/v1/auth/password-reset/request:
+    post: { summary: Request reset (enumeration-safe), responses: { '202': { description: Accepted } } }
+  /api/v1/auth/password-reset/confirm:
+    post: { summary: Confirm reset; revokes all sessions, responses: { '200': { description: Reset } } }
+  /api/v1/auth/logout:
+    post: { summary: Logout (CSRF required), responses: { '200': { description: Logged out } } }
+  /api/v1/auth/me:
+    get: { summary: Current customer principal + permissions, responses: { '200': { description: Account } } }
+  /api/v1/auth/sessions:
+    get: { summary: List own sessions, responses: { '200': { description: Sessions } } }
+  /api/v1/auth/sessions/revoke:
+    post: { summary: Revoke own session(s), responses: { '200': { description: Revoked } } }
+  /api/v1/auth/step-up:
+    post: { summary: Re-authenticate for sensitive actions, responses: { '200': { description: Stepped up } } }
+  /api/v1/auth/mfa/enrol:
+    post: { summary: Start TOTP enrolment (secret shown once), responses: { '200': { description: Secret + otpauth URL }, '503': { description: MFA key not configured } } }
+  /api/v1/auth/mfa/confirm:
+    post: { summary: Confirm TOTP; returns recovery codes once, responses: { '200': { description: MFA enabled } } }
+  /api/v1/auth/mfa/disable:
+    post: { summary: Disable customer MFA (step-up required), responses: { '200': { description: Disabled } } }
+  /staff/v1/auth/login:
+    post: { summary: Staff login (separate realm/cookies; MFA gate), responses: { '200': { description: Account + mfa_enrolment_required } } }
+  /staff/v1/auth/invite/accept:
+    post: { summary: Accept staff invite, set initial password, responses: { '200': { description: Accepted } } }
+  /staff/v1/auth/me:
+    get: { summary: Current staff principal, responses: { '200': { description: Account } } }
+  /staff/v1/auth/mfa/enrol:
+    post: { summary: Staff TOTP enrolment, responses: { '200': { description: Secret } } }
+  /staff/v1/auth/mfa/confirm:
+    post: { summary: Staff TOTP confirm, responses: { '200': { description: MFA enabled } } }
+  /staff/v1/admin/users:
+    get: { summary: List accounts (admin.user.read), responses: { '200': { description: Customers + staff }, '403': { description: Forbidden / MFA enrolment required } } }
+  /staff/v1/admin/staff:
+    post: { summary: Provision staff (staff.provision + step-up), responses: { '201': { description: Staff account } } }
+  /staff/v1/cs/cases:
+    get: { summary: CS cases (support.case.read; honestly empty, not implemented), responses: { '200': { description: Empty list } } }

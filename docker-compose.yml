@@ -1,0 +1,54 @@
+# Velix dev sandbox. NOT production: placeholder credentials, email
+# delivery unavailable, trade_ready=false. Redis/NATS are present per the
+# pack architecture but are never authoritative for funds/orders.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: velix_sandbox
+      POSTGRES_USER: velix
+      POSTGRES_PASSWORD: velix_sandbox_only_change_me
+    volumes:
+      - velix_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velix -d velix_sandbox"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no"]
+  nats:
+    image: nats:2-alpine
+    command: ["-js"]
+  migrate:
+    build: .
+    entrypoint: ["velix-migrate", "-dir", "/migrations", "apply"]
+    environment:
+      VELIX_DATABASE_URL: postgres://velix:velix_sandbox_only_change_me@postgres:5432/velix_sandbox?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    build: .
+    environment:
+      VELIX_ENV: sandbox
+      VELIX_ADDR: 0.0.0.0:8080
+      VELIX_DATABASE_URL: postgres://velix:velix_sandbox_only_change_me@postgres:5432/velix_sandbox?sslmode=disable
+      # Sandbox-only: plain HTTP on localhost. Refused outside sandbox.
+      VELIX_COOKIE_SECURE: "false"
+      # Generate a real one for any shared environment:
+      #   openssl rand -base64 32
+      VELIX_MFA_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      VELIX_EMAIL_DELIVERY: unavailable
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+      nats:
+        condition: service_started
+volumes:
+  velix_pgdata:
