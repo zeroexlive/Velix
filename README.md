@@ -1,12 +1,12 @@
 # Velix
 
-Independent crypto-to-crypto spot exchange (in development, Phase 3
-custody/deposits). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
+Independent crypto-to-crypto spot exchange (in development, Phase 4
+spot matching). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
 Custodium as sole MPC custody provider, Ourbit for reference price/candles
 only. Sandbox/testnet only: no real funds, mainnet signing or public
 launch before independent security/legal review and written sign-off.
 
-Current state: Phase 3 complete locally (not pushed) — fail-closed config, nine-locale
+Current state: Phase 4 complete locally (not pushed) — fail-closed config, nine-locale
 and 131-route registries, customer+staff auth (Argon2id, email-verification
 and reset tokens, TOTP MFA + recovery codes, hashed sessions, CSRF, rate
 limits, step-up, mandatory staff MFA), default-deny RBAC, PostgreSQL
@@ -18,12 +18,16 @@ finance read models), and the Phase 3 Custodium adapter + deposit
 workflow (HMAC-signed sandbox client, contract double, webhook inbox,
 provisioning jobs, exactly-once deposit credit, reversal/deficit path,
 polling reconciliation, network status; deposits disabled by default,
-USDT unverified/disabled). Email delivery is honestly unavailable
-(outbox intent only). No matching, withdrawals, or trading yet —
-readiness reports `trade_ready: false`; live Custodium/testnet funds
-were not used. See `AGENTS.md` for phase evidence/limitations,
-`docs/custody-deposits.md`, `docs/treasury-design.md`,
-`docs/auth.md`, and `docs/ledger.md`.
+USDT unverified/disabled), and the Phase 4 spot matching engine
+(ETH/USDT + SOL/USDT disabled by default, deterministic price-time book,
+holds + atomic two-leg settlement with received-asset fees, local-only
+market data, Ourbit reference price/klines adapter off by default, SSE
+stream, minimal trader spot panel). Email delivery is honestly
+unavailable (outbox intent only). No withdrawals yet; readiness reports
+`trade_ready: false`; live Custodium/testnet funds were not used. See
+`AGENTS.md` for phase evidence/limitations, `docs/trading.md`,
+`docs/custody-deposits.md`, `docs/treasury-design.md`, `docs/auth.md`,
+and `docs/ledger.md`.
 
 ## Run (local sandbox)
 ```sh

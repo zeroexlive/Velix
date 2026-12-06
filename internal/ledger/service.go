@@ -861,3 +861,120 @@ func (s *Service) DrainOutbox(ctx context.Context, limit int, handler func(Outbo
 	}
 	return done, nil
 }
+
+// TradeSettlement is one matched fill's ledger legs. BuyerHoldDebit is the
+// amount removed from the buyer's quote hold (limit-price notional, which
+// may exceed the executed QuoteAmount; the difference is price improvement
+// credited back to buyer available in the same journal). SellerHoldDebit
+// is the base quantity removed from the seller's base hold. Fees are taken
+// in the received asset: buyer pays BaseFee from base received, seller
+// pays QuoteFee from quote received.
+type TradeSettlement struct {
+	BuyerUID, SellerUID   string
+	BaseAsset, QuoteAsset string
+	BaseAmount            Amount // base quantity executed
+	QuoteAmount           Amount // quote notional executed
+	BuyerHoldID           string
+	SellerHoldID          string
+	BuyerHoldDebit        Amount // >= QuoteAmount
+	SellerHoldDebit       Amount // == BaseAmount
+	BaseFee, QuoteFee     Amount // >= 0, < received amount
+}
+
+// SettleTrade posts one balanced journal for a fill across both assets and
+// updates both hold records in the same transaction. Idempotent by key
+// (the deterministic trade id): replay never double-settles. Service
+// principal only (matching engine).
+func (s *Service) SettleTrade(ctx context.Context, actor identity.Principal, st TradeSettlement, key string) (Journal, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	for _, uid := range []string{st.BuyerUID, st.SellerUID} {
+		if err := validateUID(uid); err != nil {
+			return Journal{}, false, err
+		}
+	}
+	if st.BuyerUID == st.SellerUID {
+		return Journal{}, false, fmt.Errorf("%w: self trade settlement", ErrValidation)
+	}
+	if err := validateAmount(st.BaseAmount); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateAmount(st.QuoteAmount); err != nil {
+		return Journal{}, false, err
+	}
+	if st.BuyerHoldDebit.Cmp(st.QuoteAmount) < 0 || st.SellerHoldDebit.Cmp(st.BaseAmount) != 0 {
+		return Journal{}, false, fmt.Errorf("%w: hold debit mismatch", ErrValidation)
+	}
+	if st.BaseFee.Sign() < 0 || st.BaseFee.Cmp(st.BaseAmount) >= 0 ||
+		st.QuoteFee.Sign() < 0 || st.QuoteFee.Cmp(st.QuoteAmount) >= 0 {
+		return Journal{}, false, fmt.Errorf("%w: fee out of range", ErrValidation)
+	}
+	lines := []Line{
+		{Account: UserHold(st.BuyerUID, st.QuoteAsset), Side: Debit, Amount: st.BuyerHoldDebit},
+		{Account: UserAvailable(st.SellerUID, st.QuoteAsset), Side: Credit, Amount: st.QuoteAmount.Sub(st.QuoteFee)},
+		{Account: UserHold(st.SellerUID, st.BaseAsset), Side: Debit, Amount: st.SellerHoldDebit},
+		{Account: UserAvailable(st.BuyerUID, st.BaseAsset), Side: Credit, Amount: st.BaseAmount.Sub(st.BaseFee)},
+	}
+	if st.QuoteFee.Sign() > 0 {
+		lines = append(lines, Line{Account: FeeIncome(st.QuoteAsset), Side: Credit, Amount: st.QuoteFee})
+	}
+	if improvement := st.BuyerHoldDebit.Sub(st.QuoteAmount); improvement.Sign() > 0 {
+		lines = append(lines, Line{Account: UserAvailable(st.BuyerUID, st.QuoteAsset), Side: Credit, Amount: improvement})
+	}
+	if st.BaseFee.Sign() > 0 {
+		lines = append(lines, Line{Account: FeeIncome(st.BaseAsset), Side: Credit, Amount: st.BaseFee})
+	}
+	return s.post(ctx, postRequest{
+		operation: "trade_settlement", key: key, actorID: actor.ID,
+		hash: payloadHash("trade_settlement", st.BuyerUID, st.SellerUID, st.BaseAsset, st.QuoteAsset,
+			st.BaseAmount.String(), st.QuoteAmount.String(), st.BuyerHoldID, st.SellerHoldID,
+			st.BuyerHoldDebit.String(), st.SellerHoldDebit.String(), st.BaseFee.String(), st.QuoteFee.String()),
+		lines: lines,
+		mutate: func(ctx context.Context, tx Tx, journalID string) error {
+			for _, hd := range []struct {
+				id, uid, asset string
+				amount         Amount
+			}{
+				{st.BuyerHoldID, st.BuyerUID, st.QuoteAsset, st.BuyerHoldDebit},
+				{st.SellerHoldID, st.SellerUID, st.BaseAsset, st.SellerHoldDebit},
+			} {
+				hold, err := tx.HoldByID(ctx, hd.id)
+				if err != nil {
+					return err
+				}
+				if hold.OwnerUID != hd.uid || hold.AssetID != hd.asset {
+					return fmt.Errorf("%w: hold owner/asset mismatch", ErrValidation)
+				}
+				if hold.Status == HoldReleased || hold.Status == HoldConsumed {
+					return ErrHoldState
+				}
+				if hd.amount.Cmp(hold.Remaining) > 0 {
+					return fmt.Errorf("%w: settlement exceeds remaining hold", ErrHoldState)
+				}
+				hold.Remaining = hold.Remaining.Sub(hd.amount)
+				hold.UpdatedAt = s.Now()
+				if hold.Remaining.IsZero() {
+					hold.Status = HoldConsumed
+				} else {
+					hold.Status = HoldPartial
+				}
+				if err := tx.UpdateHold(ctx, hold); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	})
+}
+
+// HoldByID exposes a hold record (service/internal use).
+func (s *Service) HoldByID(ctx context.Context, holdID string) (Hold, error) {
+	var hold Hold
+	err := s.Store.WithTx(ctx, func(tx Tx) error {
+		var err error
+		hold, err = tx.HoldByID(ctx, holdID)
+		return err
+	})
+	return hold, err
+}

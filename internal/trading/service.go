@@ -1,0 +1,791 @@
+package trading
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zeroexlive/Velix/internal/identity"
+	"github.com/zeroexlive/Velix/internal/ledger"
+	"github.com/zeroexlive/Velix/internal/rbac"
+)
+
+// Service orchestrates markets, matching and settlement. A single mutex
+// serializes commands (single writer per symbol; the store epoch fences
+// other processes). Ledger settlement is idempotent by trade id, holds by
+// order id, so crash-after-command recovery replays safely.
+type Service struct {
+	store  Store
+	ledger *ledger.Service
+	actor  identity.Principal // service principal for ledger ops
+
+	// EnabledSandbox lists symbols explicitly enabled for sandbox trading
+	// by operator config. Empty = all markets disabled (default).
+	EnabledSandbox map[string]bool
+	Halted         map[string]bool
+	Now            func() time.Time
+
+	mu     sync.Mutex
+	states map[string]*engineState
+	epochs map[string]int64
+	token  string
+}
+
+func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Service {
+	enabled := map[string]bool{}
+	for _, s := range enabledSandbox {
+		enabled[strings.ToUpper(strings.TrimSpace(s))] = true
+	}
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return &Service{
+		store: store, ledger: led,
+		actor:          identity.Principal{ID: "svc_matching", Realm: identity.RealmService},
+		EnabledSandbox: enabled, Halted: map[string]bool{},
+		Now:    func() time.Time { return time.Now().UTC() },
+		states: map[string]*engineState{}, epochs: map[string]int64{},
+		token: hex.EncodeToString(b[:]),
+	}
+}
+
+// Markets returns the registry with effective status. Enabling requires
+// explicit sandbox config; network asset variants stay disabled and no
+// deposit/withdrawal path is implied.
+func (s *Service) Markets() []Market {
+	out := append([]Market(nil), registry...)
+	for i := range out {
+		out[i].Status = s.marketStatus(out[i].Symbol)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
+	return out
+}
+
+func (s *Service) marketStatus(symbol string) MarketStatus {
+	if s.Halted[symbol] {
+		return MarketHalted
+	}
+	if s.EnabledSandbox[symbol] {
+		return MarketEnabledSandbox
+	}
+	return MarketDisabled
+}
+
+func (s *Service) Market(symbol string) (Market, error) {
+	m, ok := lookupMarket(strings.ToUpper(symbol))
+	if !ok {
+		return Market{}, ErrUnknownMarket
+	}
+	m.Status = s.marketStatus(m.Symbol)
+	return m, nil
+}
+
+// ensureLoaded claims the writer epoch and rebuilds state from snapshot +
+// command replay. Replay settles fills/releases idempotently, which is
+// also the crash-after-commit-before-apply recovery path.
+func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, error) {
+	if st, ok := s.states[m.Symbol]; ok {
+		return st, nil
+	}
+	epoch, err := s.store.ClaimWriter(ctx, m.Symbol, s.token)
+	if err != nil {
+		return nil, err
+	}
+	s.epochs[m.Symbol] = epoch
+	st := newEngineState(m.Symbol)
+	if snap, ok, err := s.store.LoadSnapshot(ctx, m.Symbol); err != nil {
+		return nil, err
+	} else if ok {
+		loaded, err := unmarshalState(m.Symbol, snap.State)
+		if err != nil {
+			return nil, err
+		}
+		st = loaded
+	}
+	cmds, err := s.store.CommandsAfter(ctx, m.Symbol, st.Seq)
+	if err != nil {
+		return nil, err
+	}
+	s.states[m.Symbol] = st
+	for _, cmd := range cmds {
+		if cmd.Seq != st.Seq+1 {
+			return nil, fmt.Errorf("%w: replay seq %d after %d", ErrSequenceGap, cmd.Seq, st.Seq)
+		}
+		if err := s.replayCommand(ctx, m, st, cmd); err != nil {
+			return nil, err
+		}
+		st.Seq = cmd.Seq
+	}
+	if len(cmds) > 0 {
+		if err := s.store.SaveState(ctx, m.Symbol, epoch, st, s.Now()); err != nil {
+			return nil, err
+		}
+	}
+	return st, nil
+}
+
+func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, cmd Command) error {
+	switch cmd.Kind {
+	case "place":
+		order := *cmd.Order
+		// Ensure the hold exists (idempotent): recovery finds the original,
+		// fresh replay creates it from funded sandbox balances.
+		if order.Status != OrderRejected && order.HoldAmount.Sign() > 0 {
+			hold, _, err := s.ledger.PlaceHold(ctx, s.actor, order.OwnerUID,
+				order.HoldAsset, order.HoldAmount, "order:"+order.ID, holdKey(order.ID))
+			if err != nil {
+				return err
+			}
+			order.HoldID = hold.ID // fresh replay mints a new hold id
+		}
+		if order.Status == OrderRejected {
+			st.Orders[order.ID] = &order
+			st.OrderIDs = append(st.OrderIDs, order.ID)
+			st.ClientIndex[order.OwnerUID+"|"+order.ClientOrderID] = order.ID
+			st.ClientHash[order.OwnerUID+"|"+order.ClientOrderID] = cmd.Hash
+			return nil
+		}
+		// Reset execution fields; matching recomputes them deterministically.
+		order.FilledLots = 0
+		order.FilledQuote = ledger.Zero()
+		order.HoldRemaining = order.HoldAmount
+		order.Status = OrderOpen
+		fills := applyPlace(m, st, &order, cmd.CreatedAt)
+		st.ClientHash[order.OwnerUID+"|"+order.ClientOrderID] = cmd.Hash
+		return s.settleFills(ctx, m, st, fills, &order)
+	case "cancel":
+		order, ok := applyCancel(st, cmd.OrderID, cmd.Seq, cmd.CreatedAt)
+		if ok && order.HoldRemaining.Sign() > 0 {
+			if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, order.HoldID,
+				order.HoldRemaining, releaseKey(order.ID, cmd.Seq)); err != nil {
+				return err
+			}
+			order.HoldRemaining = ledger.Zero()
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unknown command kind %q", ErrValidation, cmd.Kind)
+	}
+}
+
+func holdKey(orderID string) string { return "order-hold:" + orderID }
+func releaseKey(orderID string, seq int64) string {
+	return fmt.Sprintf("order-release:%s:%d", orderID, seq)
+}
+
+func (s *Service) settleFills(ctx context.Context, m Market, st *engineState, fills []fill, taker *Order) error {
+	for _, f := range fills {
+		journal, _, err := s.ledger.SettleTrade(ctx, s.actor, ledger.TradeSettlement{
+			BuyerUID: f.trade.BuyerUID, SellerUID: f.trade.SellerUID,
+			BaseAsset: m.BaseAsset, QuoteAsset: m.QuoteAsset,
+			BaseAmount: f.trade.BaseAmount, QuoteAmount: f.trade.QuoteAmount,
+			BuyerHoldID: f.buyerOrder.HoldID, SellerHoldID: f.sellerOrder.HoldID,
+			BuyerHoldDebit: f.buyerHoldDebit, SellerHoldDebit: f.trade.BaseAmount,
+			BaseFee: f.trade.BuyerFeeBase, QuoteFee: f.trade.SellerFeeQuote,
+		}, "trade-settle:"+f.trade.ID)
+		if err != nil {
+			return err
+		}
+		for i := range st.Trades {
+			if st.Trades[i].ID == f.trade.ID {
+				st.Trades[i].JournalID = journal.ID
+			}
+		}
+	}
+	// Terminal taker: release any residual hold (IOC/market/STP remainder,
+	// unspent market-buy budget). Resting orders keep their hold.
+	if taker.Status.Terminal() && taker.HoldRemaining.Sign() > 0 && taker.HoldID != "" {
+		if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, taker.HoldID,
+			taker.HoldRemaining, releaseKey(taker.ID, taker.Seq)); err != nil {
+			return err
+		}
+		taker.HoldRemaining = ledger.Zero()
+	}
+	return nil
+}
+
+// PlaceRequest is a validated order intent in ticks/lots (HTTP layer
+// converts decimal strings exactly via Market.Parse*).
+type PlaceRequest struct {
+	Symbol        string
+	Side          Side
+	Type          OrderType
+	TIF           TimeInForce
+	PriceTicks    int64 // limit price or market collar
+	QtyLots       int64 // 0 for market buy
+	QuoteBudget   ledger.Amount
+	ClientOrderID string
+}
+
+func (r PlaceRequest) hash(owner string) string {
+	raw, _ := json.Marshal(struct {
+		Owner string
+		Req   PlaceRequest
+	}{owner, r})
+	return checksum(string(raw))
+}
+
+func orderIDFor(owner, client string) string {
+	h := sha256.Sum256([]byte(owner + "|" + client))
+	return "ord_" + hex.EncodeToString(h[:16])
+}
+
+func (s *Service) validatePlace(m Market, req PlaceRequest) error {
+	if len(req.ClientOrderID) < 1 || len(req.ClientOrderID) > 64 {
+		return fmt.Errorf("%w: client_order_id required (1-64 chars)", ErrValidation)
+	}
+	if req.Side != Buy && req.Side != Sell {
+		return fmt.Errorf("%w: side buy|sell", ErrValidation)
+	}
+	if req.PriceTicks <= 0 {
+		return fmt.Errorf("%w: price/collar ticks must be positive", ErrValidation)
+	}
+	switch req.Type {
+	case Limit:
+		if req.QtyLots <= 0 {
+			return fmt.Errorf("%w: limit quantity required", ErrValidation)
+		}
+		if req.TIF != GTC && req.TIF != IOC && req.TIF != FOK && req.TIF != PostOnly {
+			return fmt.Errorf("%w: time_in_force GTC|IOC|FOK|POST_ONLY", ErrValidation)
+		}
+		if m.Notional(req.QtyLots, req.PriceTicks).Cmp(ledgerAmount(m.MinNotional)) < 0 {
+			return fmt.Errorf("%w: below min notional", ErrValidation)
+		}
+	case Market_:
+		if req.TIF == GTC || req.TIF == PostOnly {
+			return fmt.Errorf("%w: market orders are IOC/FOK only (never rest)", ErrValidation)
+		}
+		if req.TIF == "" {
+			req.TIF = IOC
+		}
+		if req.Side == Buy {
+			if req.QuoteBudget.Sign() <= 0 {
+				return fmt.Errorf("%w: market buy quote budget required", ErrValidation)
+			}
+			if req.QuoteBudget.Cmp(ledgerAmount(m.MinNotional)) < 0 {
+				return fmt.Errorf("%w: below min notional", ErrValidation)
+			}
+		} else if req.QtyLots <= 0 {
+			return fmt.Errorf("%w: market sell quantity required", ErrValidation)
+		}
+	default:
+		return fmt.Errorf("%w: type limit|market", ErrValidation)
+	}
+	return nil
+}
+
+func ledgerAmount(s string) ledger.Amount {
+	amt, _ := ledger.ParseAtomic(s)
+	return amt
+}
+
+// holdFor computes the reservation: buy = quote (limit notional or market
+// budget; fee is in base received, so no extra quote), sell = base qty.
+func holdFor(m Market, req PlaceRequest) (asset string, amount ledger.Amount) {
+	if req.Side == Buy {
+		if req.Type == Market_ {
+			return m.QuoteAsset, req.QuoteBudget
+		}
+		return m.QuoteAsset, m.Notional(req.QtyLots, req.PriceTicks)
+	}
+	return m.BaseAsset, m.BaseAmount(req.QtyLots)
+}
+
+// PlaceOrder validates, reserves the hold, appends the durable command,
+// matches, settles fills atomically per fill, and persists state.
+// Duplicate client order id + same payload replays the original order.
+func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, req PlaceRequest) (*Order, bool, error) {
+	if !rbac.Authorize(principal, rbac.PermCustomerTradeOwn) {
+		return nil, false, ErrForbidden
+	}
+	m, err := s.Market(req.Symbol)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := m.validate(); err != nil {
+		return nil, false, err
+	}
+	if req.Type == Market_ && req.TIF == "" {
+		req.TIF = IOC
+	}
+	if err := s.validatePlace(m, req); err != nil {
+		return nil, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, false, err
+	}
+	hash := req.hash(principal.ID)
+	clientKey := principal.ID + "|" + req.ClientOrderID
+	if existingID, ok := st.ClientIndex[clientKey]; ok {
+		if st.ClientHash[clientKey] != hash {
+			return nil, false, ErrIdempotencyClash
+		}
+		return st.Orders[existingID], true, nil
+	}
+	switch m.Status {
+	case MarketDisabled:
+		return nil, false, ErrMarketDisabled
+	case MarketHalted:
+		return nil, false, ErrMarketHalted
+	}
+	now := s.Now()
+	order := &Order{
+		ID: orderIDFor(principal.ID, req.ClientOrderID), ClientOrderID: req.ClientOrderID,
+		OwnerUID: principal.ID, Symbol: m.Symbol, Side: req.Side, Type: req.Type,
+		TIF: req.TIF, PriceTicks: req.PriceTicks, QtyLots: req.QtyLots,
+		QuoteBudget: req.QuoteBudget, FilledQuote: ledger.Zero(),
+		Status: OrderOpen, Seq: st.Seq + 1, CreatedAt: now, UpdatedAt: now,
+		HoldAmount: ledger.Zero(), HoldRemaining: ledger.Zero(),
+	}
+	// Prechecks that reject without reserving funds.
+	reject := ""
+	if req.TIF == PostOnly {
+		opposite := Sell
+		if req.Side == Sell {
+			opposite = Buy
+		}
+		if book := st.resting(opposite); len(book) > 0 && crosses(order, book[0].PriceTicks) {
+			reject = "post_only_would_cross"
+		}
+	}
+	if reject == "" && req.TIF == FOK {
+		lots, spend := simulateEligible(m, st, order)
+		if req.Type == Market_ && req.Side == Buy {
+			remaining := req.QuoteBudget.Sub(spend)
+			if lots == 0 || remaining.Cmp(m.Notional(1, req.PriceTicks)) >= 0 {
+				reject = "fok_not_fillable"
+			}
+		} else if lots < req.QtyLots {
+			reject = "fok_not_fillable"
+		}
+	}
+	if reject != "" {
+		order.Status = OrderRejected
+		order.RejectReason = reject
+		cmd := Command{Symbol: m.Symbol, Seq: order.Seq, Kind: "place", Order: order, CreatedAt: now}
+		cmd.Hash = hash
+		if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+			return nil, false, err
+		}
+		st.Seq = order.Seq
+		st.Orders[order.ID] = order
+		st.OrderIDs = append(st.OrderIDs, order.ID)
+		st.ClientIndex[clientKey] = order.ID
+		st.ClientHash[clientKey] = hash
+		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+			return nil, false, err
+		}
+		return order, false, nil
+	}
+	holdAsset, holdAmount := holdFor(m, req)
+	hold, _, err := s.ledger.PlaceHold(ctx, s.actor, principal.ID, holdAsset,
+		holdAmount, "order:"+order.ID, holdKey(order.ID))
+	if err != nil {
+		return nil, false, err
+	}
+	order.HoldID = hold.ID
+	order.HoldAsset = holdAsset
+	order.HoldAmount = holdAmount
+	order.HoldRemaining = holdAmount
+	cmdOrder := *order
+	cmd := Command{Symbol: m.Symbol, Seq: order.Seq, Kind: "place", Order: &cmdOrder, CreatedAt: now}
+	cmd.Hash = hash
+	if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+		// Fenced/sequence failure: release the reservation, record nothing.
+		_, _, _ = s.ledger.ReleaseHold(ctx, s.actor, hold.ID, holdAmount,
+			releaseKey(order.ID, order.Seq))
+		return nil, false, err
+	}
+	st.Seq = order.Seq
+	st.ClientHash[clientKey] = hash
+	fills := applyPlace(m, st, order, now)
+	if err := s.settleFills(ctx, m, st, fills, order); err != nil {
+		return nil, false, err
+	}
+	if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+		return nil, false, err
+	}
+	return order, false, nil
+}
+
+// CancelOrder cancels a resting own order and releases its residual hold.
+func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal, symbol, orderID string) (*Order, error) {
+	if !rbac.Authorize(principal, rbac.PermCustomerTradeOwn) {
+		return nil, ErrForbidden
+	}
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	order, ok := st.Orders[orderID]
+	if !ok || order.OwnerUID != principal.ID {
+		return nil, ErrNotFound
+	}
+	if !order.Status.Resting() {
+		return nil, ErrOrderState
+	}
+	now := s.Now()
+	cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "cancel",
+		OrderID: orderID, OwnerUID: principal.ID, CreatedAt: now}
+	cmd.Hash = commandHash(cmd)
+	if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+		return nil, err
+	}
+	st.Seq = cmd.Seq
+	canceled, _ := applyCancel(st, orderID, cmd.Seq, now)
+	if canceled.HoldRemaining.Sign() > 0 {
+		if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, canceled.HoldID,
+			canceled.HoldRemaining, releaseKey(canceled.ID, cmd.Seq)); err != nil {
+			return nil, err
+		}
+		canceled.HoldRemaining = ledger.Zero()
+	}
+	if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+		return nil, err
+	}
+	return canceled, nil
+}
+
+// ReplaceOrder is cancel + new order (priority resets). The new order is
+// validated first; if placement then fails, the old order stays canceled.
+func (s *Service) ReplaceOrder(ctx context.Context, principal identity.Principal, symbol, orderID string, req PlaceRequest) (*Order, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, err
+	}
+	req.Symbol = m.Symbol
+	if err := s.validatePlace(m, req); err != nil {
+		return nil, err
+	}
+	if _, err := s.CancelOrder(ctx, principal, symbol, orderID); err != nil {
+		return nil, err
+	}
+	order, _, err := s.PlaceOrder(ctx, principal, req)
+	return order, err
+}
+
+func (s *Service) Orders(ctx context.Context, symbol, ownerUID string) ([]*Order, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Order
+	for _, id := range st.OrderIDs {
+		o := st.Orders[id]
+		if ownerUID == "" || o.OwnerUID == ownerUID {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) OrderByID(ctx context.Context, symbol, ownerUID, orderID string) (*Order, error) {
+	orders, err := s.Orders(ctx, symbol, ownerUID)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range orders {
+		if o.ID == orderID {
+			return o, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+// OwnTrades returns fills where the user was buyer or seller.
+func (s *Service) OwnTrades(ctx context.Context, symbol, ownerUID string, limit int) ([]Trade, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	var out []Trade
+	for i := len(st.Trades) - 1; i >= 0; i-- {
+		tr := st.Trades[i]
+		if tr.BuyerUID == ownerUID || tr.SellerUID == ownerUID {
+			out = append(out, tr)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// --- Local market data (fills only; empty market = empty) ---
+
+type DepthLevel struct {
+	PriceTicks int64  `json:"price_ticks"`
+	Price      string `json:"price"`
+	QtyLots    int64  `json:"qty_lots"`
+	Quantity   string `json:"quantity"`
+	Orders     int    `json:"orders"`
+}
+
+type Depth struct {
+	Symbol string       `json:"symbol"`
+	Seq    int64        `json:"seq"`
+	Source string       `json:"source"` // internal_execution
+	Bids   []DepthLevel `json:"bids"`
+	Asks   []DepthLevel `json:"asks"`
+}
+
+func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return Depth{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return Depth{}, err
+	}
+	aggregate := func(side Side) []DepthLevel {
+		levels := []DepthLevel{}
+		for _, o := range st.resting(side) {
+			if n := len(levels); n > 0 && levels[n-1].PriceTicks == o.PriceTicks {
+				levels[n-1].QtyLots += o.RemainingLots()
+				levels[n-1].Orders++
+				levels[n-1].Quantity = m.QtyDecimal(levels[n-1].QtyLots)
+				continue
+			}
+			levels = append(levels, DepthLevel{PriceTicks: o.PriceTicks,
+				Price: m.PriceDecimal(o.PriceTicks), QtyLots: o.RemainingLots(),
+				Quantity: m.QtyDecimal(o.RemainingLots()), Orders: 1})
+		}
+		if limit > 0 && len(levels) > limit {
+			levels = levels[:limit]
+		}
+		return levels
+	}
+	return Depth{Symbol: m.Symbol, Seq: st.Seq, Source: "internal_execution",
+		Bids: aggregate(Buy), Asks: aggregate(Sell)}, nil
+}
+
+func (s *Service) RecentTrades(ctx context.Context, symbol string, limit int) ([]Trade, int64, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := []Trade{}
+	for i := len(st.Trades) - 1; i >= 0; i-- {
+		out = append(out, st.Trades[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, st.Seq, nil
+}
+
+type Ticker struct {
+	Symbol         string       `json:"symbol"`
+	Seq            int64        `json:"seq"`
+	Source         string       `json:"source"`
+	Status         MarketStatus `json:"status"`
+	BestBid        string       `json:"best_bid,omitempty"`
+	BestAsk        string       `json:"best_ask,omitempty"`
+	LastTrade      string       `json:"last_trade,omitempty"`
+	High24h        string       `json:"high_24h,omitempty"`
+	Low24h         string       `json:"low_24h,omitempty"`
+	Change24hBps   *int64       `json:"change_24h_bps,omitempty"`
+	VolumeBase24h  string       `json:"volume_base_24h"`
+	VolumeQuote24h string       `json:"volume_quote_24h"`
+	Trades24h      int          `json:"trades_24h"`
+}
+
+func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return Ticker{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return Ticker{}, err
+	}
+	t := Ticker{Symbol: m.Symbol, Seq: st.Seq, Source: "internal_execution", Status: m.Status,
+		VolumeBase24h: "0", VolumeQuote24h: "0"}
+	if bids := st.resting(Buy); len(bids) > 0 {
+		t.BestBid = m.PriceDecimal(bids[0].PriceTicks)
+	}
+	if asks := st.resting(Sell); len(asks) > 0 {
+		t.BestAsk = m.PriceDecimal(asks[0].PriceTicks)
+	}
+	if len(st.Trades) > 0 {
+		t.LastTrade = m.PriceDecimal(st.Trades[len(st.Trades)-1].PriceTicks)
+	}
+	cutoff := s.Now().Add(-24 * time.Hour)
+	var first, high, low int64
+	volBase, volQuote := ledger.Zero(), ledger.Zero()
+	for _, tr := range st.Trades {
+		if tr.CreatedAt.Before(cutoff) {
+			continue
+		}
+		if t.Trades24h == 0 {
+			first, high, low = tr.PriceTicks, tr.PriceTicks, tr.PriceTicks
+		}
+		if tr.PriceTicks > high {
+			high = tr.PriceTicks
+		}
+		if tr.PriceTicks < low {
+			low = tr.PriceTicks
+		}
+		volBase = volBase.Add(tr.BaseAmount)
+		volQuote = volQuote.Add(tr.QuoteAmount)
+		t.Trades24h++
+	}
+	if t.Trades24h > 0 {
+		t.High24h = m.PriceDecimal(high)
+		t.Low24h = m.PriceDecimal(low)
+		last := st.Trades[len(st.Trades)-1].PriceTicks
+		change := (last - first) * 10000 / first
+		t.Change24hBps = &change
+		t.VolumeBase24h = formatAtomic(volBase, m.baseDecimals())
+		t.VolumeQuote24h = formatAtomic(volQuote, m.quoteDecimals())
+	}
+	return t, nil
+}
+
+func formatAtomic(amt ledger.Amount, decimals int) string {
+	// assets.FormatDecimal via big value.
+	return formatBig(amt.Big(), decimals)
+}
+
+type Candle struct {
+	OpenTime   time.Time `json:"open_time"`
+	Open       string    `json:"open"`
+	High       string    `json:"high"`
+	Low        string    `json:"low"`
+	Close      string    `json:"close"`
+	VolumeBase string    `json:"volume_base"`
+	Trades     int       `json:"trades"`
+}
+
+var candleIntervals = map[string]time.Duration{
+	"1m": time.Minute, "5m": 5 * time.Minute, "15m": 15 * time.Minute,
+	"1h": time.Hour, "1d": 24 * time.Hour,
+}
+
+// Candles derives UTC buckets solely from local fills.
+func (s *Service) Candles(ctx context.Context, symbol, interval string, limit int) ([]Candle, int64, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, 0, err
+	}
+	dur, ok := candleIntervals[interval]
+	if !ok {
+		return nil, 0, fmt.Errorf("%w: interval 1m|5m|15m|1h|1d", ErrValidation)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, 0, err
+	}
+	type bucket struct {
+		open, high, low, close int64
+		vol                    ledger.Amount
+		trades                 int
+	}
+	buckets := map[int64]*bucket{}
+	var keys []int64
+	for _, tr := range st.Trades {
+		key := tr.CreatedAt.UTC().Truncate(dur).Unix()
+		b, ok := buckets[key]
+		if !ok {
+			b = &bucket{open: tr.PriceTicks, high: tr.PriceTicks, low: tr.PriceTicks, vol: ledger.Zero()}
+			buckets[key] = b
+			keys = append(keys, key)
+		}
+		if tr.PriceTicks > b.high {
+			b.high = tr.PriceTicks
+		}
+		if tr.PriceTicks < b.low {
+			b.low = tr.PriceTicks
+		}
+		b.close = tr.PriceTicks
+		b.vol = b.vol.Add(tr.BaseAmount)
+		b.trades++
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	out := []Candle{}
+	for _, key := range keys {
+		b := buckets[key]
+		out = append(out, Candle{
+			OpenTime: time.Unix(key, 0).UTC(),
+			Open:     m.PriceDecimal(b.open), High: m.PriceDecimal(b.high),
+			Low: m.PriceDecimal(b.low), Close: m.PriceDecimal(b.close),
+			VolumeBase: formatAtomic(b.vol, m.baseDecimals()), Trades: b.trades,
+		})
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, st.Seq, nil
+}
+
+// EventsAfter supports SSE/polling gap recovery by sequence.
+func (s *Service) EventsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Event, int64, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := []Event{}
+	for _, e := range st.Events {
+		if e.Seq > afterSeq {
+			out = append(out, e)
+		}
+	}
+	return out, st.Seq, nil
+}
+
+// Commands exports the durable log (replay/audit; staff or tests).
+func (s *Service) Commands(ctx context.Context, symbol string) ([]Command, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.CommandsAfter(ctx, m.Symbol, 0)
+}
+
+func svcNow() time.Time { return time.Now().UTC() }

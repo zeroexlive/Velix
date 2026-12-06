@@ -200,6 +200,52 @@ Failed / unrun (honest):
   and per-chain address normalization remain open.
 - Matching/market data/orders and withdrawal execution not implemented.
 
+## Phase 4 — 2026-12-07 (local only, not pushed)
+
+Delivered: `internal/trading` (markets ETH/USDT + SOL/USDT disabled by
+default, `VELIX_SANDBOX_MARKETS` sandbox-only enable, no BTC; deterministic
+price-time FIFO book, integer ticks/lots, limit/market, GTC/IOC/FOK/
+post-only, market-buy quote budget + market-sell quantity with collar, STP
+cancel-incoming, replace=cancel/new, single-writer fencing epochs, durable
+command log + checksummed snapshot/replay, crash-after-append recovery),
+ledger `SettleTrade` (one balanced two-leg journal per fill, received-asset
+maker/taker fees floor-rounded, price-improvement + residual release,
+idempotent client order IDs with payload-hash clash), local-only market
+data (ticker/depth seq/recent trades/UTC candles/24h from Velix fills;
+empty market stays empty), Ourbit reference adapter (off unless
+`VELIX_OURBIT_REFERENCE`; only GET ticker/price + klines 1m, allowlist
+guard, cache/stale, labelled external_reference), HTTP public/private/
+staff-scoped APIs + SSE stream (WebSocket not implemented; reconnect with
+after_seq), migration `0005_trading.sql` + PG/memory stores, trader spot
+panel wired to real APIs (form disabled unless enabled_sandbox; new strings
+in 9 locales, unreviewed), OpenAPI v0.5.0, `docs/trading.md`.
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages);
+  `go test -race ./internal/trading/ ./internal/ledger/` pass.
+- Gate: two funded sandbox accounts end-to-end (exact balances/fees/
+  improvement), FIFO, post-only/FOK/IOC/STP/market collar, cancel/replace
+  priority, deterministic command-log replay (same book/trades/balances),
+  snapshot recovery + crash-after-append settle exactly once, fencing,
+  200-order property test (no crossed book, conservation, no negatives),
+  Ourbit boundary test vs local double (only two GET paths; malformed/
+  stale/interval/symbol refusals), HTTP deny matrix (anon 401, unverified
+  403, disabled market 409, CS denied, finance staff read, SSE snapshot).
+- Frontend `npm run build` passes. Built API smoke (default config):
+  readyz matching=disabled trade_ready=false; markets disabled; empty
+  depth/ticker; reference 503; anon order 401.
+
+Failed / unrun (honest):
+- Screenshots FAILED: `/opt/meta-chromium/chrome --headless=new
+  --no-sandbox --disable-gpu --screenshot=...` (trader/admin/support
+  1440x900, trader mobile 390) all returned `Hatch WebGL domain policy is
+  required for browser startup`. HTML snapshots (not screenshots) saved
+  outside repo in `~/workspace/your_files/velix-phase4/`.
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG trading tests skip
+  without VELIX_TEST_DATABASE_URL, CI-wired). GitHub CI not run.
+- Live Ourbit NOT called (local double only). No benchmark claimed.
+- WebSocket not implemented (SSE/polling instead). Nothing pushed.
+
 ## Next
-Phase 4: matching/market data/orders. Push of Phase 3 awaits Lucas
+Phase 5: withdrawals/treasury/reconciliation. Push of Phase 4 awaits Lucas
 (`trade.webp` + `ci.yml` remain local-only).

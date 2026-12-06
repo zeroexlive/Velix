@@ -22,17 +22,21 @@ import (
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/routes"
+	"github.com/zeroexlive/Velix/internal/trading"
 )
 
 type Server struct {
-	cfg       config.Config
-	log       *slog.Logger
-	mux       *http.ServeMux
-	auth      *auth.Service
-	ledger    *ledger.Service
-	deposits  *deposits.Service
-	storeKind string // "postgres" | "memory_dev_only"
-	metrics   *metrics
+	cfg          config.Config
+	log          *slog.Logger
+	mux          *http.ServeMux
+	auth         *auth.Service
+	ledger       *ledger.Service
+	deposits     *deposits.Service
+	trading      *trading.Service
+	reference    *trading.ReferenceClient
+	orderLimiter *auth.Limiter
+	storeKind    string // "postgres" | "memory_dev_only"
+	metrics      *metrics
 }
 
 // New builds a server with an in-memory auth store (sandbox dev/tests).
@@ -53,10 +57,21 @@ func NewWithLedger(cfg config.Config, log *slog.Logger, svc *auth.Service, store
 }
 
 func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service) *Server {
+	var ref *trading.ReferenceClient
+	if cfg.OurbitReference {
+		ref = trading.NewReferenceClient("")
+	}
+	return NewWithTrading(cfg, log, svc, storeKind, led, dep,
+		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
+}
+
+func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep, storeKind: storeKind, metrics: newMetrics()}
+	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep,
+		trading: trd, reference: ref, orderLimiter: auth.NewLimiter(60, time.Minute, nil),
+		storeKind: storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
@@ -65,6 +80,7 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 	s.registerAuthRoutes()
 	s.registerLedgerRoutes()
 	s.registerDepositRoutes()
+	s.registerTradingRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
 }
@@ -134,6 +150,13 @@ type statusWriter struct {
 func (w *statusWriter) WriteHeader(code int) {
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
+}
+
+// Flush delegates for SSE streaming.
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func (s *Server) middleware(next http.Handler) http.Handler {
@@ -211,6 +234,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			dbState = "ok"
 		}
 	}
+	matchingState := "disabled"
+	if len(s.cfg.SandboxMarkets) > 0 {
+		matchingState = "enabled_sandbox"
+	}
 	custodyState := "not_configured"
 	if s.cfg.CustodyEnabled {
 		custodyState = "configured_sandbox"
@@ -227,7 +254,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"config": "ok", "locales": "ok", "routes": "ok", "auth": "ok",
 			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
 			"custody": custodyState, "ledger": "foundation",
-			"matching": "not_implemented", "database": dbState,
+			"matching": matchingState, "database": dbState,
 		},
 	})
 }

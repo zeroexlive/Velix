@@ -17,6 +17,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/web"
+	"github.com/zeroexlive/Velix/internal/trading"
 )
 
 func main() {
@@ -30,6 +31,7 @@ func main() {
 	var svc *auth.Service
 	var led *ledger.Service
 	var depStore deposits.Store
+	var trdStore trading.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -43,6 +45,7 @@ func main() {
 		svc = auth.NewService(store, nil, cfg.MFAKey)
 		led = ledger.NewService(ledger.NewPostgresStore(store.Pool), cfg.Env == config.EnvSandbox)
 		depStore = deposits.NewPostgresStore(store.Pool)
+		trdStore = trading.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -50,6 +53,7 @@ func main() {
 		svc = auth.NewService(auth.NewMemoryStore(), nil, cfg.MFAKey)
 		led = ledger.NewService(ledger.NewMemoryStore(), cfg.Env == config.EnvSandbox)
 		depStore = deposits.NewMemoryStore()
+		trdStore = trading.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -59,10 +63,17 @@ func main() {
 	}
 	dep := deposits.NewService(depStore, led, port, cfg.DepositNetworks,
 		cfg.CustodiumWebhookKey, string(cfg.Env))
+	// Phase 4: markets disabled unless VELIX_SANDBOX_MARKETS lists them
+	// (sandbox only); Ourbit reference off unless explicitly enabled.
+	trd := trading.NewService(trdStore, led, cfg.SandboxMarkets)
+	var ref *trading.ReferenceClient
+	if cfg.OurbitReference {
+		ref = trading.NewReferenceClient("")
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.NewWithDeposits(cfg, log, svc, storeKind, led, dep).Handler(),
+		Handler:           web.NewWithTrading(cfg, log, svc, storeKind, led, dep, trd, ref).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -98,7 +109,8 @@ func main() {
 	}()
 	log.Info("velix api listening", "addr", cfg.Addr, "environment", cfg.Env,
 		"store", storeKind, "email_delivery", cfg.EmailDelivery,
-		"custody_enabled", cfg.CustodyEnabled, "trade_ready", false)
+		"custody_enabled", cfg.CustodyEnabled, "sandbox_markets", cfg.SandboxMarkets,
+		"ourbit_reference", cfg.OurbitReference, "trade_ready", false)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("serve", "error", err.Error())
 		os.Exit(1)

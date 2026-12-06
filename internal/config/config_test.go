@@ -116,3 +116,43 @@ func TestCustodyConfigGates(t *testing.T) {
 		t.Fatal("deposit networks without custody must refuse")
 	}
 }
+
+func TestSandboxMarketsAndReferenceConfig(t *testing.T) {
+	cfg, err := Load(func(string) string { return "" })
+	if err != nil || len(cfg.SandboxMarkets) != 0 || cfg.OurbitReference {
+		t.Fatalf("defaults must disable markets/reference: %+v %v", cfg, err)
+	}
+	cfg, err = Load(func(k string) string {
+		switch k {
+		case "VELIX_SANDBOX_MARKETS":
+			return "ETHUSDT,SOLUSDT"
+		case "VELIX_OURBIT_REFERENCE":
+			return "true"
+		}
+		return ""
+	})
+	if err != nil || len(cfg.SandboxMarkets) != 2 || !cfg.OurbitReference {
+		t.Fatalf("sandbox markets: %+v %v", cfg, err)
+	}
+	if _, err := Load(func(k string) string {
+		if k == "VELIX_SANDBOX_MARKETS" {
+			return "BTCUSDT"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("BTC market must be refused")
+	}
+	if _, err := Load(func(k string) string {
+		switch k {
+		case "VELIX_ENV":
+			return "testnet"
+		case "VELIX_SANDBOX_MARKETS":
+			return "ETHUSDT"
+		case "VELIX_DATABASE_URL":
+			return "postgres://localhost/velix"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("sandbox markets outside sandbox must be refused")
+	}
+}

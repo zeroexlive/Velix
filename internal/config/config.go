@@ -44,6 +44,10 @@ type Config struct {
 	CustodiumAPISecret  string
 	CustodiumWebhookKey string
 	DepositNetworks     []string // operator policy "network:ASSET"; empty = deposits disabled
+	// Phase 4 trading. Markets are disabled unless explicitly listed for
+	// sandbox; Ourbit reference is off unless explicitly enabled.
+	SandboxMarkets  []string
+	OurbitReference bool
 }
 
 func truthy(v string) bool {
@@ -171,6 +175,21 @@ func Load(getenv func(string) string) (Config, error) {
 			}
 			cfg.DepositNetworks = append(cfg.DepositNetworks, network+":"+asset)
 		}
+	}
+	if v := strings.TrimSpace(getenv("VELIX_SANDBOX_MARKETS")); v != "" {
+		if cfg.Env != EnvSandbox {
+			return Config{}, errors.New("config: VELIX_SANDBOX_MARKETS refused outside sandbox")
+		}
+		for _, sym := range strings.Split(v, ",") {
+			sym = strings.ToUpper(strings.TrimSpace(sym))
+			if sym != "ETHUSDT" && sym != "SOLUSDT" {
+				return Config{}, fmt.Errorf("config: VELIX_SANDBOX_MARKETS unknown symbol %q", sym)
+			}
+			cfg.SandboxMarkets = append(cfg.SandboxMarkets, sym)
+		}
+	}
+	if truthy(getenv("VELIX_OURBIT_REFERENCE")) {
+		cfg.OurbitReference = true
 	}
 	if v := strings.TrimSpace(getenv("VELIX_DEFAULT_LOCALE")); v != "" {
 		loc, ok := i18n.Lookup(v)

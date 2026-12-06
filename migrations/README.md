@@ -20,6 +20,9 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
 - `0004_deposits.sql` — deposit addresses + provisioning jobs, deposits
   (unique custody deposit id, journal FKs), custody event linkage.
 
+- `0005_trading.sql` — markets registry (ETH/USDT, SOL/USDT disabled),
+  engine writers/commands/snapshots, orders, trades, market-data events.
+
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +
 integration tests). It was NOT run on the build cell (no PostgreSQL /

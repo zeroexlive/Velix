@@ -53,9 +53,10 @@ func TestHealthReadyLocalesRoutes(t *testing.T) {
 
 func TestErrorEnvelope(t *testing.T) {
 	h := testServer(t)
+	// Phase 4: /api/v1/orders exists and requires customer auth.
 	code, body, _ := get(t, h, "/api/v1/orders")
-	if code != http.StatusNotFound {
-		t.Fatalf("want 404 got %d", code)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("want 401 got %d", code)
 	}
 	for _, k := range []string{"code", "message", "request_id", "details"} {
 		if _, ok := body[k]; !ok {

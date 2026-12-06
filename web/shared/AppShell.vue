@@ -5,10 +5,11 @@ import messages from './i18n/messages.json'
 import logoUrl from './assets/velix-logo.svg'
 import tradeArt from './assets/trade.webp'
 import AuthPanel from './AuthPanel.vue'
+import SpotPanel from './SpotPanel.vue'
 
-// Phase 1 shell only: navigation chrome, locale/RTL switching and an
-// honest unavailable state. No balances, prices or trading controls are
-// shown because no financial backend exists yet.
+// Shell: navigation chrome, locale/RTL switching, auth, and (trader only)
+// the Phase 4 spot panel wired to real APIs. Markets are disabled by
+// default; no fake balances/prices/liquidity are ever shown.
 const props = defineProps<{ workspace: 'trader' | 'admin' | 'support' }>()
 
 const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('velix-locale') : null
@@ -71,5 +72,6 @@ watchEffect(() => {
         />
       </div>
     </main>
+    <SpotPanel v-if="props.workspace === 'trader'" :t="t" class="mb-10" />
   </div>
 </template>
