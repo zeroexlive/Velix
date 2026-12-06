@@ -93,7 +93,60 @@ Failed / unrun (honest):
   OpenTelemetry tracing, ledger/matching/custody/Ourbit calls, or 131
   screens. New auth translations unreviewed by native speakers.
 
+Update: Phase 1 remainder was pushed 2026-12-07 as 39 text files to
+remote `main` `4c89929e` (`trade.webp` + `ci.yml` local-only).
+
+## Phase 2 — 2026-12-07 (local only, not pushed)
+Delivered: assets/networks registry (`internal/assets`: canonical
+ETH/BNB/TRX/SOL/TON/USDT, no BTC; all 10 network variants disabled; USDT
+contract identity empty/unverified and enable-refused in Go + DB CHECK
+until pinned from Custodium; BSC USDT Binance-Peg 18-decimal disclosure;
+canonical USDT 18 decimals; exact decimal parse/format and lossless-only
+precision conversion, NUMERIC(78,0) bound), exact ledger
+(`internal/ledger`: checked big.Int amounts, balanced append-only
+journals, user available/hold + custody/fee/deficit/adjustment-clearing
+accounts, deterministic lock ordering, nonnegative user balances, holds
+place/release/consume exact, transfer with explicit fee, gated
+sandbox-only credit journal with no HTTP endpoint, maker/checker
+adjustments with CS denied, reversing journals with explicit deficit
+path, idempotency replay + payload-hash conflict, transactional outbox,
+inbox dedup with altered-duplicate quarantine, trial balance / own
+balances / journal lookup / reconciliation read models failing closed
+`unknown` without external custody totals), `finance.read` RBAC
+(finance operator/approver + auditor; CS denied), HTTP surface (public
+assets, own balances, finance trial-balance/reconciliation/journal,
+adjustment propose/approve/reject with step-up), PostgreSQL store +
+migration `0003_ledger.sql` (deferred balanced-journal trigger,
+append-only triggers), `docs/ledger.md`, OpenAPI 0.3.0. GUI gap: no
+balances UI yet (API-only; shell must not show fake balances).
+
+Verified (exact):
+- `go vet ./...` pass; `go test ./...` pass all packages (assets
+  precision/registry, ledger conservation property test over 300 random
+  ops, concurrent holds exactly 10/50 succeeding from 1000, idempotency
+  replay/conflict, hold exactness, maker/checker + CS denial,
+  reversal/deficit, inbox/outbox, HTTP deny matrix + adjustment flow).
+- `go test -race ./internal/ledger/` pass (2.096s test time; ~202s wall
+  under concurrent NI/Custodium load).
+- Built API smoke (sandbox, in-memory): readyz `ledger:foundation`,
+  `trade_ready:false`; public assets all variants disabled; own-balances
+  unauthenticated 401. OpenAPI YAML parses.
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT verified locally: no PostgreSQL/Docker on cell.
+  `TestPostgresConcurrentConservation` (concurrent holds + append-only
+  check) is wired to run in CI (postgres:17 service, migrations applied
+  twice, `VELIX_TEST_DATABASE_URL`) and skips locally; the Phase 2 gate
+  is only fully proven once CI/compose runs it. PG store/migration SQL
+  are compile-reviewed only.
+- Screenshot/UI check not applicable (no UI change) and still
+  environment-blocked from Phase 1.
+- No custody adapter, deposits/withdrawals, matching, Ourbit calls,
+  balances UI, or verified USDT contract identities yet. Email delivery
+  still unavailable; unverified customers still cannot use financial
+  features (none exposed).
+
 ## Next
-Phase 2: assets/networks, exact ledger/holds/journals/outbox with
-concurrent PostgreSQL conservation tests. Push of this slice awaits
-Lucas (`trade.webp` + `ci.yml` remain local-only).
+Phase 3: Custodium adapter, webhook inbox wiring, address provisioning,
+deposits, polling/reconciliation against sandbox/contract double.
+Push of Phase 2 awaits Lucas (`trade.webp` + `ci.yml` remain local-only).

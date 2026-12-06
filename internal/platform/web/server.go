@@ -18,6 +18,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/i18n"
+	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/routes"
 )
 
@@ -26,6 +27,7 @@ type Server struct {
 	log       *slog.Logger
 	mux       *http.ServeMux
 	auth      *auth.Service
+	ledger    *ledger.Service
 	storeKind string // "postgres" | "memory_dev_only"
 	metrics   *metrics
 }
@@ -37,16 +39,22 @@ func New(cfg config.Config, log *slog.Logger) *Server {
 }
 
 func NewWithAuth(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string) *Server {
+	return NewWithLedger(cfg, log, svc, storeKind,
+		ledger.NewService(ledger.NewMemoryStore(), cfg.Env == config.EnvSandbox))
+}
+
+func NewWithLedger(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, storeKind: storeKind, metrics: newMetrics()}
+	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, storeKind: storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
 	s.mux.HandleFunc("GET /api/v1/public/locales", s.locales)
 	s.mux.HandleFunc("GET /api/v1/public/routes", s.routeRegistry)
 	s.registerAuthRoutes()
+	s.registerLedgerRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
 }
@@ -203,7 +211,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		"components": map[string]string{
 			"config": "ok", "locales": "ok", "routes": "ok", "auth": "ok",
 			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
-			"custody": "not_implemented", "ledger": "not_implemented",
+			"custody": "not_implemented", "ledger": "foundation",
 			"matching": "not_implemented", "database": dbState,
 		},
 	})

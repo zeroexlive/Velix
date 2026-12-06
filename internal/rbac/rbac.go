@@ -27,6 +27,7 @@ const (
 	PermSupportFreezeRequest Permission = "support.freeze.request"
 	// Admin granular.
 	PermAdminUserRead          Permission = "admin.user.read"
+	PermFinanceRead            Permission = "finance.read"
 	PermJournalPropose         Permission = "finance.journal.propose"
 	PermJournalApprove         Permission = "finance.journal.approve"
 	PermPayoutApprove          Permission = "finance.payout.approve"
@@ -89,16 +90,16 @@ var roles = map[string]roleDef{
 	RoleAdminOperations: def(identity.RealmStaff,
 		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose),
 	RoleFinanceOperator: def(identity.RealmStaff,
-		PermAdminUserRead, PermJournalPropose, PermPolicyPropose),
+		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose),
 	RoleFinanceApprover: def(identity.RealmStaff,
-		PermAdminUserRead, PermJournalApprove, PermPayoutApprove, PermAuditRead),
+		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermAuditRead),
 	RoleSecurityAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
 		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead),
 	RoleListingAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermMarketList),
 	RoleAuditor: def(identity.RealmStaff,
-		PermAdminUserRead, PermAuditRead, PermAuditExport),
+		PermAdminUserRead, PermFinanceRead, PermAuditRead, PermAuditExport),
 }
 
 // Authorize is default-deny: unknown role, realm mismatch, invalid

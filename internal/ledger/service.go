@@ -1,0 +1,828 @@
+package ledger
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zeroexlive/Velix/internal/assets"
+	"github.com/zeroexlive/Velix/internal/identity"
+	"github.com/zeroexlive/Velix/internal/rbac"
+)
+
+type Service struct {
+	Store Store
+	// SandboxCredit enables the internal sandbox credit journal. It must
+	// only be set in sandbox environment; it is not a deposit path.
+	SandboxCredit bool
+	Now           func() time.Time
+}
+
+func NewService(store Store, sandboxCredit bool) *Service {
+	return &Service{Store: store, SandboxCredit: sandboxCredit, Now: func() time.Time { return time.Now().UTC() }}
+}
+
+func newID(prefix string) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return prefix + hex.EncodeToString(b[:])
+}
+
+func payloadHash(parts ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(h[:])
+}
+
+func validateUID(uid string) error {
+	if !strings.HasPrefix(uid, "vx_") || strings.Contains(uid, "@") || len(uid) < 8 {
+		return fmt.Errorf("%w: owner must be opaque vx_ UID", ErrValidation)
+	}
+	return nil
+}
+
+func validateAmount(a Amount) error {
+	if a.Sign() <= 0 {
+		return fmt.Errorf("%w: amount must be positive", ErrValidation)
+	}
+	_, err := FromBig(a.Big())
+	return err
+}
+
+func validateAsset(assetID string) error {
+	if _, ok := assets.Lookup(assetID); !ok {
+		return fmt.Errorf("%w: %s", assets.ErrUnknownAsset, assetID)
+	}
+	return nil
+}
+
+func validateKey(key string) error {
+	if len(strings.TrimSpace(key)) < 8 || len(key) > 200 {
+		return fmt.Errorf("%w: idempotency key required (8-200 chars)", ErrValidation)
+	}
+	return nil
+}
+
+// validateLines enforces per-asset balance and line sanity.
+func validateLines(lines []Line) error {
+	if len(lines) < 2 {
+		return fmt.Errorf("%w: at least two lines", ErrValidation)
+	}
+	debits := map[string]Amount{}
+	credits := map[string]Amount{}
+	for _, l := range lines {
+		if err := validateAsset(l.Account.AssetID); err != nil {
+			return err
+		}
+		if err := validateAmount(l.Amount); err != nil {
+			return err
+		}
+		switch l.Side {
+		case Debit:
+			debits[l.Account.AssetID] = debits[l.Account.AssetID].Add(l.Amount)
+		case Credit:
+			credits[l.Account.AssetID] = credits[l.Account.AssetID].Add(l.Amount)
+		default:
+			return fmt.Errorf("%w: invalid side %q", ErrValidation, l.Side)
+		}
+	}
+	for assetID, d := range debits {
+		if d.Cmp(credits[assetID]) != 0 {
+			return fmt.Errorf("%w: asset %s debit %s != credit %s", ErrUnbalanced, assetID, d, credits[assetID])
+		}
+	}
+	for assetID, c := range credits {
+		if c.Cmp(debits[assetID]) != 0 {
+			return fmt.Errorf("%w: asset %s", ErrUnbalanced, assetID)
+		}
+	}
+	return nil
+}
+
+type postRequest struct {
+	operation  string
+	key        string
+	hash       string
+	actorID    string
+	reason     string
+	reversalOf string
+	lines      []Line
+	mutate     func(ctx context.Context, tx Tx, journalID string) error
+}
+
+// post is the single journal-posting path: idempotency, deterministic
+// account locking, nonnegative enforcement, balanced validation, outbox
+// in the same transaction.
+func (s *Service) post(ctx context.Context, req postRequest) (Journal, bool, error) {
+	if err := validateKey(req.key); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateLines(req.lines); err != nil {
+		return Journal{}, false, err
+	}
+	journal := Journal{
+		ID: newID("jrn_"), Operation: req.operation, IdempotencyKey: req.key,
+		ActorID: req.actorID, Reason: req.reason, ReversalOf: req.reversalOf,
+		CreatedAt: s.Now(), Lines: req.lines,
+	}
+	replayed := false
+	err := s.Store.WithTx(ctx, func(tx Tx) error {
+		hash, existingID, found, err := tx.Idempotency(ctx, req.key)
+		if err != nil {
+			return err
+		}
+		if found {
+			if hash != req.hash {
+				return ErrIdempotencyConflict
+			}
+			j, err := tx.JournalByID(ctx, existingID)
+			if err != nil {
+				return err
+			}
+			journal = j
+			replayed = true
+			return nil
+		}
+		// Deterministic lock order: sorted unique account IDs.
+		byID := map[string]Account{}
+		for _, l := range req.lines {
+			byID[l.Account.ID] = l.Account
+		}
+		ids := make([]string, 0, len(byID))
+		for id := range byID {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		accounts := make([]Account, 0, len(ids))
+		for _, id := range ids {
+			accounts = append(accounts, byID[id])
+		}
+		if err := tx.EnsureAccounts(ctx, accounts); err != nil {
+			return err
+		}
+		balances := map[string]Amount{}
+		for _, id := range ids {
+			b, err := tx.BalanceForUpdate(ctx, id)
+			if err != nil {
+				return err
+			}
+			balances[id] = b
+		}
+		for _, l := range req.lines {
+			delta := l.Amount
+			if l.Side != l.Account.NormalSide {
+				delta = delta.Neg()
+			}
+			balances[l.Account.ID] = balances[l.Account.ID].Add(delta)
+		}
+		for _, id := range ids {
+			acc := byID[id]
+			if !acc.AllowNegative && balances[id].Sign() < 0 {
+				return fmt.Errorf("%w: account %s", ErrInsufficientFunds, id)
+			}
+			if _, err := FromBig(balances[id].Big()); err != nil {
+				return err
+			}
+		}
+		if err := tx.InsertJournal(ctx, journal); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := tx.SetBalance(ctx, id, balances[id]); err != nil {
+				return err
+			}
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"journal_id": journal.ID, "operation": journal.Operation,
+			"lines": len(journal.Lines),
+		})
+		if err := tx.InsertOutbox(ctx, OutboxEvent{
+			ID: newID("evt_"), Topic: "ledger.journal.posted",
+			AggregateID: journal.ID, Payload: string(payload), CreatedAt: s.Now(),
+		}); err != nil {
+			return err
+		}
+		if req.mutate != nil {
+			if err := req.mutate(ctx, tx, journal.ID); err != nil {
+				return err
+			}
+		}
+		return tx.PutIdempotency(ctx, req.key, req.hash, journal.ID)
+	})
+	if err != nil {
+		// Concurrent duplicate submission: the winner may have committed
+		// after our idempotency check (unique-key violation on insert).
+		// Re-check once and replay/conflict instead of surfacing raw DB error.
+		var existing Journal
+		found := false
+		_ = s.Store.WithTx(ctx, func(tx Tx) error {
+			hash, existingID, ok, e := tx.Idempotency(ctx, req.key)
+			if e != nil || !ok {
+				return e
+			}
+			if hash != req.hash {
+				return ErrIdempotencyConflict
+			}
+			existing, e = tx.JournalByID(ctx, existingID)
+			found = e == nil
+			return e
+		})
+		if found {
+			return existing, true, nil
+		}
+		return Journal{}, false, err
+	}
+	return journal, replayed, nil
+}
+
+func requireService(actor identity.Principal) error {
+	if actor.Validate() != nil || actor.Realm != identity.RealmService {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// SandboxCreditJournal credits a user from the custody-asset control
+// account. SANDBOX/INTERNAL ONLY: gated by Service.SandboxCredit and a
+// service principal. This is not a deposit path and must never be wired
+// to a public endpoint or presented as a real deposit.
+func (s *Service) SandboxCreditJournal(ctx context.Context, actor identity.Principal, uid, assetID string, amount Amount, key string) (Journal, bool, error) {
+	if !s.SandboxCredit {
+		return Journal{}, false, ErrSandboxOnly
+	}
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateUID(uid); err != nil {
+		return Journal{}, false, err
+	}
+	return s.post(ctx, postRequest{
+		operation: "sandbox_credit", key: key, actorID: actor.ID,
+		hash: payloadHash("sandbox_credit", uid, assetID, amount.String()),
+		lines: []Line{
+			{Account: CustodyAsset(assetID), Side: Debit, Amount: amount},
+			{Account: UserAvailable(uid, assetID), Side: Credit, Amount: amount},
+		},
+	})
+}
+
+// Transfer moves available balance between users, with an explicit fee
+// credited to fee income (fee may be zero; gross is debited from sender).
+func (s *Service) Transfer(ctx context.Context, actor identity.Principal, fromUID, toUID, assetID string, gross, fee Amount, key string) (Journal, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateUID(fromUID); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateUID(toUID); err != nil {
+		return Journal{}, false, err
+	}
+	if fromUID == toUID {
+		return Journal{}, false, fmt.Errorf("%w: self transfer", ErrValidation)
+	}
+	if fee.Sign() < 0 || fee.Cmp(gross) >= 0 {
+		return Journal{}, false, fmt.Errorf("%w: fee must be >=0 and < gross", ErrValidation)
+	}
+	lines := []Line{
+		{Account: UserAvailable(fromUID, assetID), Side: Debit, Amount: gross},
+		{Account: UserAvailable(toUID, assetID), Side: Credit, Amount: gross.Sub(fee)},
+	}
+	if fee.Sign() > 0 {
+		lines = append(lines, Line{Account: FeeIncome(assetID), Side: Credit, Amount: fee})
+	}
+	return s.post(ctx, postRequest{
+		operation: "transfer", key: key, actorID: actor.ID,
+		hash:  payloadHash("transfer", fromUID, toUID, assetID, gross.String(), fee.String()),
+		lines: lines,
+	})
+}
+
+// PlaceHold reserves available balance into the user's hold account.
+func (s *Service) PlaceHold(ctx context.Context, actor identity.Principal, uid, assetID string, amount Amount, purpose, key string) (Hold, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Hold{}, false, err
+	}
+	if err := validateUID(uid); err != nil {
+		return Hold{}, false, err
+	}
+	if strings.TrimSpace(purpose) == "" {
+		return Hold{}, false, fmt.Errorf("%w: hold purpose required", ErrValidation)
+	}
+	hold := Hold{
+		ID: newID("hold_"), OwnerUID: uid, AssetID: assetID, Amount: amount,
+		Remaining: amount, Purpose: purpose, Status: HoldActive,
+		CreatedAt: s.Now(), UpdatedAt: s.Now(),
+	}
+	journal, replayed, err := s.post(ctx, postRequest{
+		operation: "hold_place", key: key, actorID: actor.ID,
+		hash: payloadHash("hold_place", uid, assetID, amount.String(), purpose),
+		lines: []Line{
+			{Account: UserAvailable(uid, assetID), Side: Debit, Amount: amount},
+			{Account: UserHold(uid, assetID), Side: Credit, Amount: amount},
+		},
+		mutate: func(ctx context.Context, tx Tx, journalID string) error {
+			hold.JournalID = journalID
+			return tx.CreateHold(ctx, hold)
+		},
+	})
+	if err != nil {
+		return Hold{}, false, err
+	}
+	if replayed {
+		var existing Hold
+		err := s.Store.WithTx(ctx, func(tx Tx) error {
+			var err error
+			existing, err = tx.HoldByJournal(ctx, journal.ID)
+			return err
+		})
+		if err != nil {
+			return Hold{}, false, err
+		}
+		return existing, true, nil
+	}
+	hold.JournalID = journal.ID
+	return hold, false, nil
+}
+
+func (s *Service) settleHold(ctx context.Context, actor identity.Principal, holdID string, amount Amount, dest Account, operation, key string) (Hold, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Hold{}, false, err
+	}
+	if err := validateAmount(amount); err != nil {
+		return Hold{}, false, err
+	}
+	var result Hold
+	// Read hold first to build lines; state is re-checked inside the
+	// posting transaction via mutate (remaining/status), and balance
+	// nonnegative enforcement prevents over-settlement racing.
+	var hold Hold
+	if err := s.Store.WithTx(ctx, func(tx Tx) error {
+		var err error
+		hold, err = tx.HoldByID(ctx, holdID)
+		return err
+	}); err != nil {
+		return Hold{}, false, err
+	}
+	if dest.AssetID != hold.AssetID {
+		return Hold{}, false, fmt.Errorf("%w: destination asset mismatch", ErrValidation)
+	}
+	journal, replayed, err := s.post(ctx, postRequest{
+		operation: operation, key: key, actorID: actor.ID,
+		hash: payloadHash(operation, holdID, amount.String(), dest.ID),
+		lines: []Line{
+			{Account: UserHold(hold.OwnerUID, hold.AssetID), Side: Debit, Amount: amount},
+			{Account: dest, Side: Credit, Amount: amount},
+		},
+		mutate: func(ctx context.Context, tx Tx, journalID string) error {
+			cur, err := tx.HoldByID(ctx, holdID)
+			if err != nil {
+				return err
+			}
+			if cur.Status == HoldReleased || cur.Status == HoldConsumed {
+				return ErrHoldState
+			}
+			if amount.Cmp(cur.Remaining) > 0 {
+				return fmt.Errorf("%w: settle exceeds remaining hold", ErrHoldState)
+			}
+			cur.Remaining = cur.Remaining.Sub(amount)
+			cur.UpdatedAt = s.Now()
+			if cur.Remaining.IsZero() {
+				if operation == "hold_release" {
+					cur.Status = HoldReleased
+				} else {
+					cur.Status = HoldConsumed
+				}
+			} else {
+				cur.Status = HoldPartial
+			}
+			result = cur
+			return tx.UpdateHold(ctx, cur)
+		},
+	})
+	_ = journal
+	if err != nil {
+		return Hold{}, false, err
+	}
+	if replayed {
+		if err := s.Store.WithTx(ctx, func(tx Tx) error {
+			var err error
+			result, err = tx.HoldByID(ctx, holdID)
+			return err
+		}); err != nil {
+			return Hold{}, false, err
+		}
+	}
+	return result, replayed, nil
+}
+
+// ReleaseHold returns held funds to available (exact remaining tracked).
+func (s *Service) ReleaseHold(ctx context.Context, actor identity.Principal, holdID string, amount Amount, key string) (Hold, bool, error) {
+	var hold Hold
+	if err := s.Store.WithTx(ctx, func(tx Tx) error {
+		var err error
+		hold, err = tx.HoldByID(ctx, holdID)
+		return err
+	}); err != nil {
+		return Hold{}, false, err
+	}
+	return s.settleHold(ctx, actor, holdID, amount, UserAvailable(hold.OwnerUID, hold.AssetID), "hold_release", key)
+}
+
+// ConsumeHold settles held funds to a destination account (e.g. fee
+// income or a counterparty available account in later phases).
+func (s *Service) ConsumeHold(ctx context.Context, actor identity.Principal, holdID string, amount Amount, dest Account, key string) (Hold, bool, error) {
+	return s.settleHold(ctx, actor, holdID, amount, dest, "hold_consume", key)
+}
+
+// ProposeAdjustment records a maker proposal; no journal is posted.
+func (s *Service) ProposeAdjustment(ctx context.Context, maker identity.Principal, uid, assetID, direction string, amount Amount, reason, key string) (Adjustment, bool, error) {
+	if !rbac.Authorize(maker, rbac.PermJournalPropose) {
+		return Adjustment{}, false, ErrForbidden
+	}
+	if err := validateUID(uid); err != nil {
+		return Adjustment{}, false, err
+	}
+	if err := validateAsset(assetID); err != nil {
+		return Adjustment{}, false, err
+	}
+	if err := validateAmount(amount); err != nil {
+		return Adjustment{}, false, err
+	}
+	if direction != "credit" && direction != "debit" {
+		return Adjustment{}, false, fmt.Errorf("%w: direction credit|debit", ErrValidation)
+	}
+	if strings.TrimSpace(reason) == "" {
+		return Adjustment{}, false, fmt.Errorf("%w: adjustment reason required", ErrValidation)
+	}
+	if err := validateKey(key); err != nil {
+		return Adjustment{}, false, err
+	}
+	hash := payloadHash("adjustment", maker.ID, uid, assetID, direction, amount.String(), reason)
+	adj := Adjustment{
+		ID: newID("adj_"), IdempotencyKey: key, PayloadHash: hash, MakerID: maker.ID,
+		OwnerUID: uid, AssetID: assetID, Direction: direction, Amount: amount,
+		Reason: reason, Status: AdjustmentProposed, CreatedAt: s.Now(), UpdatedAt: s.Now(),
+	}
+	replayed := false
+	err := s.Store.WithTx(ctx, func(tx Tx) error {
+		existing, err := tx.AdjustmentByKey(ctx, key)
+		if err == nil {
+			if existing.PayloadHash != hash {
+				return ErrIdempotencyConflict
+			}
+			adj = existing
+			replayed = true
+			return nil
+		}
+		if err != ErrNotFound {
+			return err
+		}
+		return tx.CreateAdjustment(ctx, adj)
+	})
+	return adj, replayed, err
+}
+
+// ApproveAdjustment posts the adjustment journal. Checker must hold
+// finance.journal.approve and differ from the maker (separation of
+// duties). CS holds neither permission.
+func (s *Service) ApproveAdjustment(ctx context.Context, approver identity.Principal, adjustmentID, key string) (Adjustment, bool, error) {
+	var adj Adjustment
+	if err := s.Store.WithTx(ctx, func(tx Tx) error {
+		var err error
+		adj, err = tx.AdjustmentByID(ctx, adjustmentID)
+		return err
+	}); err != nil {
+		return Adjustment{}, false, err
+	}
+	if !rbac.CanApprove(adj.MakerID, approver, rbac.PermJournalApprove) {
+		return Adjustment{}, false, ErrForbidden
+	}
+	if adj.Status == AdjustmentApproved {
+		return adj, true, nil
+	}
+	if adj.Status != AdjustmentProposed {
+		return Adjustment{}, false, ErrAdjustmentState
+	}
+	var lines []Line
+	if adj.Direction == "credit" {
+		lines = []Line{
+			{Account: AdjustmentClearing(adj.AssetID), Side: Debit, Amount: adj.Amount},
+			{Account: UserAvailable(adj.OwnerUID, adj.AssetID), Side: Credit, Amount: adj.Amount},
+		}
+	} else {
+		lines = []Line{
+			{Account: UserAvailable(adj.OwnerUID, adj.AssetID), Side: Debit, Amount: adj.Amount},
+			{Account: AdjustmentClearing(adj.AssetID), Side: Credit, Amount: adj.Amount},
+		}
+	}
+	journal, replayed, err := s.post(ctx, postRequest{
+		operation: "adjustment", key: key, actorID: approver.ID, reason: adj.Reason,
+		hash:  payloadHash("adjustment_approve", adjustmentID),
+		lines: lines,
+		mutate: func(ctx context.Context, tx Tx, journalID string) error {
+			cur, err := tx.AdjustmentByID(ctx, adjustmentID)
+			if err != nil {
+				return err
+			}
+			if cur.Status != AdjustmentProposed {
+				return ErrAdjustmentState
+			}
+			cur.Status = AdjustmentApproved
+			cur.ApproverID = approver.ID
+			cur.JournalID = journalID
+			cur.UpdatedAt = s.Now()
+			adj = cur
+			return tx.UpdateAdjustment(ctx, cur)
+		},
+	})
+	if err != nil {
+		return Adjustment{}, false, err
+	}
+	if replayed {
+		_ = s.Store.WithTx(ctx, func(tx Tx) error {
+			var err error
+			adj, err = tx.AdjustmentByID(ctx, adjustmentID)
+			return err
+		})
+	} else {
+		adj.JournalID = journal.ID
+	}
+	return adj, replayed, nil
+}
+
+func (s *Service) RejectAdjustment(ctx context.Context, approver identity.Principal, adjustmentID string) (Adjustment, error) {
+	var adj Adjustment
+	err := s.Store.WithTx(ctx, func(tx Tx) error {
+		var err error
+		adj, err = tx.AdjustmentByID(ctx, adjustmentID)
+		if err != nil {
+			return err
+		}
+		if !rbac.CanApprove(adj.MakerID, approver, rbac.PermJournalApprove) {
+			return ErrForbidden
+		}
+		if adj.Status != AdjustmentProposed {
+			return ErrAdjustmentState
+		}
+		adj.Status = AdjustmentRejected
+		adj.ApproverID = approver.ID
+		adj.UpdatedAt = s.Now()
+		return tx.UpdateAdjustment(ctx, adj)
+	})
+	return adj, err
+}
+
+// ReverseJournal posts the exact opposite of an existing journal.
+// If a user-available debit would go negative and allowDeficit is set, the
+// shortfall is debited to the user's deficit-receivable account instead
+// (explicit reorg/clawback path); otherwise it is rejected.
+func (s *Service) ReverseJournal(ctx context.Context, approver identity.Principal, journalID, reason string, allowDeficit bool, key string) (Journal, bool, error) {
+	if !rbac.Authorize(approver, rbac.PermJournalApprove) {
+		return Journal{}, false, ErrForbidden
+	}
+	if strings.TrimSpace(reason) == "" {
+		return Journal{}, false, fmt.Errorf("%w: reversal reason required", ErrValidation)
+	}
+	orig, err := s.Store.JournalByID(ctx, journalID)
+	if err != nil {
+		return Journal{}, false, err
+	}
+	// Current balances for deficit split decisions.
+	balances, err := s.Store.ListAccountBalances(ctx)
+	if err != nil {
+		return Journal{}, false, err
+	}
+	balByID := map[string]Amount{}
+	for _, b := range balances {
+		balByID[b.Account.ID] = b.Balance
+	}
+	var lines []Line
+	for _, l := range orig.Lines {
+		opp := Debit
+		if l.Side == Debit {
+			opp = Credit
+		}
+		if allowDeficit && opp == Debit && l.Account.Kind == KindUserAvailable {
+			avail := balByID[l.Account.ID]
+			if avail.Cmp(l.Amount) < 0 {
+				if avail.Sign() > 0 {
+					lines = append(lines, Line{Account: l.Account, Side: Debit, Amount: avail})
+				}
+				short := l.Amount.Sub(avail)
+				if avail.Sign() < 0 {
+					short = l.Amount
+				}
+				lines = append(lines, Line{
+					Account: DeficitReceivable(l.Account.OwnerID, l.Account.AssetID),
+					Side:    Debit, Amount: short,
+				})
+				continue
+			}
+		}
+		lines = append(lines, Line{Account: l.Account, Side: opp, Amount: l.Amount})
+	}
+	return s.post(ctx, postRequest{
+		operation: "reversal", key: key, actorID: approver.ID, reason: reason,
+		reversalOf: journalID,
+		hash:       payloadHash("reversal", journalID, reason, fmt.Sprint(allowDeficit)),
+		lines:      lines,
+	})
+}
+
+// --- Read models ---
+
+func (s *Service) UserBalances(ctx context.Context, uid string) ([]UserBalance, error) {
+	if err := validateUID(uid); err != nil {
+		return nil, err
+	}
+	all, err := s.Store.ListAccountBalances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byAsset := map[string]*UserBalance{}
+	for _, ab := range all {
+		if ab.Account.OwnerID != uid || ab.Account.OwnerType != "user" {
+			continue
+		}
+		ub, ok := byAsset[ab.Account.AssetID]
+		if !ok {
+			a, _ := assets.Lookup(ab.Account.AssetID)
+			ub = &UserBalance{AssetID: ab.Account.AssetID, Available: Zero(), Hold: Zero(), Decimals: a.Decimals}
+			byAsset[ab.Account.AssetID] = ub
+		}
+		switch ab.Account.Kind {
+		case KindUserAvailable:
+			ub.Available = ab.Balance
+		case KindUserHold:
+			ub.Hold = ab.Balance
+		}
+	}
+	out := make([]UserBalance, 0, len(byAsset))
+	for _, ub := range byAsset {
+		out = append(out, *ub)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AssetID < out[j].AssetID })
+	return out, nil
+}
+
+func (s *Service) TrialBalance(ctx context.Context) ([]TrialBalanceRow, error) {
+	all, err := s.Store.ListAccountBalances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := map[string]*TrialBalanceRow{}
+	for _, ab := range all {
+		row, ok := rows[ab.Account.AssetID]
+		if !ok {
+			row = &TrialBalanceRow{AssetID: ab.Account.AssetID, DebitTotal: Zero(), CreditTotal: Zero()}
+			rows[ab.Account.AssetID] = row
+		}
+		row.AccountCount++
+		// Normal-side balance contributes to its normal side total;
+		// negative allow-negative balances contribute opposite.
+		if ab.Account.NormalSide == Debit {
+			row.DebitTotal = row.DebitTotal.Add(ab.Balance)
+		} else {
+			row.CreditTotal = row.CreditTotal.Add(ab.Balance)
+		}
+	}
+	out := make([]TrialBalanceRow, 0, len(rows))
+	for _, row := range rows {
+		row.Balanced = row.DebitTotal.Cmp(row.CreditTotal) == 0
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AssetID < out[j].AssetID })
+	return out, nil
+}
+
+func (s *Service) JournalByID(ctx context.Context, id string) (Journal, error) {
+	return s.Store.JournalByID(ctx, id)
+}
+
+// Reconciliation compares internal control totals and, when provided,
+// external custody totals. Missing external data is "unknown"
+// (fail-closed), never "ok".
+func (s *Service) Reconciliation(ctx context.Context, external map[string]Amount) ([]ReconciliationRow, error) {
+	all, err := s.Store.ListAccountBalances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := map[string]*ReconciliationRow{}
+	get := func(assetID string) *ReconciliationRow {
+		row, ok := rows[assetID]
+		if !ok {
+			row = &ReconciliationRow{AssetID: assetID, UserLiabilities: Zero(), CustodyControl: Zero(),
+				FeeIncome: Zero(), Deficit: Zero(), AdjustmentClearing: Zero(), InternalUnexplained: Zero()}
+			rows[assetID] = row
+		}
+		return row
+	}
+	for _, ab := range all {
+		row := get(ab.Account.AssetID)
+		switch ab.Account.Kind {
+		case KindUserAvailable, KindUserHold:
+			row.UserLiabilities = row.UserLiabilities.Add(ab.Balance)
+		case KindCustodyAsset:
+			row.CustodyControl = row.CustodyControl.Add(ab.Balance)
+		case KindFeeIncome:
+			row.FeeIncome = row.FeeIncome.Add(ab.Balance)
+		case KindDeficitReceivable:
+			row.Deficit = row.Deficit.Add(ab.Balance)
+		case KindAdjustmentClearing:
+			row.AdjustmentClearing = row.AdjustmentClearing.Add(ab.Balance)
+		}
+	}
+	out := make([]ReconciliationRow, 0, len(rows))
+	for _, row := range rows {
+		row.InternalUnexplained = row.CustodyControl.Add(row.Deficit).Add(row.AdjustmentClearing).
+			Sub(row.UserLiabilities).Sub(row.FeeIncome)
+		if external == nil {
+			row.Status = "unknown"
+		} else if ext, ok := external[row.AssetID]; ok {
+			diff := ext.Sub(row.CustodyControl)
+			row.ExternalCustody = &ext
+			row.ExternalDiff = &diff
+			if diff.IsZero() && row.InternalUnexplained.IsZero() {
+				row.Status = "ok"
+			} else {
+				row.Status = "mismatch"
+			}
+		} else {
+			row.Status = "unknown"
+		}
+		if !row.InternalUnexplained.IsZero() && row.Status == "ok" {
+			row.Status = "mismatch"
+		}
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AssetID < out[j].AssetID })
+	return out, nil
+}
+
+// --- Inbox / outbox ---
+
+// ReceiveInbox deduplicates provider events. Same ID + same body =
+// duplicate (safe to ack, do not reprocess). Same ID + different body =
+// quarantined and ErrInboxAltered; never processed.
+func (s *Service) ReceiveInbox(ctx context.Context, provider, eventID string, body []byte) (string, error) {
+	if strings.TrimSpace(provider) == "" || strings.TrimSpace(eventID) == "" {
+		return "", fmt.Errorf("%w: provider and event id required", ErrValidation)
+	}
+	if len(body) > 1<<20 {
+		return "", fmt.Errorf("%w: inbox body too large", ErrValidation)
+	}
+	hash := payloadHash(string(body))
+	status := ""
+	err := s.Store.WithTx(ctx, func(tx Tx) error {
+		existingHash, _, found, err := tx.InboxByID(ctx, provider, eventID)
+		if err != nil {
+			return err
+		}
+		if found {
+			if existingHash == hash {
+				status = "duplicate"
+				return nil
+			}
+			status = "quarantined"
+			return tx.InsertQuarantine(ctx, provider, eventID, hash, body)
+		}
+		status = "accepted"
+		return tx.InsertInbox(ctx, provider, eventID, hash, "accepted", body)
+	})
+	if err != nil {
+		return "", err
+	}
+	if status == "quarantined" {
+		return status, ErrInboxAltered
+	}
+	return status, nil
+}
+
+// DrainOutbox delivers pending events in sequence order (at-least-once;
+// handlers must be idempotent, e.g. via ReceiveInbox-style dedup). Stops
+// at the first handler error to preserve ordering / surface gaps.
+func (s *Service) DrainOutbox(ctx context.Context, limit int, handler func(OutboxEvent) error) (int, error) {
+	events, err := s.Store.OutboxPending(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, e := range events {
+		if err := handler(e); err != nil {
+			return done, err
+		}
+		if err := s.Store.MarkOutboxPublished(ctx, e.ID, s.Now()); err != nil {
+			return done, err
+		}
+		done++
+	}
+	return done, nil
+}

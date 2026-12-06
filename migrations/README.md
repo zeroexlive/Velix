@@ -13,6 +13,9 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
   sessions, append-only audit.
 - `0002_auth.sql` — auth tokens, TOTP/recovery codes, email outbox,
   session CSRF/step-up metadata.
+- `0003_ledger.sql` — assets/networks registry (all variants disabled),
+  exact ledger accounts/balances/journals/lines (append-only, deferred
+  balanced check), holds, adjustments, idempotency, outbox/inbox.
 
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +
