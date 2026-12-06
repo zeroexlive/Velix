@@ -146,7 +146,60 @@ Failed / unrun (honest):
   still unavailable; unverified customers still cannot use financial
   features (none exposed).
 
+Update: Phase 2 was pushed 2026-12-07 as 21 text files to remote `main`
+`8da6a42b` (`trade.webp` + `ci.yml` remain local-only).
+
+## Phase 3 — 2026-12-07 (local only, not pushed)
+
+Delivered: Custodium HTTP adapter (actual HMAC, CSPRNG nonce, timeouts,
+bounded GET retry, circuit breaker, correlation IDs, fail-closed
+all-or-nothing config, testnet slug mapping, withdrawal/sweep as typed
+Phase 5 refusals); in-process contract double (test/sandbox only, never
+imported by `cmd/api`); webhook receiver (signature/window/constant-time,
+inbox-before-ack, duplicate ack, altered-duplicate quarantine, async
+canonical re-fetch); deposit workflow (provisioning jobs with backoff,
+202 pending never fake address, states detected/confirming/held/
+credited/reversed/unsupported, exactly-once ledger credit keyed by
+custody deposit id, reversal with deficit + freeze flag, polling
+reconciliation, customer-own + CS-redacted APIs, network status with
+unknown-never-green); migration `0004_deposits.sql` + PG/memory stores;
+treasury design doc; withdrawal state types only. Custodium pinned
+read-only at clean `31d5ff5536f927267efb06250cfed57ddfe24f47` (deployed
+revision still unproven; discrepancies in `docs/custodium-contract.md`).
+Deposits disabled by default (`VELIX_DEPOSIT_NETWORKS` empty); USDT
+identity unverified and enable-refused.
+
+Verified:
+- `go vet ./...` and `go test ./...` pass (all packages).
+- HMAC request + webhook vectors asserted verbatim from Custodium docs.
+- Adapter vs contract double: 409 provisioning, address/wallet/deposits/
+  lookup/assets/health, GET retry, wrong-secret refusal, Phase 5
+  refusals, PII UID refusal.
+- Deposits: webhook credit exactly once (duplicate event, second event
+  id, polling), altered-duplicate quarantine, stale/bad signature,
+  held/confirming/unsupported/wrong-destination no credit, polling
+  catch-up, reversal with deficit + freeze flag, trial balance balanced.
+- HTTP deny matrix: unverified cannot provision, 202 pending, disabled
+  variant 409, own deposits/balances, customer denied CS route, CS
+  redacted read, staff denied customer route, bad webhook 400.
+- `go test -race ./internal/deposits/ ./internal/ledger/` pass.
+- Built API smoke (sandbox, custody unconfigured): readyz
+  `custody:not_configured`, `trade_ready:false`; network-status all
+  disabled/unavailable. OpenAPI YAML parses (v0.4.0).
+
+Failed / unrun (honest):
+- Live Custodium NOT run; funded testnet NOT authorized/run; no real
+  funds/mainnet/production signing.
+- Live PostgreSQL migration/store NOT verified locally (no PG/Docker on
+  cell); PG code compile-reviewed only, CI-wired.
+- GitHub CI not run; nothing pushed for Phase 3.
+- No deposit UI (GUI gap recorded in `docs/custody-deposits.md`);
+  frontend build not run (UI untouched).
+- USDT contract identity/enablement unresolved; email delivery still
+  unavailable; auth-account freeze wiring, failed-event attempt cap,
+  and per-chain address normalization remain open.
+- Matching/market data/orders and withdrawal execution not implemented.
+
 ## Next
-Phase 3: Custodium adapter, webhook inbox wiring, address provisioning,
-deposits, polling/reconciliation against sandbox/contract double.
-Push of Phase 2 awaits Lucas (`trade.webp` + `ci.yml` remain local-only).
+Phase 4: matching/market data/orders. Push of Phase 3 awaits Lucas
+(`trade.webp` + `ci.yml` remain local-only).

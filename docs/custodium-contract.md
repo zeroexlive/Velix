@@ -25,3 +25,44 @@ Contract facts carried from the pack (to re-verify against pinned source):
 
 Phase 1 code: `internal/custody.Port` interface + refusing implementation.
 No Custodium call is made.
+
+## Phase 3 pinning (2026-12-07, read-only)
+
+Local Custodium checkout observed clean at
+`31d5ff5536f927267efb06250cfed57ddfe24f47` (differs from pack baseline
+`12a5a87`). This pins source for contract tests only; the **deployed**
+revision/OpenAPI digest remains unproven. Custodium was not edited/run.
+
+Verified from source/docs:
+- HMAC canonical string + headers as above; published test vectors in
+  `docs/api/hmac-test-vectors.md` are asserted verbatim in
+  `internal/custody/client_test.go` (request + webhook vectors).
+- `POST /api/v1/deposit-addresses` (`addresses:write`): find-or-create
+  UID wallet from `external_customer_id`+`network`; 200 existing / 201
+  created; honest 409 while wallet unprovisioned (wallet row survives).
+- `GET /api/v1/wallets/{id}` (`wallets:read`); Velix never exposes key
+  generation refs.
+- `GET /api/v1/wallets/{id}/deposits` (`wallets:read`, not
+  `deposits:read`): `{deposits:[...]}` newest first. Fields include id,
+  network, tx_hash, asset symbol, contract_or_mint_address, integer
+  amount string, from/to, status, held, confirmations(+required).
+- `GET /api/v1/transactions/lookup?network=&hash=`
+  (`transactions:read`): support read model only, never credit source.
+- `GET /api/v1/assets`: paginated `{items,total}`; no explicit machine
+  scope check observed on list/get (discrepancy noted).
+- Health `/healthz`+`/readyz` live outside `/api/v1`; reachability only.
+- Webhook events: deposit.credited, withdrawal.completed/failed,
+  sweep.completed/failed. No reorg/provisioning webhook assumed.
+  `deposit.credited` payload `to_address` may be an object, not a
+  string — Velix never credits from payload fields; canonical re-fetch
+  is mandatory. Secret rotation replaces immediately (old secret fails).
+- Testnet slugs: ethereum-sepolia, bsc-testnet, tron-nile,
+  solana-devnet, ton-testnet. No mainnet mode exists in Velix.
+
+Discrepancies/gaps:
+- Deposit list has no occurrence/transfer index, asset id, decimals,
+  wallet id, external customer id, or created_at. Dedup identity is
+  therefore the custody deposit `id`; network+tx is insufficient.
+- Custodium seed contains verified USDT contract identities, but Velix
+  registry intentionally stays disabled/unverified pending listing and
+  operator decision. Phase 3 does not enable USDT.

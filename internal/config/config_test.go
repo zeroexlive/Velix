@@ -66,3 +66,53 @@ func TestPhase1ConfigGates(t *testing.T) {
 		t.Fatalf("unexpected %+v", cfg)
 	}
 }
+
+func TestCustodyConfigGates(t *testing.T) {
+	base := map[string]string{
+		"VELIX_CUSTODIUM_BASE_URL":       "https://custodium.sandbox.example",
+		"VELIX_CUSTODIUM_API_KEY_ID":     "key_test",
+		"VELIX_CUSTODIUM_API_SECRET":     "sandbox-secret-0123456789",
+		"VELIX_CUSTODIUM_WEBHOOK_SECRET": "whsec_sandbox_0123456789",
+	}
+	cfg, err := Load(env(base))
+	if err != nil || !cfg.CustodyEnabled {
+		t.Fatalf("valid custody config: %+v %v", cfg, err)
+	}
+	for name, mutate := range map[string]func(map[string]string){
+		"partial": func(m map[string]string) { delete(m, "VELIX_CUSTODIUM_WEBHOOK_SECRET") },
+		"http remote": func(m map[string]string) {
+			m["VELIX_CUSTODIUM_BASE_URL"] = "http://custodium.example"
+		},
+		"embedded credentials": func(m map[string]string) {
+			m["VELIX_CUSTODIUM_BASE_URL"] = "https://user:pass@custodium.example"
+		},
+		"short secret": func(m map[string]string) { m["VELIX_CUSTODIUM_API_SECRET"] = "short" },
+		"deposit networks bad": func(m map[string]string) {
+			m["VELIX_DEPOSIT_NETWORKS"] = "bitcoin:BTC"
+		},
+	} {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		mutate(m)
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s: expected refusal", name)
+		}
+	}
+	// Localhost HTTP allowed for contract double in sandbox.
+	m := map[string]string{}
+	for k, v := range base {
+		m[k] = v
+	}
+	m["VELIX_CUSTODIUM_BASE_URL"] = "http://127.0.0.1:9999"
+	m["VELIX_DEPOSIT_NETWORKS"] = "ethereum:ETH, bsc:BNB"
+	cfg, err = Load(env(m))
+	if err != nil || len(cfg.DepositNetworks) != 2 {
+		t.Fatalf("localhost double: %+v %v", cfg, err)
+	}
+	// Deposit networks without custody refused.
+	if _, err := Load(env(map[string]string{"VELIX_DEPOSIT_NETWORKS": "ethereum:ETH"})); err == nil {
+		t.Fatal("deposit networks without custody must refuse")
+	}
+}

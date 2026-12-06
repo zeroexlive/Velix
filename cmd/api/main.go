@@ -1,4 +1,4 @@
-// Command api runs the Velix Phase 1 API (sandbox/testnet only).
+// Command api runs the Velix API (sandbox/testnet only, trade_ready=false).
 package main
 
 import (
@@ -13,6 +13,8 @@ import (
 
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
+	"github.com/zeroexlive/Velix/internal/custody"
+	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/web"
 )
@@ -27,6 +29,7 @@ func main() {
 
 	var svc *auth.Service
 	var led *ledger.Service
+	var depStore deposits.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -39,17 +42,27 @@ func main() {
 		defer store.Pool.Close()
 		svc = auth.NewService(store, nil, cfg.MFAKey)
 		led = ledger.NewService(ledger.NewPostgresStore(store.Pool), cfg.Env == config.EnvSandbox)
+		depStore = deposits.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
 		log.Warn("no VELIX_DATABASE_URL: using in-memory auth store (not durable, sandbox only)")
 		svc = auth.NewService(auth.NewMemoryStore(), nil, cfg.MFAKey)
 		led = ledger.NewService(ledger.NewMemoryStore(), cfg.Env == config.EnvSandbox)
+		depStore = deposits.NewMemoryStore()
 	}
+
+	var port custody.Port = custody.Unavailable{}
+	if cfg.CustodyEnabled {
+		port = custody.NewClient(cfg.CustodiumBaseURL, cfg.CustodiumAPIKeyID,
+			cfg.CustodiumAPISecret, string(cfg.Env))
+	}
+	dep := deposits.NewService(depStore, led, port, cfg.DepositNetworks,
+		cfg.CustodiumWebhookKey, string(cfg.Env))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.NewWithLedger(cfg, log, svc, storeKind, led).Handler(),
+		Handler:           web.NewWithDeposits(cfg, log, svc, storeKind, led, dep).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -57,6 +70,26 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if cfg.CustodyEnabled {
+		// Async custody worker: provisioning retries, webhook event
+		// processing (canonical re-fetch), polling reconciliation.
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					wctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+					_, _ = dep.ProcessProvisioningJobs(wctx, 50)
+					_, _ = dep.ProcessPendingEvents(wctx, 50)
+					_, _ = dep.PollAll(wctx)
+					cancel()
+				}
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -64,7 +97,8 @@ func main() {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 	log.Info("velix api listening", "addr", cfg.Addr, "environment", cfg.Env,
-		"store", storeKind, "email_delivery", cfg.EmailDelivery, "trade_ready", false)
+		"store", storeKind, "email_delivery", cfg.EmailDelivery,
+		"custody_enabled", cfg.CustodyEnabled, "trade_ready", false)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("serve", "error", err.Error())
 		os.Exit(1)

@@ -17,6 +17,8 @@ import (
 
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
+	"github.com/zeroexlive/Velix/internal/custody"
+	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/routes"
@@ -28,6 +30,7 @@ type Server struct {
 	mux       *http.ServeMux
 	auth      *auth.Service
 	ledger    *ledger.Service
+	deposits  *deposits.Service
 	storeKind string // "postgres" | "memory_dev_only"
 	metrics   *metrics
 }
@@ -44,10 +47,16 @@ func NewWithAuth(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKi
 }
 
 func NewWithLedger(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service) *Server {
+	dep := deposits.NewService(deposits.NewMemoryStore(), led, custody.Unavailable{},
+		nil, "", string(cfg.Env))
+	return NewWithDeposits(cfg, log, svc, storeKind, led, dep)
+}
+
+func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, storeKind: storeKind, metrics: newMetrics()}
+	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep, storeKind: storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
@@ -55,6 +64,7 @@ func NewWithLedger(cfg config.Config, log *slog.Logger, svc *auth.Service, store
 	s.mux.HandleFunc("GET /api/v1/public/routes", s.routeRegistry)
 	s.registerAuthRoutes()
 	s.registerLedgerRoutes()
+	s.registerDepositRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
 }
@@ -94,7 +104,8 @@ func redactAttrs(attrs []slog.Attr) []slog.Attr {
 		if strings.Contains(k, "password") || strings.Contains(k, "token") ||
 			strings.Contains(k, "secret") || strings.Contains(k, "cookie") ||
 			strings.Contains(k, "authorization") || strings.Contains(k, "email") ||
-			strings.Contains(k, "database_url") || strings.Contains(k, "mfa_key") {
+			strings.Contains(k, "database_url") || strings.Contains(k, "mfa_key") ||
+			strings.Contains(k, "signature") || strings.Contains(k, "api_key") {
 			out[i] = slog.String(a.Key, "[redacted]")
 		} else {
 			out[i] = a
@@ -200,6 +211,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			dbState = "ok"
 		}
 	}
+	custodyState := "not_configured"
+	if s.cfg.CustodyEnabled {
+		custodyState = "configured_sandbox"
+	}
 	mfa := "unavailable_no_key"
 	if len(s.cfg.MFAKey) == 32 {
 		mfa = "ok"
@@ -211,7 +226,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		"components": map[string]string{
 			"config": "ok", "locales": "ok", "routes": "ok", "auth": "ok",
 			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
-			"custody": "not_implemented", "ledger": "foundation",
+			"custody": custodyState, "ledger": "foundation",
 			"matching": "not_implemented", "database": dbState,
 		},
 	})

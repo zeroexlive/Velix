@@ -273,6 +273,29 @@ func (s *Service) SandboxCreditJournal(ctx context.Context, actor identity.Princ
 	})
 }
 
+// DepositCredit posts a verified custody deposit: Dr custody-asset
+// control / Cr user available. Service-principal only; the deposits
+// service must have re-fetched the canonical upstream deposit and checked
+// asset/network identity, amount precision and ownership first. The
+// idempotency key is the stable deposit identity, so duplicate webhooks
+// and polling can never double-credit.
+func (s *Service) DepositCredit(ctx context.Context, actor identity.Principal, uid, assetID string, amount Amount, key string) (Journal, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateUID(uid); err != nil {
+		return Journal{}, false, err
+	}
+	return s.post(ctx, postRequest{
+		operation: "deposit_credit", key: key, actorID: actor.ID,
+		hash: payloadHash("deposit_credit", uid, assetID, amount.String()),
+		lines: []Line{
+			{Account: CustodyAsset(assetID), Side: Debit, Amount: amount},
+			{Account: UserAvailable(uid, assetID), Side: Credit, Amount: amount},
+		},
+	})
+}
+
 // Transfer moves available balance between users, with an explicit fee
 // credited to fee income (fee may be zero; gross is debited from sender).
 func (s *Service) Transfer(ctx context.Context, actor identity.Principal, fromUID, toUID, assetID string, gross, fee Amount, key string) (Journal, bool, error) {
@@ -588,6 +611,19 @@ func (s *Service) ReverseJournal(ctx context.Context, approver identity.Principa
 	if !rbac.Authorize(approver, rbac.PermJournalApprove) {
 		return Journal{}, false, ErrForbidden
 	}
+	return s.reverse(ctx, approver.ID, journalID, reason, allowDeficit, key)
+}
+
+// ReverseDepositJournal is the system reversal for a reorged-out custody
+// deposit (service principal only, deficit path always explicit).
+func (s *Service) ReverseDepositJournal(ctx context.Context, actor identity.Principal, journalID, reason, key string) (Journal, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	return s.reverse(ctx, actor.ID, journalID, reason, true, key)
+}
+
+func (s *Service) reverse(ctx context.Context, actorID, journalID, reason string, allowDeficit bool, key string) (Journal, bool, error) {
 	if strings.TrimSpace(reason) == "" {
 		return Journal{}, false, fmt.Errorf("%w: reversal reason required", ErrValidation)
 	}
@@ -595,7 +631,6 @@ func (s *Service) ReverseJournal(ctx context.Context, approver identity.Principa
 	if err != nil {
 		return Journal{}, false, err
 	}
-	// Current balances for deficit split decisions.
 	balances, err := s.Store.ListAccountBalances(ctx)
 	if err != nil {
 		return Journal{}, false, err
@@ -630,7 +665,7 @@ func (s *Service) ReverseJournal(ctx context.Context, approver identity.Principa
 		lines = append(lines, Line{Account: l.Account, Side: opp, Amount: l.Amount})
 	}
 	return s.post(ctx, postRequest{
-		operation: "reversal", key: key, actorID: approver.ID, reason: reason,
+		operation: "reversal", key: key, actorID: actorID, reason: reason,
 		reversalOf: journalID,
 		hash:       payloadHash("reversal", journalID, reason, fmt.Sprint(allowDeficit)),
 		lines:      lines,

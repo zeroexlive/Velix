@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/zeroexlive/Velix/internal/assets"
 	"github.com/zeroexlive/Velix/internal/i18n"
 )
 
@@ -35,6 +36,14 @@ type Config struct {
 	MFAKey        []byte   // 32-byte AES key from VELIX_MFA_KEY (base64); never logged
 	StaffHosts    []string // optional Host allowlist for /staff/* routes
 	EmailDelivery string   // only "unavailable" exists in Phase 1
+	// Custodium sandbox adapter (Phase 3). Disabled unless base URL, API
+	// key id/secret and webhook secret are ALL set. Secrets never logged.
+	CustodyEnabled      bool
+	CustodiumBaseURL    string
+	CustodiumAPIKeyID   string
+	CustodiumAPISecret  string
+	CustodiumWebhookKey string
+	DepositNetworks     []string // operator policy "network:ASSET"; empty = deposits disabled
 }
 
 func truthy(v string) bool {
@@ -115,6 +124,53 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Env == EnvTestnet && cfg.DatabaseURL == "" {
 		return Config{}, errors.New("config: testnet requires VELIX_DATABASE_URL (in-memory store is sandbox-dev only)")
+	}
+	// Custodium: all-or-nothing, fail-closed. Plain HTTP only for a
+	// localhost contract double in sandbox; production/mainnet already
+	// refused above, and there is no flag that enables signing.
+	cfg.CustodiumBaseURL = strings.TrimRight(strings.TrimSpace(getenv("VELIX_CUSTODIUM_BASE_URL")), "/")
+	cfg.CustodiumAPIKeyID = strings.TrimSpace(getenv("VELIX_CUSTODIUM_API_KEY_ID"))
+	cfg.CustodiumAPISecret = getenv("VELIX_CUSTODIUM_API_SECRET")
+	cfg.CustodiumWebhookKey = getenv("VELIX_CUSTODIUM_WEBHOOK_SECRET")
+	custodySet := 0
+	for _, v := range []string{cfg.CustodiumBaseURL, cfg.CustodiumAPIKeyID, cfg.CustodiumAPISecret, cfg.CustodiumWebhookKey} {
+		if strings.TrimSpace(v) != "" {
+			custodySet++
+		}
+	}
+	if custodySet != 0 && custodySet != 4 {
+		return Config{}, errors.New("config: Custodium requires base URL, API key id, API secret and webhook secret together (or none)")
+	}
+	if custodySet == 4 {
+		u, err := url.Parse(cfg.CustodiumBaseURL)
+		if err != nil || u.Host == "" || u.User != nil {
+			return Config{}, errors.New("config: VELIX_CUSTODIUM_BASE_URL must be an absolute URL without credentials")
+		}
+		local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
+		if u.Scheme != "https" && !(u.Scheme == "http" && local && cfg.Env == EnvSandbox) {
+			return Config{}, errors.New("config: Custodium base URL must be https (http only for localhost sandbox double)")
+		}
+		if len(cfg.CustodiumAPISecret) < 16 || len(cfg.CustodiumWebhookKey) < 16 {
+			return Config{}, errors.New("config: Custodium secrets too short")
+		}
+		cfg.CustodyEnabled = true
+	}
+	if v := strings.TrimSpace(getenv("VELIX_DEPOSIT_NETWORKS")); v != "" {
+		if !cfg.CustodyEnabled {
+			return Config{}, errors.New("config: VELIX_DEPOSIT_NETWORKS requires Custodium configured")
+		}
+		for _, item := range strings.Split(v, ",") {
+			item = strings.TrimSpace(item)
+			network, asset, ok := strings.Cut(item, ":")
+			if !ok || network == "" || asset == "" {
+				return Config{}, fmt.Errorf("config: VELIX_DEPOSIT_NETWORKS entry %q must be network:ASSET", item)
+			}
+			network, asset = strings.ToLower(network), strings.ToUpper(asset)
+			if _, ok := assets.LookupVariant(network, asset); !ok {
+				return Config{}, fmt.Errorf("config: VELIX_DEPOSIT_NETWORKS unknown variant %q", item)
+			}
+			cfg.DepositNetworks = append(cfg.DepositNetworks, network+":"+asset)
+		}
 	}
 	if v := strings.TrimSpace(getenv("VELIX_DEFAULT_LOCALE")); v != "" {
 		loc, ok := i18n.Lookup(v)
