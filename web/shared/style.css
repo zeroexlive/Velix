@@ -449,3 +449,40 @@ html[data-theme="dark"] .vx-authform button[type="submit"] { background: #b7f99b
 }
 .vx-links { gap: 16px; white-space: nowrap; }
 .vx-nav { gap: 24px; }
+
+/* ---- fidelity batch 2: deposit/withdraw/address-book/transfers/demo/
+   copy/dca/api-keys/notifications/tickets/download/community ---- */
+.vx-split2 { display: grid; grid-template-columns: 1.35fr .9fr; gap: 14px; align-items: start; }
+.vx-formcard { border: 1px solid var(--vx-border); border-radius: var(--vx-radius-panel);
+  background: var(--vx-surface); padding: 22px; margin-bottom: 16px; }
+.vx-formcard > h3 { font-size: 19px; letter-spacing: -.03em; margin: 0 0 16px; }
+.vx-formgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.vx-formgrid label { display: grid; gap: 6px; font-size: 12px; color: var(--vx-muted); }
+.vx-kv { display: grid; }
+.vx-kv > div { display: flex; justify-content: space-between; gap: 16px;
+  padding: 13px 2px; border-bottom: 1px solid var(--vx-border); font-size: 13px; }
+.vx-kv small { color: var(--vx-muted); font-size: 12px; }
+.vx-kv b { font-weight: 600; text-align: end; overflow-wrap: anywhere; }
+.vx-noticebox { background: var(--vx-surface2); border-radius: 14px; padding: 14px 16px;
+  font-size: 13px; margin-top: 14px; }
+.vx-cardgrid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px; margin-bottom: 16px; }
+.vx-leadercard { border: 1px solid var(--vx-border); border-radius: var(--vx-radius-panel);
+  background: var(--vx-surface); padding: 24px; }
+.vx-leadercard .vx-initial { width: 46px; height: 46px; border-radius: 13px;
+  background: var(--vx-accent); color: #111c12; display: grid; place-items: center;
+  font-size: 20px; font-weight: 800; margin-bottom: 18px; }
+.vx-leadercard h3 { font-size: 24px; letter-spacing: -.04em; margin: 6px 0 8px; }
+.vx-leadercard p { color: var(--vx-muted); font-size: 13px; margin: 0 0 18px; }
+.vx-directory-empty { text-align: center; color: var(--vx-muted); padding: 34px 16px; font-size: 14px; }
+@media (max-width: 1023px) { .vx-split2 { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .vx-formgrid { grid-template-columns: 1fr; } }
+
+/* ---- menu/submenu icons (inline SVG, currentColor, RTL-safe) ---- */
+.vx-navicon { width: 16px; height: 16px; flex: none; vertical-align: -3px;
+  margin-inline-end: 7px; }
+.vx-links a, .vx-mobile-menu a, .vx-rail nav a, .vx-usernav button {
+  display: inline-flex; align-items: center; }
+.vx-rail nav a, .vx-usernav button, .vx-mobile-menu a { display: flex; }
+.vx-theme-toggle .vx-navicon, .vx-hamburger .vx-navicon {
+  width: 18px; height: 18px; margin-inline-end: 0; vertical-align: middle; }

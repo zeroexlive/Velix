@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import NavIcon from './NavIcon.vue'
 import identityArt from './assets/identity.webp'
 import tradeArt from './assets/trade.webp'
 
@@ -98,7 +99,7 @@ const visibleRows = computed(() =>
 )
 // Banner per preview: about/help-public use identity art, fees trade art.
 const bannerArt = computed(() =>
-  slug.value === 'fees' ? tradeArt : ['about', 'help-public'].includes(slug.value) ? identityArt : '',
+  slug.value === 'fees' ? tradeArt : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca'].includes(slug.value) ? identityArt : '',
 )
 
 function pathFor(s: string): string {
@@ -191,7 +192,7 @@ onMounted(() => {
         :class="s.slug === slug ? 'border-brand bg-accent font-semibold' : 'border-line bg-surface'"
         @click="go(s.slug)"
       >
-        {{ t[s.key] ?? s.slug }}{{ s.key === 'legal' ? ` (${s.slug})` : '' }}
+        <NavIcon :name="s.slug" />{{ t[s.key] ?? s.slug }}{{ s.key === 'legal' ? ` (${s.slug})` : '' }}
       </button>
     </nav>
 
@@ -233,9 +234,9 @@ onMounted(() => {
       <div class="vx-pagehead" style="margin-top: 8px"><h2 style="font-size: 38px">{{ t.allSpotMarkets }}</h2></div>
       <div class="vx-tablecard">
         <div class="vx-subtabs">
-          <button type="button" :class="{ active: marketTab === 'spot' }" @click="marketTab = 'spot'">Spot</button>
-          <button type="button" :class="{ active: marketTab === 'favorites' }" @click="marketTab = 'favorites'">{{ t.favorites }}</button>
-          <button type="button" :class="{ active: marketTab === 'usdt' }" @click="marketTab = 'usdt'">USDT</button>
+          <button type="button" :class="{ active: marketTab === 'spot' }" @click="marketTab = 'spot'"><NavIcon name="trade" />Spot</button>
+          <button type="button" :class="{ active: marketTab === 'favorites' }" @click="marketTab = 'favorites'"><NavIcon name="favorites" />{{ t.favorites }}</button>
+          <button type="button" :class="{ active: marketTab === 'usdt' }" @click="marketTab = 'usdt'"><NavIcon name="coins" />USDT</button>
           <input v-model="query" :placeholder="t.search" :aria-label="t.search" />
         </div>
         <table>
@@ -301,6 +302,22 @@ onMounted(() => {
       </table>
     </div>
 
+    <div v-else-if="['demo-trading', 'download', 'community', 'buy-crypto'].includes(slug)" class="vx-tablecard mt-5">
+      <h3>{{ slug === 'community' ? t.community : slug === 'download' ? t.tradeOnTheGo : t[current.key] ?? current.slug }}</h3>
+      <table>
+        <thead><tr><th>{{ t.asset }}</th><th>{{ t.status }}</th><th>{{ t.updated }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ row.display ?? row.title ?? row.symbol ?? row.handle ?? row.asset_id ?? row.id ?? '—' }}</b>
+              <p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
+            <td><span class="vx-status warn">{{ row.status ?? row.deposit_status ?? row.network ?? '—' }}</span></td>
+            <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="3"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+
     <ul v-else-if="visibleRows.length" class="mt-4 grid gap-2 md:grid-cols-2">
       <li v-for="(row, i) in visibleRows" :key="i" class="rounded-[16px] border border-line bg-surface p-3 text-sm">
         <span class="font-semibold">
@@ -312,7 +329,7 @@ onMounted(() => {
         <p v-if="row.body" class="mt-1 text-subdued">{{ row.body }}</p>
       </li>
     </ul>
-    <p v-else-if="data && !isForm && slug !== 'markets'" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
+    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
 
     <form v-if="isForm" class="mt-4 grid max-w-xl gap-3" @submit.prevent="submitForm">
       <template v-if="slug === 'official-verify'">

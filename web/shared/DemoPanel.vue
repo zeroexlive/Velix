@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import identityArt from './assets/identity.webp'
 
 // Isolated demo terminal: persistent DEMO banner, synthetic virtual
 // balances, demo-only book/orders. Controls call only /api/v1/demo/*
@@ -104,7 +105,14 @@ onMounted(async () => {
     <p class="rounded-[12px] bg-amber-100 px-3 py-2 text-sm font-bold text-amber-900" role="alert">
       {{ props.t.demoBanner }}
     </p>
-    <h2 class="mt-4 text-xl font-bold">{{ props.t.demoTrading }}</h2>
+    <div class="vx-banner mt-4">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / PRODUCTS</span>
+        <h3>{{ props.t.demoTrading }}<em>.</em></h3>
+        <p>{{ props.t.demoVirtual }} · {{ props.t.foundationNotice }}</p>
+      </div>
+      <div class="vx-banner-art"><img :src="identityArt" alt="" /></div>
+    </div>
     <p v-if="error" class="mt-2 text-sm text-red-700">{{ error }}</p>
     <button
       v-if="!started"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import NavIcon from './NavIcon.vue'
 
 // Phase 7 admin console: operations overview, users, markets, audit and
 // announcements from real staff APIs. Honest empty/zero states; actions
@@ -144,10 +145,10 @@ onMounted(load)
         :class="tab === item.id ? 'bg-accent font-semibold' : ''"
         @click="tab = item.id"
       >
-        {{ props.t[item.key] }}
+        <NavIcon :name="item.id" />{{ props.t[item.key] }}
       </button>
       <button class="rounded-full border border-line px-3 py-1 text-sm" @click="load">
-        {{ props.t.refresh }}
+        <NavIcon name="refresh" />{{ props.t.refresh }}
       </button>
     </nav>
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>

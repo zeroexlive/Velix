@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import NavIcon from './NavIcon.vue'
+import walletArt from './assets/wallet.webp'
 
 // Coverage tranche 1 panel: dedicated detail views, help/KB, incidents,
 // blacklist, verification records, transfers, closure, attachments,
@@ -228,10 +230,10 @@ onMounted(load)
         :class="tab === item.id ? 'bg-accent font-semibold' : ''"
         @click="select(item.id)"
       >
-        {{ props.t[item.key] ?? item.id }}
+        <NavIcon :name="item.id" />{{ props.t[item.key] ?? item.id }}
       </button>
       <button class="rounded-full border border-line px-3 py-1 text-sm" @click="load">
-        {{ props.t.refresh }}
+        <NavIcon name="refresh" />{{ props.t.refresh }}
       </button>
     </nav>
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
@@ -284,11 +286,37 @@ onMounted(load)
           <input v-model="reason" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
           <button class="rounded-full border border-line px-3 py-1" @click="proposeBlacklist">{{ props.t.blacklist }}</button>
         </div>
-        <div v-if="tab === 'transfers'" class="mt-4 space-y-2">
-          <input v-model="toUid" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="10-digit UID" inputmode="numeric" maxlength="10" />
-          <input v-model="asset" class="w-full rounded-[11px] border border-line px-2 py-1" aria-label="asset" />
-          <input v-model="amount" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.amount" />
-          <button class="rounded-full border border-line px-3 py-1" @click="createTransfer">{{ props.t.transfers }}</button>
+        <div v-if="tab === 'transfers'" class="mt-4">
+          <div class="vx-banner">
+            <div class="vx-banner-copy">
+              <span class="vx-eyebrow">VELIX / WALLET</span>
+              <h3>{{ props.t.moveBetweenAccounts }}<em>.</em></h3>
+              <p>{{ props.t.foundationNotice }}</p>
+            </div>
+            <div class="vx-banner-art"><img :src="walletArt" alt="" /></div>
+          </div>
+          <div class="vx-tablecard">
+            <h3>{{ props.t.transfers }}</h3>
+            <div class="vx-filters">
+              <label>{{ props.t.recipientUid }}<input v-model="toUid" placeholder="10-digit UID" inputmode="numeric" maxlength="10" /></label>
+              <label>{{ props.t.asset }}<input v-model="asset" aria-label="asset" /></label>
+              <label>{{ props.t.amount }}<input v-model="amount" :placeholder="props.t.amount" /></label>
+              <button type="button" class="vx-btn vx-btn-dark" @click="createTransfer">{{ props.t.transfers }}</button>
+            </div>
+            <table>
+              <thead><tr><th>ID</th><th>{{ props.t.recipientUid }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+              <tbody>
+                <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+                  <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
+                  <td>{{ row.to_uid ?? row.recipient_uid ?? '—' }}</td>
+                  <td>{{ row.asset_id ?? row.asset ?? '—' }}</td>
+                  <td>{{ row.amount_atomic ?? row.amount ?? '—' }}</td>
+                  <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+                </tr>
+                <tr v-if="rows.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
         <div v-if="tab === 'closure'" class="mt-4">
           <button class="rounded-full border border-line px-3 py-1" @click="closeAccount">

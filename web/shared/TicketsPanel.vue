@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import identityArt from './assets/identity.webp'
 
 // Phase 7 customer support tickets in the trader shell: create, list,
 // view (customer-visible messages only — internal notes never arrive),
@@ -77,37 +78,56 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="tickets-panel">
-    <h2 class="text-lg font-bold">{{ props.t.tickets }}</h2>
-    <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
-    <div class="mt-4 grid gap-4 text-sm md:grid-cols-2">
-      <div>
-        <ul class="space-y-2">
-          <li v-for="ticket in tickets" :key="ticket.id">
-            <button class="text-start underline" @click="open(ticket)">
-              {{ ticket.subject }} · {{ ticket.status }}
-            </button>
-          </li>
-        </ul>
-        <p v-if="tickets.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
-        <h3 class="mt-4 font-semibold">{{ props.t.newTicket }}</h3>
-        <input v-model="subject" class="mt-2 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.subject" />
-        <textarea v-model="body" class="mt-2 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
-        <button class="mt-1 rounded-full border border-line px-3 py-1" @click="create">
-          {{ props.t.newTicket }}
-        </button>
+  <section data-testid="tickets-panel">
+    <div class="vx-pagehead">
+      <div><h2>{{ props.t.tickets }}</h2><p>{{ props.t.foundationNotice }}</p></div>
+      <div class="vx-pageactions"><span class="vx-btn vx-btn-dark">{{ props.t.newTicket }}</span></div>
+    </div>
+    <div class="vx-banner">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / HELP</span>
+        <h3>{{ props.t.supportThatStays }}<em>.</em></h3>
+        <p>{{ props.t.foundationNotice }}</p>
       </div>
-      <div v-if="selected">
-        <h3 class="font-semibold">{{ selected.subject }}</h3>
-        <ul class="mt-2 space-y-2">
-          <li v-for="m in messages" :key="m.id">
-            <span class="font-semibold">{{ m.author_role }}</span>: {{ m.body }}
-          </li>
+      <div class="vx-banner-art"><img :src="identityArt" alt="" /></div>
+    </div>
+    <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
+    <div class="vx-tablecard">
+      <h3>{{ props.t.tickets }}</h3>
+      <div class="vx-filters">
+        <label>{{ props.t.category }}<input :placeholder="props.t.category" disabled /></label>
+        <label>{{ props.t.subject }}<input v-model="subject" :placeholder="props.t.subject" /></label>
+      </div>
+      <table>
+        <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+        <tbody>
+          <tr v-for="ticket in tickets" :key="ticket.id">
+            <td class="font-mono">{{ ticket.id.slice(0, 8) }}</td>
+            <td><b>{{ ticket.subject }}</b></td>
+            <td><span class="vx-status">{{ ticket.priority }}</span></td>
+            <td><span class="vx-status warn">{{ ticket.status }}</span></td>
+            <td><button type="button" class="vx-btn" @click="open(ticket)">{{ props.t.openTicket }}</button></td>
+          </tr>
+          <tr v-if="tickets.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="vx-split2">
+      <div class="vx-formcard">
+        <h3>{{ props.t.newTicket }}</h3>
+        <div class="grid gap-3">
+          <input v-model="subject" class="rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.subject" />
+          <textarea v-model="body" class="rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.message" />
+          <button type="button" class="vx-btn vx-btn-dark w-fit" @click="create">{{ props.t.newTicket }}</button>
+        </div>
+      </div>
+      <div v-if="selected" class="vx-formcard">
+        <h3>{{ selected.subject }}</h3>
+        <ul class="space-y-2 text-sm">
+          <li v-for="m in messages" :key="m.id"><span class="font-semibold">{{ m.author_role }}</span>: {{ m.body }}</li>
         </ul>
-        <textarea v-model="replyBody" class="mt-3 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.reply" />
-        <button class="mt-1 rounded-full border border-line px-3 py-1" @click="reply">
-          {{ props.t.reply }}
-        </button>
+        <textarea v-model="replyBody" class="mt-3 w-full rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.reply" />
+        <button type="button" class="vx-btn mt-2" @click="reply">{{ props.t.reply }}</button>
       </div>
     </div>
   </section>

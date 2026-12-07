@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NavIcon from './NavIcon.vue'
 import { computed, onMounted, ref } from 'vue'
 import { api } from './api'
 import avatar01 from './assets/avatars/avatar-01.svg'
@@ -134,7 +135,7 @@ onMounted(load)
         <p>{{ t.foundationNotice }}</p>
       </div>
       <div class="vx-pageactions">
-        <button type="button" class="vx-btn" @click="load">{{ t.refresh }}</button>
+        <button type="button" class="vx-btn" @click="load"><NavIcon name="refresh" />{{ t.refresh }}</button>
       </div>
     </div>
     <p v-if="!account" class="text-sm text-subdued">{{ t.signInRequired }}</p>
@@ -144,7 +145,7 @@ onMounted(load)
           v-for="s in sections" :key="s.id" type="button"
           :class="{ active: section === s.id }" @click="section = s.id"
         >
-          {{ t[s.key] ?? s.id }}
+          <NavIcon :name="s.id" />{{ t[s.key] ?? s.id }}
         </button>
       </nav>
 

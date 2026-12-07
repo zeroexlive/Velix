@@ -897,3 +897,26 @@ in dashboard Profile, server allowlist validation, default avatar-01,
 no user upload. Migration 0018, PATCH /api/v1/account/profile,
 4 strings x 9 locales (280/locale, unreviewed). Gates BLOCKED,
 pilot NO-GO. Not pushed.
+
+## Design fidelity batch 2 (local, not pushed)
+Per-screen audit+fix of 13 previews (deposit, withdraw, address-book,
+transfers, buy-crypto, demo-trading, copy-trading, dca, api-keys,
+notifications, tickets, download, community): page-head/banner/
+split-form/KV/table-card pattern, real leader cards only, ETH/SOL DCA
+cards (no BTC), honest empty/disabled. 16 new i18n keys x9
+(296/locale, unreviewed). Verdicts in docs/design-fidelity.md
+(28/151 previews audited). Verified: go vet, go test ./...,
+frontend build, smoke, authenticated screenshots + side-by-side in
+~/workspace/your_files/velix-fidelity5/. Unrun: live PG/CI/Custodium/
+SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Menu icons (local, not pushed)
+Lucas: "Add icon for menus and sub menus". `web/shared/NavIcon.vue`:
+inline SVG icon set (stroke currentColor, aria-hidden, RTL-safe
+margin-inline, no emoji/icon-font/CDN) applied to top nav, mobile
+hamburger menu, trader tabs, user-dashboard section nav, admin/support
+rails + panel tabs, coverage tabs, public section chips + market
+subtabs, refresh/theme/hamburger/favorites glyphs replaced.
+Verified: go vet, go test ./..., frontend build, smoke, screenshots
+home/dashboard/admin/mobile in ~/workspace/your_files/velix-icons/.
+Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import walletArt from './assets/wallet.webp'
 
 // Withdrawal panel wired to real APIs: checksum address validation
 // feedback, bound memo/tag, fee-estimate preview (unavailable when no
@@ -132,88 +133,101 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="withdrawal-panel">
-    <div class="flex flex-wrap items-center gap-3">
-      <h2 class="text-lg font-bold">{{ props.t.withdrawalsTitle }}</h2>
-      <span v-if="!targetEnabled" class="text-sm text-subdued">
-        {{ props.t.withdrawalDisabled }}
-      </span>
-      <span v-else class="text-sm text-subdued">{{ selected }}</span>
+  <section data-testid="withdrawal-panel">
+    <div class="vx-pagehead">
+      <div>
+        <h2>{{ props.t.withdrawCrypto }}</h2>
+        <p>{{ targetEnabled ? selected : props.t.withdrawalDisabled }}</p>
+      </div>
+      <div class="vx-pageactions">
+        <button type="button" class="vx-btn vx-btn-dark" @click="previewFee">{{ props.t.feeEstimate }}</button>
+        <button type="button" class="vx-btn" @click="validate">{{ props.t.validateAddress }}</button>
+      </div>
+    </div>
+    <div class="vx-banner">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / WALLET</span>
+        <h3>{{ props.t.sendWithConfidence }}<em>.</em></h3>
+        <p>{{ props.t.foundationNotice }}</p>
+      </div>
+      <div class="vx-banner-art"><img :src="walletArt" alt="" /></div>
     </div>
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
-    <div class="mt-4 grid gap-4 md:grid-cols-3">
-      <form class="space-y-2" @submit.prevent="request">
-        <label class="block text-sm">{{ props.t.network ?? 'Network' }}
-          <select v-model="selected" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1">
-            <option v-for="n in networks" :key="`${n.network}:${n.asset_id}`"
-              :value="`${n.network}:${n.asset_id}`">
-              {{ n.network }}:{{ n.asset_id }}
-            </option>
-          </select>
-        </label>
-        <label class="block text-sm">{{ props.t.destinationAddress }}
-          <input v-model="destination" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1" />
-        </label>
-        <label class="block text-sm">{{ props.t.memoTag }}
-          <input v-model="memo" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1" />
-        </label>
-        <label class="block text-sm">{{ props.t.amount }}
-          <input v-model="amount" inputmode="decimal" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1" />
-        </label>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="rounded-full border border-line px-3 py-1 text-sm" @click="validate">
-            {{ props.t.validateAddress }}
-          </button>
-          <button type="button" class="rounded-full border border-line px-3 py-1 text-sm" @click="previewFee">
-            {{ props.t.feeEstimate }}
-          </button>
-          <button type="button" class="rounded-full border border-line px-3 py-1 text-sm" @click="addAddress">
-            {{ props.t.addAddress }}
-          </button>
+    <div class="vx-split2">
+      <form class="vx-formcard" @submit.prevent="request">
+        <h3>{{ props.t.withdrawalsTitle }}</h3>
+        <div class="vx-formgrid">
+          <label>{{ props.t.networkStatus }}
+            <select v-model="selected">
+              <option v-for="n in networks" :key="`${n.network}:${n.asset_id}`" :value="`${n.network}:${n.asset_id}`">
+                {{ n.network }}:{{ n.asset_id }}
+              </option>
+            </select>
+          </label>
+          <label>{{ props.t.amount }}<input v-model="amount" inputmode="decimal" /></label>
+          <label>{{ props.t.destinationAddress }}<input v-model="destination" /></label>
+          <label>{{ props.t.memoTag }}<input v-model="memo" /></label>
         </div>
-        <p v-if="validation" class="break-all text-sm">{{ validation }}</p>
-        <p v-if="estimate && estimate.status === 'available'" class="text-sm">
-          {{ props.t.feeEstimate }}: {{ estimate.fee }} · {{ props.t.netAmount }}: {{ estimate.net }}
-          (v{{ estimate.policy_version }})
-        </p>
-        <p v-else-if="estimate" class="text-sm">{{ props.t.feeUnavailable }}</p>
-        <div v-if="confirming" class="rounded-[11px] border border-line p-2 text-sm">
-          <p class="break-all">{{ canonical }}</p>
-          <p v-if="memo">{{ props.t.memoTag }}: {{ memo }}</p>
-          <p>{{ props.t.amount }}: {{ amount }}</p>
-          <p v-if="estimate?.status === 'available'">
-            {{ props.t.feeEstimate }}: {{ estimate.fee }} · {{ props.t.netAmount }}: {{ estimate.net }}
-          </p>
-          <p v-else>{{ props.t.feeUnavailable }}</p>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button type="button" class="vx-btn" @click="validate">{{ props.t.validateAddress }}</button>
+          <button type="button" class="vx-btn" @click="previewFee">{{ props.t.feeEstimate }}</button>
+          <button type="button" class="vx-btn" @click="addAddress">{{ props.t.addAddress }}</button>
         </div>
-        <button type="submit" class="rounded-full bg-accent px-4 py-2 text-sm font-semibold"
-          :disabled="!targetEnabled">
+        <p v-if="validation" class="mt-3 break-all text-sm">{{ validation }}</p>
+        <button type="submit" class="vx-btn vx-btn-dark mt-4" :disabled="!targetEnabled">
           {{ confirming ? props.t.confirmWithdrawal : props.t.requestWithdrawal }}
         </button>
-        <p v-if="notice" class="text-sm">{{ notice }}</p>
+        <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
       </form>
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.addressBook }}</h3>
-        <p class="mt-1 text-xs text-subdued">{{ props.t.coolingNotice }}</p>
-        <ul class="mt-2 text-sm">
-          <li v-for="e in addressBook" :key="e.id" class="break-all">
-            {{ e.network }}:{{ e.asset_id }} · {{ e.address }}
-            <span v-if="e.memo">· {{ props.t.memoTag }}: {{ e.memo }}</span>
-          </li>
-        </ul>
-        <p v-if="addressBook.length === 0" class="text-sm text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-formcard">
+        <h3>{{ props.t.reviewBeforeConfirmation }}</h3>
+        <div class="vx-kv">
+          <div><small>{{ props.t.destinationAddress }}</small><b>{{ canonical || destination || '—' }}</b></div>
+          <div><small>{{ props.t.memoTag }}</small><b>{{ memo || '—' }}</b></div>
+          <div><small>{{ props.t.amount }}</small><b>{{ amount || '—' }}</b></div>
+          <div><small>{{ props.t.feeEstimate }}</small><b>{{ estimate?.status === 'available' ? estimate.fee : props.t.feeUnavailable }}</b></div>
+          <div><small>{{ props.t.netAmount }}</small><b>{{ estimate?.status === 'available' ? estimate.net : '—' }}</b></div>
+          <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ targetEnabled ? selected : props.t.withdrawalDisabled }}</span></b></div>
+        </div>
+        <div class="vx-noticebox">{{ props.t.foundationNotice }}</div>
       </div>
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.withdrawalHistory }}</h3>
-        <ul class="mt-2 text-sm">
-          <li v-for="w in history" :key="w.id">
-            {{ w.network }}:{{ w.asset_id }} · {{ w.status }}
-            <span v-if="w.memo">· {{ props.t.memoTag }}: {{ w.memo }}</span>
-            <span v-if="w.fee_recon_status">· {{ w.fee_recon_status }}</span>
-          </li>
-        </ul>
-        <p v-if="history.length === 0" class="text-sm text-subdued">{{ props.t.noWithdrawals }}</p>
+    </div>
+    <div class="vx-banner">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / WALLET</span>
+        <h3>{{ props.t.manageDestinations }}<em>.</em></h3>
+        <p>{{ props.t.coolingNotice }}</p>
       </div>
+      <div class="vx-banner-art"><img :src="walletArt" alt="" /></div>
+    </div>
+    <div class="vx-tablecard">
+      <h3>{{ props.t.addressBook }}</h3>
+      <table>
+        <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.destinationAddress }}</th><th>{{ props.t.memoTag }}</th><th>{{ props.t.updated }}</th></tr></thead>
+        <tbody>
+          <tr v-for="e in addressBook" :key="e.id">
+            <td>{{ e.network }}:{{ e.asset_id }}</td>
+            <td class="break-all">{{ e.address }}</td>
+            <td>{{ e.memo ?? '—' }}</td>
+            <td>{{ e.usable_at.slice(0, 10) }}</td>
+          </tr>
+          <tr v-if="addressBook.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="vx-tablecard">
+      <h3>{{ props.t.withdrawalHistory }}</h3>
+      <table>
+        <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.memoTag }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="w in history" :key="w.id">
+            <td>{{ w.network }}:{{ w.asset_id }}</td><td>{{ w.gross_atomic }}</td>
+            <td>{{ w.memo ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ w.status }}{{ w.fee_recon_status ? ` · ${w.fee_recon_status}` : '' }}</span></td>
+          </tr>
+          <tr v-if="history.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noWithdrawals }}</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 </template>

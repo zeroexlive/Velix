@@ -119,3 +119,41 @@ below = 15 of 151 previews; remaining screens not yet audited.
 - register: close — same split, Create account, confirm password +
   accept-terms added to match preview, Sign in pill; referral-code
   field is extra.
+
+## Per-screen audit batch 2 (13 screens)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity5/` (preview left, ours right).
+Audited so far: 15 (rounds 1-3 + batch 1) + 13 below = 28 of 151
+previews; remaining screens not yet audited. Honest empty/disabled
+states throughout; no preview balances/prices/records imported.
+
+- deposit: close — page head, wallet banner "Fund your spot account",
+  select-route card + deposit-information KV card, history table;
+  networks disabled, no address/QR shown until Custodium active.
+- withdraw: close — page head, wallet banner, request form +
+  review-before-confirmation KV (destination/memo/amount/fee/net),
+  withdrawals disabled, fee unavailable without approved policy.
+- address-book: close — wallet banner "Manage destinations" +
+  table (network/address/memo/usable date); empty, no sample rows;
+  label/edit/remove actions absent (add via withdraw form).
+- transfers: close — wallet banner + filter form (recipient 10-digit
+  UID/asset/amount) + transfer table; empty, sandbox-only.
+- buy-crypto (convert): close — identity banner + directory table of
+  real assets; fiat not in scope, no conversion quote faked.
+- demo-trading: close — DEMO banner kept, identity banner, virtual
+  balances/orders tables; synthetic demo data labelled DEMO only.
+- copy-trading: close — identity banner, real leader cards only
+  (empty directory, no illustrative profiles), activity table;
+  strategies disabled by default.
+- dca: close — trade banner, ETH/SOL cards only (preview BTC card
+  excluded: no BTC in Velix), plans table; disabled by default.
+- api-keys: close — page head, security banner, filter/create row +
+  table (label/scopes/updated/status/revoke); secret shown once only.
+- notifications: close — page head, table (event/category/time/
+  status/action), mark-all-read, preferences card below; empty.
+- tickets: close — page head, identity banner, filter + table
+  (ID/subject/priority/status/open), new-ticket + thread cards; empty.
+- download: close — identity banner + directory table; no native
+  release published, honest empty (no fake download links).
+- community: close — identity banner + directory table; no channels
+  published, honest empty.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NavIcon from './NavIcon.vue'
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 
@@ -467,7 +468,7 @@ onMounted(load)
           <div class="vx-charthead">
             <h3>{{ props.t.markets }}</h3>
             <button type="button" class="vx-favfilter" :class="{ active: favOnly }"
-              :aria-pressed="favOnly" @click="favOnly = !favOnly">★ {{ props.t.favorites }}</button>
+              :aria-pressed="favOnly" @click="favOnly = !favOnly"><NavIcon name="favorites" />{{ props.t.favorites }}</button>
           </div>
           <input v-model="marketSearch" class="w-full" :placeholder="props.t.lookup" :aria-label="props.t.lookup" />
           <div class="vx-bookhead"><span>{{ props.t.markets }}</span><span>{{ props.t.price }}</span><span>{{ props.t.change24h }}</span></div>
@@ -480,7 +481,7 @@ onMounted(load)
             <span>
               <button type="button" class="vx-star" :class="{ on: favorites.includes(m.symbol) }"
                 :aria-label="props.t.favorites" :aria-pressed="favorites.includes(m.symbol)"
-                @click="toggleFavorite(m.symbol)">★</button>
+                @click="toggleFavorite(m.symbol)"><NavIcon name="favorites" /></button>
               <button type="button" class="vx-pairname" @click="symbol = m.symbol; load()">{{ m.display }}<small> · {{ m.status }}</small></button>
             </span>
             <span>{{ tickers[m.symbol]?.last_trade || '—' }}</span>

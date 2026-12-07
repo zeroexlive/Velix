@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import identityArt from './assets/identity.webp'
+import tradeArt from './assets/trade.webp'
 
 // Phase 8 copy/DCA panel: real APIs, honest disabled/empty states.
 // Leaders show actual local fills only; performance is unavailable,
@@ -57,41 +59,74 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="strategy-panel">
-    <h2 class="text-lg font-bold">{{ props.t.strategies }}</h2>
-    <p v-if="!enabled" class="mt-2 text-sm text-subdued">{{ props.t.strategiesDisabled }}</p>
-    <p class="mt-2 text-sm">{{ props.t.strategyRisk }}</p>
-    <p v-if="error" class="mt-2 text-sm">{{ error }}</p>
-
-    <div class="mt-4 grid gap-4 md:grid-cols-2">
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.copyLeaders }}</h3>
-        <p v-if="leaders.length === 0" class="mt-2 text-sm text-subdued">{{ props.t.noLeaders }}</p>
-        <ul v-else class="mt-2 space-y-1 text-sm">
-          <li v-for="l in leaders" :key="l.leader_id">
-            {{ l.handle }} · {{ l.followers }} · {{ l.local_fills }} · {{ l.performance }}
-          </li>
-        </ul>
-        <form class="mt-3 flex gap-2" @submit.prevent="applyLeader">
-          <input v-model="handle" class="rounded-[11px] border border-line px-2 py-1 text-sm"
+  <section data-testid="strategy-panel">
+    <div class="vx-banner">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / STRATEGIES</span>
+        <h3>{{ props.t.copyTrading }}<em>.</em></h3>
+        <p>{{ props.t.strategyRisk }}</p>
+        <p v-if="!enabled">{{ props.t.strategiesDisabled }}</p>
+        <form class="flex flex-wrap gap-2" @submit.prevent="applyLeader">
+          <input v-model="handle" class="rounded-[11px] border border-line px-3 py-2 text-sm"
             :placeholder="props.t.copyLeaders" :disabled="!enabled" />
-          <button type="submit" class="rounded-full border border-line px-3 py-1 text-sm"
-            :disabled="!enabled">{{ props.t.confirm }}</button>
+          <button type="submit" class="vx-btn vx-btn-accent" :disabled="!enabled">{{ props.t.confirm }}</button>
         </form>
-        <p v-if="notice" class="mt-2 text-sm">{{ notice }}</p>
-        <ul class="mt-3 space-y-1 text-sm">
-          <li v-for="s in subs" :key="s.id">{{ s.symbol }} · {{ s.state }}</li>
-        </ul>
+        <p v-if="notice" class="text-sm">{{ notice }}</p>
+        <p v-if="error" class="text-sm">{{ error }}</p>
       </div>
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.dcaPlans }}</h3>
-        <p v-if="plans.length === 0" class="mt-2 text-sm text-subdued">{{ props.t.noDcaPlans }}</p>
-        <ul v-else class="mt-2 space-y-1 text-sm">
-          <li v-for="p in plans" :key="p.id">
-            {{ p.symbol }} · {{ p.interval }} · {{ p.state }} · {{ p.next_slot_utc }}
-          </li>
-        </ul>
+      <div class="vx-banner-art"><img :src="identityArt" alt="" /></div>
+    </div>
+    <div v-if="leaders.length" class="vx-cardgrid3">
+      <div v-for="l in leaders" :key="l.leader_id" class="vx-leadercard">
+        <div class="vx-initial">{{ l.handle.slice(0, 1).toUpperCase() }}</div>
+        <span class="vx-eyebrow">{{ props.t.copyLeaders }}</span>
+        <h3>{{ l.handle }}</h3>
+        <p>{{ l.followers }} · {{ l.local_fills }} · {{ l.performance }}</p>
+        <span class="vx-status warn">{{ props.t.strategiesDisabled }}</span>
       </div>
+    </div>
+    <div v-else class="vx-tablecard"><div class="vx-directory-empty">{{ props.t.noLeaders }}</div></div>
+    <div class="vx-tablecard">
+      <h3>{{ props.t.activityRecords }}</h3>
+      <table>
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="sub in subs" :key="sub.id"><td><b>{{ sub.symbol }}</b></td><td><span class="vx-status warn">{{ sub.state }}</span></td></tr>
+          <tr v-if="subs.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="vx-banner">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / STRATEGIES</span>
+        <h3>{{ props.t.dca }}<em>.</em></h3>
+        <p>{{ props.t.strategyRisk }}</p>
+        <p v-if="!enabled">{{ props.t.strategiesDisabled }}</p>
+      </div>
+      <div class="vx-banner-art"><img :src="tradeArt" alt="" /></div>
+    </div>
+    <div class="vx-cardgrid3">
+      <div v-for="pair in ['ETH / USDT', 'SOL / USDT']" :key="pair" class="vx-leadercard">
+        <div class="vx-initial">{{ pair.slice(0, 1) }}</div>
+        <span class="vx-eyebrow">{{ props.t.dcaPlans }}</span>
+        <h3>{{ pair }}</h3>
+        <p>{{ props.t.foundationNotice }}</p>
+        <span class="vx-status warn">{{ enabled ? props.t.dcaPlans : props.t.strategiesDisabled }}</span>
+      </div>
+    </div>
+    <div class="vx-tablecard">
+      <h3>{{ props.t.dcaPlans }}</h3>
+      <table>
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="plan in plans" :key="plan.id">
+            <td><b>{{ plan.symbol }}</b> · {{ plan.interval }}</td>
+            <td>{{ plan.next_slot_utc.slice(0, 16).replace('T', ' ') }}</td>
+            <td><span class="vx-status warn">{{ plan.state }}</span></td>
+          </tr>
+          <tr v-if="plans.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noDcaPlans }}</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 </template>

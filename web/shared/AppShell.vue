@@ -21,6 +21,7 @@ import ReferralPanel from './ReferralPanel.vue'
 import PublicPanel from './PublicPanel.vue'
 import DemoPanel from './DemoPanel.vue'
 import UserDashboard from './UserDashboard.vue'
+import NavIcon from './NavIcon.vue'
 
 // Shell layout per pack previews: customer = editorial top nav + hero
 // (home.webp) + shortcut cards + auth split (login.webp, identity art);
@@ -71,13 +72,13 @@ watchEffect(() => {
     <header class="vx-nav">
       <a class="vx-logo" href="#top"><img :src="logoUrl" alt="Velix" /></a>
       <nav class="vx-links" :aria-label="t.markets">
-        <a href="#public">{{ t.buyCrypto }}</a>
-        <a href="#public">{{ t.markets }}</a>
-        <a href="#trade">{{ t.trade }}</a>
-        <a href="#trade">{{ t.strategies }}</a>
-        <a href="#public">{{ t.events }}</a>
-        <a href="#referral">{{ t.referral }}</a>
-        <a href="#dashboard">{{ t.userDashboard }}</a>
+        <a href="#public"><NavIcon name="buyCrypto" />{{ t.buyCrypto }}</a>
+        <a href="#public"><NavIcon name="markets" />{{ t.markets }}</a>
+        <a href="#trade"><NavIcon name="trade" />{{ t.trade }}</a>
+        <a href="#trade"><NavIcon name="strategies" />{{ t.strategies }}</a>
+        <a href="#public"><NavIcon name="events" />{{ t.events }}</a>
+        <a href="#referral"><NavIcon name="referral" />{{ t.referral }}</a>
+        <a href="#dashboard"><NavIcon name="userDashboard" />{{ t.userDashboard }}</a>
       </nav>
       <div class="vx-nav-right">
         <span class="vx-sandbox"><i></i>{{ t.sandboxPreview }}</span>
@@ -92,23 +93,23 @@ watchEffect(() => {
           :aria-label="theme === 'dark' ? t.lightTheme : t.darkTheme"
           :title="theme === 'dark' ? t.lightTheme : t.darkTheme"
           @click="theme = theme === 'dark' ? 'light' : 'dark'"
-        >{{ theme === 'dark' ? '☀' : '☾' }}</button>
-        <a href="#auth" class="vx-signin text-sm font-semibold">{{ t.signIn }}</a>
+        ><NavIcon :name="theme === 'dark' ? 'sun' : 'moon'" /></button>
+        <a href="#auth" class="vx-signin text-sm font-semibold"><NavIcon name="signIn" />{{ t.signIn }}</a>
         <a href="#auth" class="vx-btn vx-btn-dark">{{ t.signUp }}</a>
         <button
           type="button" class="vx-hamburger" :aria-label="t.menu"
           :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"
-        >☰</button>
+        ><NavIcon name="menu" /></button>
       </div>
     </header>
     <nav v-if="menuOpen" class="vx-mobile-menu" :aria-label="t.menu">
-      <a href="#public" @click="menuOpen = false">{{ t.buyCrypto }}</a>
-      <a href="#public" @click="menuOpen = false">{{ t.markets }}</a>
-      <a href="#trade" @click="menuOpen = false">{{ t.trade }}</a>
-      <a href="#trade" @click="menuOpen = false">{{ t.strategies }}</a>
-      <a href="#public" @click="menuOpen = false">{{ t.events }}</a>
-      <a href="#referral" @click="menuOpen = false">{{ t.referral }}</a>
-      <a href="#auth" @click="menuOpen = false">{{ t.signIn }}</a>
+      <a href="#public" @click="menuOpen = false"><NavIcon name="buyCrypto" />{{ t.buyCrypto }}</a>
+      <a href="#public" @click="menuOpen = false"><NavIcon name="markets" />{{ t.markets }}</a>
+      <a href="#trade" @click="menuOpen = false"><NavIcon name="trade" />{{ t.trade }}</a>
+      <a href="#trade" @click="menuOpen = false"><NavIcon name="strategies" />{{ t.strategies }}</a>
+      <a href="#public" @click="menuOpen = false"><NavIcon name="events" />{{ t.events }}</a>
+      <a href="#referral" @click="menuOpen = false"><NavIcon name="referral" />{{ t.referral }}</a>
+      <a href="#auth" @click="menuOpen = false"><NavIcon name="signIn" />{{ t.signIn }}</a>
     </nav>
 
     <main id="top" class="vx-content">
@@ -191,11 +192,12 @@ watchEffect(() => {
       <nav :aria-label="props.workspace">
         <h5>{{ props.workspace === 'admin' ? t.operationsOverview : t.support }}</h5>
         <a href="#console-main" class="active">
+          <NavIcon :name="props.workspace === 'admin' ? 'adminTitle' : 'ticketQueue'" />
           {{ props.workspace === 'admin' ? t.adminTitle : t.ticketQueue }}
         </a>
-        <a href="#coverage">{{ t.coverage }}</a>
-        <a href="#growth">{{ props.workspace === 'admin' ? t.growth : t.referral }}</a>
-        <a v-if="props.workspace === 'admin'" href="#finance">{{ t.financeTitle }}</a>
+        <a href="#coverage"><NavIcon name="coverage" />{{ t.coverage }}</a>
+        <a href="#growth"><NavIcon :name="props.workspace === 'admin' ? 'growth' : 'referral'" />{{ props.workspace === 'admin' ? t.growth : t.referral }}</a>
+        <a v-if="props.workspace === 'admin'" href="#finance"><NavIcon name="financeTitle" />{{ t.financeTitle }}</a>
       </nav>
       <div class="vx-rail-foot">{{ t.foundationNotice }}</div>
     </aside>
@@ -210,7 +212,7 @@ watchEffect(() => {
           :aria-label="theme === 'dark' ? t.lightTheme : t.darkTheme"
           :title="theme === 'dark' ? t.lightTheme : t.darkTheme"
           @click="theme = theme === 'dark' ? 'light' : 'dark'"
-        >{{ theme === 'dark' ? '☀' : '☾' }}</button>
+        ><NavIcon :name="theme === 'dark' ? 'sun' : 'moon'" /></button>
         <label class="flex items-center gap-2 text-sm">
           <span class="sr-only">{{ t.language }}</span>
           <select v-model="localeId" :aria-label="t.language">

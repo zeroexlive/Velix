@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import NavIcon from './NavIcon.vue'
 import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
 import TicketsPanel from './TicketsPanel.vue'
@@ -304,17 +305,17 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         :class="tab === item.id ? 'bg-accent font-semibold' : 'bg-surface'"
         @click="tab = item.id"
       >
-        {{ props.t[item.key] ?? item.id }}
+        <NavIcon :name="item.id" />{{ props.t[item.key] ?? item.id }}
         <span v-if="item.id === 'notifications' && unread > 0">({{ unread }})</span>
       </button>
       <button class="ms-auto rounded-full border border-line px-3 py-1 text-sm" @click="load">
-        {{ props.t.refresh }}
+        <NavIcon name="refresh" />{{ props.t.refresh }}
       </button>
     </div>
 
-    <div v-if="['dashboard', 'balances', 'orders', 'security', 'settings'].includes(tab)" class="vx-pagehead">
+    <div v-if="['dashboard', 'balances', 'orders', 'security', 'settings', 'deposits', 'apiKeys', 'notifications'].includes(tab)" class="vx-pagehead">
       <div>
-        <h2>{{ tab === 'dashboard' ? props.t.accountOverview : tab === 'balances' ? props.t.walletBalances : tab === 'orders' ? props.t.ordersHistory : tab === 'security' ? props.t.securityCenter : props.t.profile }}</h2>
+        <h2>{{ tab === 'dashboard' ? props.t.accountOverview : tab === 'balances' ? props.t.walletBalances : tab === 'orders' ? props.t.ordersHistory : tab === 'security' ? props.t.securityCenter : tab === 'deposits' ? props.t.depositCrypto : tab === 'apiKeys' ? props.t.apiKeys : tab === 'notifications' ? props.t.notifications : props.t.profile }}</h2>
         <p>{{ props.t.foundationNotice }}</p>
       </div>
       <div class="vx-pageactions">
@@ -474,32 +475,60 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         <a class="mt-2 inline-block underline" href="/api/v1/account/statement.csv">{{ props.t.downloadCsv }}</a>
       </div>
 
-      <div v-else-if="tab === 'deposits'" class="mt-4 space-y-3 text-sm">
-        <h3 class="font-semibold">{{ props.t.networkStatus }}</h3>
-        <ul>
-          <li v-for="n in networks" :key="n.network + n.asset_id">
-            {{ n.network }}/{{ n.asset_id }} — {{ n.deposit_status }} / {{ n.withdrawal_status }}
-          </li>
-        </ul>
-        <div class="flex flex-wrap gap-2">
-          <input v-model="depNetwork" class="rounded border border-line px-2 py-1" aria-label="network" />
-          <input v-model="depAsset" class="rounded border border-line px-2 py-1" aria-label="asset" />
-          <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="requestAddress">
-            {{ props.t.requestAddress }}
-          </button>
+      <div v-else-if="tab === 'deposits'" class="mt-4 text-sm">
+        <div class="vx-banner">
+          <div class="vx-banner-copy">
+            <span class="vx-eyebrow">VELIX / WALLET</span>
+            <h3>{{ props.t.fundSpotAccount }}<em>.</em></h3>
+            <p>{{ props.t.foundationNotice }}</p>
+          </div>
+          <div class="vx-banner-art"><img :src="walletArt" alt="" /></div>
         </div>
-        <ul>
-          <li v-for="a in depositAddresses" :key="a.network + a.asset_id">
-            {{ a.network }}/{{ a.asset_id }} — {{ a.status }} {{ a.address ?? '' }}
-          </li>
-        </ul>
-        <h3 class="font-semibold">{{ props.t.depositHistory }}</h3>
-        <p v-if="deposits.length === 0" class="text-subdued">{{ props.t.noDeposits }}</p>
-        <ul v-else>
-          <li v-for="d in deposits" :key="d.id">
-            {{ d.created_at }} · {{ d.network }}/{{ d.asset_id }} · {{ d.status }} · {{ d.canonical_amount_atomic }}
-          </li>
-        </ul>
+        <div class="vx-split2">
+          <div class="vx-formcard">
+            <h3>{{ props.t.selectDepositRoute }}</h3>
+            <div class="vx-formgrid">
+              <label>{{ props.t.asset }}<input v-model="depAsset" aria-label="asset" /></label>
+              <label>{{ props.t.networkStatus }}<input v-model="depNetwork" aria-label="network" /></label>
+            </div>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <button type="button" class="vx-btn vx-btn-dark" @click="requestAddress">{{ props.t.requestAddress }}</button>
+              <button type="button" class="vx-btn" @click="tab = 'orders'">{{ props.t.depositHistory }}</button>
+            </div>
+            <div v-if="depositAddresses.length === 0" class="vx-noticebox">{{ props.t.noDeposits }}</div>
+            <ul v-else class="mt-3 space-y-2">
+              <li v-for="a in depositAddresses" :key="a.network + a.asset_id" class="break-all">
+                {{ a.network }}/{{ a.asset_id }} — <span class="vx-status warn">{{ a.status }}</span> {{ a.address ?? '' }}
+              </li>
+            </ul>
+          </div>
+          <div class="vx-formcard">
+            <h3>{{ props.t.depositInformation }}</h3>
+            <div class="vx-kv">
+              <div v-for="n in networks" :key="n.network + n.asset_id">
+                <small>{{ n.asset_id }} · {{ n.network }}</small>
+                <b><span class="vx-status warn">{{ n.deposit_status }}</span></b>
+              </div>
+              <div v-if="networks.length === 0"><small>{{ props.t.networkStatus }}</small><b>—</b></div>
+            </div>
+            <div class="vx-noticebox">{{ props.t.foundationNotice }}</div>
+          </div>
+        </div>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.depositHistory }}</h3>
+          <table>
+            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+            <tbody>
+              <tr v-for="d in deposits" :key="d.id">
+                <td><b>{{ d.asset_id }}</b></td><td>{{ d.network }}</td>
+                <td>{{ d.canonical_amount_atomic }}</td>
+                <td><span class="vx-status warn">{{ d.status }}</span></td>
+                <td>{{ d.created_at.slice(0, 10) }}</td>
+              </tr>
+              <tr v-if="deposits.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noDeposits }}</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div v-else-if="tab === 'orders'" class="mt-4 text-sm">
@@ -589,56 +618,74 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         </ul>
       </div>
 
-      <div v-else-if="tab === 'apiKeys'" class="mt-4 space-y-3 text-sm">
-        <div class="flex flex-wrap gap-2">
-          <input v-model="stepUpPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.stepUp" :aria-label="props.t.stepUp" />
-          <input v-model="keyName" class="rounded border border-line px-2 py-1" :placeholder="props.t.keyName" :aria-label="props.t.keyName" />
-          <select v-model="keyScope" class="rounded border border-line px-2 py-1" :aria-label="props.t.scopes">
-            <option value="read">read</option>
-            <option value="trade">trade</option>
-          </select>
-          <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="createKey">
-            {{ props.t.createApiKey }}
-          </button>
+      <div v-else-if="tab === 'apiKeys'" class="mt-4 text-sm">
+        <div class="vx-banner">
+          <div class="vx-banner-copy">
+            <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+            <h3>{{ props.t.buildWithApi }}<em>.</em></h3>
+            <p>{{ props.t.foundationNotice }}</p>
+          </div>
+          <div class="vx-banner-art"><img :src="securityArt" alt="" /></div>
         </div>
-        <p v-if="newSecret" class="break-all rounded border border-line p-2">
-          {{ props.t.secretOnce }}: <code>{{ newSecret }}</code>
-        </p>
-        <p v-if="apiKeys.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
-        <ul v-else>
-          <li v-for="k in apiKeys" :key="k.id" class="flex flex-wrap items-center gap-2">
-            <span>{{ k.name }} · {{ k.prefix }}… · {{ k.scopes.join(',') }} · {{ k.revoked_at ? 'revoked' : 'active' }}</span>
-            <button v-if="!k.revoked_at" class="rounded-full border border-line px-2 py-0.5" @click="revokeKey(k.id)">
-              {{ props.t.revoke }}
-            </button>
-          </li>
-        </ul>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.apiKeys }}</h3>
+          <div class="vx-filters">
+            <label>{{ props.t.stepUp }}<input v-model="stepUpPassword" type="password" :placeholder="props.t.stepUp" /></label>
+            <label>{{ props.t.keyName }}<input v-model="keyName" :placeholder="props.t.keyName" /></label>
+            <label>{{ props.t.scopes }}
+              <select v-model="keyScope"><option value="read">read</option><option value="trade">trade</option></select>
+            </label>
+            <button type="button" class="vx-btn vx-btn-dark" @click="createKey">{{ props.t.createApiKey }}</button>
+          </div>
+          <p v-if="newSecret" class="vx-noticebox break-all">{{ props.t.secretOnce }}: <code>{{ newSecret }}</code></p>
+          <table>
+            <thead><tr><th>{{ props.t.keyName }}</th><th>{{ props.t.scopes }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <tbody>
+              <tr v-for="k in apiKeys" :key="k.id">
+                <td><b>{{ k.name }}</b> · {{ k.prefix }}…</td>
+                <td>{{ k.scopes.join(', ') }}</td>
+                <td>{{ (k.last_used_at ?? k.created_at).slice(0, 10) }}</td>
+                <td><span class="vx-status" :class="k.revoked_at ? 'warn' : 'ok'">{{ k.revoked_at ? 'revoked' : 'active' }}</span></td>
+                <td><button v-if="!k.revoked_at" type="button" class="vx-btn" @click="revokeKey(k.id)">{{ props.t.revoke }}</button></td>
+              </tr>
+              <tr v-if="apiKeys.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div v-else-if="tab === 'notifications'" class="mt-4 space-y-3 text-sm">
-        <button class="rounded-full border border-line px-3 py-1" @click="markAllRead">
-          {{ props.t.markAllRead }}
-        </button>
-        <p v-if="notifications.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
-        <ul v-else>
-          <li v-for="n in notifications" :key="n.id" class="flex flex-wrap items-center gap-2">
-            <span :class="n.read_at ? 'text-subdued' : 'font-semibold'">
-              {{ n.created_at }} · {{ n.kind }} · {{ n.detail ?? '' }}
-            </span>
-            <button v-if="!n.read_at" class="rounded-full border border-line px-2 py-0.5" @click="markRead(n.id)">
-              {{ props.t.confirm }}
-            </button>
-          </li>
-        </ul>
-        <h3 class="font-semibold">{{ props.t.preferences }}</h3>
-        <label class="flex gap-2"><input v-model="prefs.trades" type="checkbox" /> trades</label>
-        <label class="flex gap-2"><input v-model="prefs.deposits" type="checkbox" /> deposits</label>
-        <label class="flex gap-2"><input v-model="prefs.withdrawals" type="checkbox" /> withdrawals</label>
-        <label class="flex gap-2"><input v-model="prefs.security" type="checkbox" /> security</label>
-        <label class="flex gap-2"><input v-model="prefs.email" type="checkbox" /> email ({{ props.t.emailIntent }})</label>
-        <button class="rounded-full bg-accent px-3 py-1 font-semibold" @click="savePrefs">
-          {{ props.t.confirm }}
-        </button>
+      <div v-else-if="tab === 'notifications'" class="mt-4 text-sm">
+        <div class="vx-tablecard">
+          <h3>{{ props.t.notifications }}</h3>
+          <div class="vx-filters">
+            <button type="button" class="vx-btn vx-btn-dark" @click="markAllRead">{{ props.t.markAllRead }}</button>
+            <span class="text-subdued">{{ unread }}</span>
+          </div>
+          <table>
+            <thead><tr><th>{{ props.t.notifications }}</th><th>{{ props.t.category }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <tbody>
+              <tr v-for="n in notifications" :key="n.id">
+                <td :class="n.read_at ? 'text-subdued' : 'font-semibold'">{{ n.detail ?? n.kind }}</td>
+                <td>{{ n.kind }}</td>
+                <td>{{ n.created_at.slice(0, 16).replace('T', ' ') }}</td>
+                <td><span class="vx-status" :class="n.read_at ? '' : 'ok'">{{ n.read_at ? 'read' : 'unread' }}</span></td>
+                <td><button v-if="!n.read_at" type="button" class="vx-btn" @click="markRead(n.id)">{{ props.t.confirm }}</button></td>
+              </tr>
+              <tr v-if="notifications.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="vx-formcard">
+          <h3>{{ props.t.preferences }}</h3>
+          <div class="grid gap-2">
+            <label class="flex gap-2"><input v-model="prefs.trades" type="checkbox" /> trades</label>
+            <label class="flex gap-2"><input v-model="prefs.deposits" type="checkbox" /> deposits</label>
+            <label class="flex gap-2"><input v-model="prefs.withdrawals" type="checkbox" /> withdrawals</label>
+            <label class="flex gap-2"><input v-model="prefs.security" type="checkbox" /> security</label>
+            <label class="flex gap-2"><input v-model="prefs.email" type="checkbox" /> email ({{ props.t.emailIntent }})</label>
+          </div>
+          <button type="button" class="vx-btn vx-btn-dark mt-3" @click="savePrefs">{{ props.t.confirm }}</button>
+        </div>
       </div>
 
       <div v-else-if="tab === 'settings'" class="mt-4 text-sm">
