@@ -4,6 +4,13 @@ import { LOCALES, lookupLocale } from './i18n/registry'
 import messages from './i18n/messages.json'
 import logoUrl from './assets/velix-logo.svg'
 import tradeArt from './assets/trade.webp'
+import tradeSmall from './assets/trade-small.webp'
+import identityArt from './assets/identity.webp'
+import identitySmall from './assets/identity-small.webp'
+import securitySmall from './assets/security-small.webp'
+import walletSmall from './assets/wallet-small.webp'
+import walletArt from './assets/wallet.webp'
+import securityArt from './assets/security.webp'
 import AuthPanel from './AuthPanel.vue'
 import TraderPanel from './TraderPanel.vue'
 import FinancePanel from './FinancePanel.vue'
@@ -14,10 +21,11 @@ import ReferralPanel from './ReferralPanel.vue'
 import PublicPanel from './PublicPanel.vue'
 import DemoPanel from './DemoPanel.vue'
 
-// Shell: navigation chrome, locale/RTL switching, auth, trader spot +
-// withdrawal panels and the admin finance panel, wired to real APIs.
-// Markets/withdrawals are disabled by
-// default; no fake balances/prices/liquidity are ever shown.
+// Shell layout per pack previews: customer = editorial top nav + hero
+// (home.webp) + shortcut cards + auth split (login.webp, identity art);
+// staff = console rail + top bar (admin-overview/cs-overview.webp).
+// Brand art is the exact supplied WebP (SHA-verified, asset inventory).
+// Markets/withdrawals disabled by default; no fake data is ever shown.
 const props = defineProps<{ workspace: 'trader' | 'admin' | 'support' }>()
 
 const stored =
@@ -41,60 +49,146 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="mx-auto flex min-h-screen max-w-6xl flex-col px-5">
-    <header class="flex flex-wrap items-center gap-4 border-b border-line py-4">
-      <img :src="logoUrl" alt="Velix" class="h-9 w-auto" />
-      <span class="rounded-full border border-line bg-white px-3 py-1 text-sm text-subdued">
-        {{ props.workspace }}
-      </span>
-      <nav class="ms-auto flex items-center gap-4 text-sm" :aria-label="t.markets">
-        <span>{{ t.markets }}</span>
-        <span>{{ t.trade }}</span>
-        <span>{{ t.support }}</span>
-        <label class="flex items-center gap-2">
-          <span>{{ t.language }}</span>
-          <select
-            v-model="localeId"
-            class="rounded-[11px] border border-line bg-white px-2 py-1"
-            :aria-label="t.language"
-          >
+  <!-- Customer surface -->
+  <div v-if="props.workspace === 'trader'">
+    <header class="vx-nav">
+      <a class="vx-logo" href="#top"><img :src="logoUrl" alt="Velix" /></a>
+      <nav class="vx-links" :aria-label="t.markets">
+        <a href="#public">{{ t.buyCrypto }}</a>
+        <a href="#public">{{ t.markets }}</a>
+        <a href="#trade">{{ t.trade }}</a>
+        <a href="#trade">{{ t.strategies }}</a>
+        <a href="#public">{{ t.events }}</a>
+        <a href="#referral">{{ t.referral }}</a>
+      </nav>
+      <div class="vx-nav-right">
+        <span class="vx-sandbox"><i></i>{{ t.sandboxPreview }}</span>
+        <label class="flex items-center gap-2 text-sm">
+          <span class="sr-only">{{ t.language }}</span>
+          <select v-model="localeId" :aria-label="t.language">
             <option v-for="l in LOCALES" :key="l.id" :value="l.id">{{ l.nativeName }}</option>
           </select>
         </label>
-      </nav>
+        <a href="#auth" class="vx-signin text-sm font-semibold">{{ t.signIn }}</a>
+        <a href="#auth" class="vx-btn vx-btn-dark">{{ t.signUp }}</a>
+      </div>
     </header>
 
-    <main class="grid flex-1 items-center gap-8 py-10 md:grid-cols-2">
-      <section>
-        <h1 class="text-4xl font-extrabold tracking-tight md:text-6xl">Velix</h1>
-        <p class="mt-4 max-w-md text-base text-subdued">{{ t.foundationNotice }}</p>
-        <p class="mt-3 text-sm text-subdued">{{ t.riskWarning }}</p>
-        <p class="mt-6 inline-block rounded-full bg-accent px-4 py-2 text-sm font-semibold">
-          {{ t.noResults }}
-        </p>
+    <main id="top" class="vx-content">
+      <section class="vx-hero" :aria-label="t.heroKicker">
+        <div class="vx-hero-copy">
+          <span class="vx-eyebrow">{{ t.heroKicker }}</span>
+          <h1>{{ t.heroTitleA }} <em>{{ t.heroTitleB }}</em></h1>
+          <p>{{ t.heroSub }}</p>
+          <div class="flex flex-wrap gap-3">
+            <a href="#auth" class="vx-btn vx-btn-accent">{{ t.createAccount }}</a>
+            <a href="#public" class="vx-btn">{{ t.exploreMarkets }}</a>
+          </div>
+          <div class="vx-hero-foot"><span></span>{{ t.foundationNotice }}</div>
+        </div>
+        <div class="vx-hero-art">
+          <img :src="tradeArt" alt="" />
+          <span class="vx-art-tag">VELIX / 01</span>
+        </div>
       </section>
-      <div class="space-y-6">
-        <AuthPanel :workspace="props.workspace" :t="t" :locale="localeId" />
-        <img
-          :src="tradeArt"
-          alt=""
-          class="w-full rounded-[32px] border border-line bg-white object-cover"
-        />
+
+      <div class="vx-shortcuts">
+        <a class="vx-shortcut" href="#trade">
+          <span><b>{{ t.trade }}</b><small>{{ t.spotTitle }}</small></span>
+          <img :src="tradeSmall" alt="" />
+        </a>
+        <a class="vx-shortcut" href="#trade">
+          <span><b>{{ t.copyTrading }}</b><small>{{ t.strategyRisk }}</small></span>
+          <img :src="securitySmall" alt="" />
+        </a>
+        <a class="vx-shortcut" href="#trade">
+          <span><b>{{ t.dca }}</b><small>{{ t.dcaPlans }}</small></span>
+          <img :src="walletSmall" alt="" />
+        </a>
+        <a class="vx-shortcut" href="#referral">
+          <span><b>{{ t.referral }}</b><small>{{ t.affiliate }}</small></span>
+          <img :src="identitySmall" alt="" />
+        </a>
       </div>
+      <p class="mb-6 text-sm text-subdued">{{ t.riskWarning }}</p>
+
+      <div id="auth" class="vx-authwrap">
+        <div class="vx-authart">
+          <img :src="identityArt" alt="" />
+          <div class="vx-caption">
+            <h2>{{ t.signIn }}</h2>
+            <p class="text-sm">{{ t.foundationNotice }}</p>
+          </div>
+        </div>
+        <div class="vx-authform">
+          <AuthPanel :workspace="props.workspace" :t="t" :locale="localeId" />
+        </div>
+      </div>
+
+      <div class="vx-shortcuts" style="grid-template-columns: repeat(2, 1fr)">
+        <a class="vx-shortcut" href="#trade">
+          <span><b>{{ t.wallet }}</b><small>{{ t.balances }}</small></span>
+          <img :src="walletArt" alt="" style="width: 160px; height: 90px" />
+        </a>
+        <a class="vx-shortcut" href="#auth">
+          <span><b>{{ t.securityCenter }}</b><small>{{ t.mfaRequired }}</small></span>
+          <img :src="securityArt" alt="" style="width: 160px; height: 90px" />
+        </a>
+      </div>
+      <div id="public"><PublicPanel :t="t" :locale="localeId" /></div>
+      <DemoPanel :t="t" />
+      <div id="trade"><TraderPanel :t="t" /></div>
+      <CoveragePanel :t="t" workspace="trader" />
+      <div id="referral"><ReferralPanel :t="t" workspace="trader" /></div>
     </main>
-    <PublicPanel v-if="props.workspace === 'trader'" :t="t" :locale="localeId" />
-    <DemoPanel v-if="props.workspace === 'trader'" :t="t" />
-    <TraderPanel v-if="props.workspace === 'trader'" :t="t" />
-    <CoveragePanel v-if="props.workspace === 'trader'" :t="t" workspace="trader" />
-    <ReferralPanel v-if="props.workspace === 'trader'" :t="t" workspace="trader" />
-    <template v-if="props.workspace === 'admin'">
-      <AdminPanel :t="t" class="mb-6" />
-      <FinancePanel :t="t" class="mb-6" />
-      <CoveragePanel :t="t" workspace="admin" />
-      <ReferralPanel :t="t" workspace="admin" />
-    </template>
-    <SupportPanel v-if="props.workspace === 'support'" :t="t" class="mb-6" />
-    <CoveragePanel v-if="props.workspace === 'support'" :t="t" workspace="support" />
-    <ReferralPanel v-if="props.workspace === 'support'" :t="t" workspace="support" />
+  </div>
+
+  <!-- Staff console (admin / support) -->
+  <div v-else class="vx-console">
+    <aside class="vx-rail">
+      <div class="vx-rail-brand">
+        <img :src="logoUrl" alt="" />
+        <span>Velix {{ props.workspace }}<small>Design handoff · sandbox</small></span>
+      </div>
+      <nav :aria-label="props.workspace">
+        <h5>{{ props.workspace === 'admin' ? t.operationsOverview : t.support }}</h5>
+        <a href="#console-main" class="active">
+          {{ props.workspace === 'admin' ? t.adminTitle : t.ticketQueue }}
+        </a>
+        <a href="#coverage">{{ t.coverage }}</a>
+        <a href="#growth">{{ props.workspace === 'admin' ? t.growth : t.referral }}</a>
+        <a v-if="props.workspace === 'admin'" href="#finance">{{ t.financeTitle }}</a>
+      </nav>
+      <div class="vx-rail-foot">{{ t.foundationNotice }}</div>
+    </aside>
+    <div>
+      <div class="vx-console-top">
+        <span class="text-sm text-subdued">
+          {{ props.workspace === 'admin' ? 'Admin / Operations' : 'CS / Workspace' }}
+        </span>
+        <span class="ms-auto vx-demo-badge">DEMO / NO LIVE FUNDS</span>
+        <label class="flex items-center gap-2 text-sm">
+          <span class="sr-only">{{ t.language }}</span>
+          <select v-model="localeId" :aria-label="t.language">
+            <option v-for="l in LOCALES" :key="l.id" :value="l.id">{{ l.nativeName }}</option>
+          </select>
+        </label>
+      </div>
+      <main id="console-main" class="vx-console-main">
+        <span class="vx-eyebrow">
+          {{ props.workspace === 'admin' ? 'Admin / Operations' : 'CS / Workspace' }}
+        </span>
+        <h1>{{ props.workspace === 'admin' ? t.operationsOverview : t.support }}</h1>
+        <p class="mb-6 text-sm text-subdued">{{ t.riskWarning }}</p>
+        <AuthPanel :workspace="props.workspace" :t="t" :locale="localeId" />
+        <template v-if="props.workspace === 'admin'">
+          <AdminPanel :t="t" class="mb-6 mt-6" />
+          <div id="finance"><FinancePanel :t="t" class="mb-6" /></div>
+        </template>
+        <SupportPanel v-else :t="t" class="mb-6 mt-6" />
+        <div id="coverage"><CoveragePanel :t="t" :workspace="props.workspace" /></div>
+        <div id="growth"><ReferralPanel :t="t" :workspace="props.workspace" /></div>
+      </main>
+    </div>
   </div>
 </template>

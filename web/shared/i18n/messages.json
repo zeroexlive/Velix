@@ -217,7 +217,14 @@
   "confirmWithdrawal": "Confirm withdrawal",
   "addAddress": "Add address",
   "netAmount": "Net amount",
-  "emailDelivery": "Email delivery"
+  "emailDelivery": "Email delivery",
+  "heroKicker": "Velix / Independent spot exchange",
+  "heroTitleA": "Built for",
+  "heroTitleB": "what's next.",
+  "heroSub": "Discover digital assets. Trade on an independent order book. Take control of your portfolio.",
+  "exploreMarkets": "Explore markets",
+  "sandboxPreview": "Sandbox preview",
+  "createAccount": "Create account"
  },
  "fa": {
   "language": "زبان",
@@ -437,7 +444,14 @@
   "confirmWithdrawal": "تأیید برداشت",
   "addAddress": "افزودن نشانی",
   "netAmount": "مبلغ خالص",
-  "emailDelivery": "ارسال ایمیل"
+  "emailDelivery": "ارسال ایمیل",
+  "heroKicker": "ولیکس / صرافی اسپات مستقل",
+  "heroTitleA": "ساخته‌شده برای",
+  "heroTitleB": "آینده.",
+  "heroSub": "دارایی‌های دیجیتال را کشف کنید. در دفتر سفارش مستقل معامله کنید. کنترل پرتفوی خود را در دست بگیرید.",
+  "exploreMarkets": "مشاهده بازارها",
+  "sandboxPreview": "پیش‌نمایش سندباکس",
+  "createAccount": "ایجاد حساب"
  },
  "zh-CN": {
   "language": "语言",
@@ -657,7 +671,14 @@
   "confirmWithdrawal": "确认提现",
   "addAddress": "添加地址",
   "netAmount": "净额",
-  "emailDelivery": "邮件发送"
+  "emailDelivery": "邮件发送",
+  "heroKicker": "Velix / 独立现货交易所",
+  "heroTitleA": "为",
+  "heroTitleB": "未来。",
+  "heroSub": "发现数字资产。在独立订单簿上交易。掌控您的投资组合。",
+  "exploreMarkets": "探索市场",
+  "sandboxPreview": "沙盒预览",
+  "createAccount": "创建账户"
  },
  "ar": {
   "language": "اللغة",
@@ -877,7 +898,14 @@
   "confirmWithdrawal": "تأكيد السحب",
   "addAddress": "إضافة عنوان",
   "netAmount": "المبلغ الصافي",
-  "emailDelivery": "إرسال البريد"
+  "emailDelivery": "إرسال البريد",
+  "heroKicker": "Velix / منصة تداول فوري مستقلة",
+  "heroTitleA": "مصمم من أجل",
+  "heroTitleB": "المستقبل.",
+  "heroSub": "اكتشف الأصول الرقمية. تداول في دفتر أوامر مستقل. تحكم في محفظتك.",
+  "exploreMarkets": "استكشف الأسواق",
+  "sandboxPreview": "معاينة تجريبية",
+  "createAccount": "إنشاء حساب"
  },
  "tr": {
   "language": "Dil",
@@ -1097,7 +1125,14 @@
   "confirmWithdrawal": "Çekimi onayla",
   "addAddress": "Adres ekle",
   "netAmount": "Net tutar",
-  "emailDelivery": "E-posta gönderimi"
+  "emailDelivery": "E-posta gönderimi",
+  "heroKicker": "Velix / Bağımsız spot borsa",
+  "heroTitleA": "İçin inşa edildi:",
+  "heroTitleB": "gelecek.",
+  "heroSub": "Dijital varlıkları keşfedin. Bağımsız emir defterinde işlem yapın. Portföyünüzü kontrol edin.",
+  "exploreMarkets": "Piyasaları keşfet",
+  "sandboxPreview": "Sandbox önizleme",
+  "createAccount": "Hesap oluştur"
  },
  "ru": {
   "language": "Язык",
@@ -1317,7 +1352,14 @@
   "confirmWithdrawal": "Подтвердить вывод",
   "addAddress": "Добавить адрес",
   "netAmount": "Сумма к получению",
-  "emailDelivery": "Отправка email"
+  "emailDelivery": "Отправка email",
+  "heroKicker": "Velix / Независимая спотовая биржа",
+  "heroTitleA": "Создано для",
+  "heroTitleB": "будущего.",
+  "heroSub": "Открывайте цифровые активы. Торгуйте в независимом стакане. Управляйте портфелем.",
+  "exploreMarkets": "Изучить рынки",
+  "sandboxPreview": "Песочница",
+  "createAccount": "Создать аккаунт"
  },
  "de": {
   "language": "Sprache",
@@ -1537,7 +1579,14 @@
   "confirmWithdrawal": "Auszahlung bestätigen",
   "addAddress": "Adresse hinzufügen",
   "netAmount": "Nettobetrag",
-  "emailDelivery": "E-Mail-Versand"
+  "emailDelivery": "E-Mail-Versand",
+  "heroKicker": "Velix / Unabhängige Spot-Börse",
+  "heroTitleA": "Gebaut für",
+  "heroTitleB": "das, was kommt.",
+  "heroSub": "Entdecken Sie digitale Assets. Handeln Sie in einem unabhängigen Orderbuch. Behalten Sie die Kontrolle über Ihr Portfolio.",
+  "exploreMarkets": "Märkte erkunden",
+  "sandboxPreview": "Sandbox-Vorschau",
+  "createAccount": "Konto erstellen"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1757,7 +1806,14 @@
   "confirmWithdrawal": "Xác nhận rút tiền",
   "addAddress": "Thêm địa chỉ",
   "netAmount": "Số tiền thực nhận",
-  "emailDelivery": "Gửi email"
+  "emailDelivery": "Gửi email",
+  "heroKicker": "Velix / Sàn giao dịch spot độc lập",
+  "heroTitleA": "Được xây dựng cho",
+  "heroTitleB": "tương lai.",
+  "heroSub": "Khám phá tài sản số. Giao dịch trên sổ lệnh độc lập. Kiểm soát danh mục của bạn.",
+  "exploreMarkets": "Khám phá thị trường",
+  "sandboxPreview": "Bản xem trước sandbox",
+  "createAccount": "Tạo tài khoản"
  },
  "ja": {
   "language": "言語",
@@ -1977,6 +2033,13 @@
   "confirmWithdrawal": "出金を確認",
   "addAddress": "アドレスを追加",
   "netAmount": "受取額",
-  "emailDelivery": "メール送信"
+  "emailDelivery": "メール送信",
+  "heroKicker": "Velix / 独立スポット取引所",
+  "heroTitleA": "次へ向けて",
+  "heroTitleB": "構築。",
+  "heroSub": "デジタル資産を見つけ、独立した注文板で取引し、ポートフォリオを管理しましょう。",
+  "exploreMarkets": "マーケットを見る",
+  "sandboxPreview": "サンドボックスプレビュー",
+  "createAccount": "アカウント作成"
  }
 }

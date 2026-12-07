@@ -793,3 +793,21 @@ GitHub CI not run; live SMTP provider NOT tested (fake SMTP only) —
 provider/credentials remain Lucas's config decision. Authenticated
 email-health panel verified by API tests, not screenshot. Nothing
 pushed for this tranche.
+
+## Design fidelity pass — 2026-12-07 (local only, not pushed)
+Delivered: exact editorial tokens in `web/shared/style.css`, customer
+shell restructured to preview layout (80px nav, editorial hero with
+exact trade art, shortcut cards, auth split with identity art), staff
+console rail/top-bar, panel/table/input normalization, brand art
+identity/security/wallet + smalls + trade-small integrated SHA-verified
+(binary, local-only for snapshot push), 7 hero strings x 9 locales
+(unreviewed), `docs/design-fidelity.md` + asset inventory updated
+(19 integrated exactly, 190 reference-only; art-atlas source-only).
+Verified: frontend build pass; screenshots vanilla Chrome Headless
+Shell in `~/workspace/your_files/velix-fidelity/` (trader home/admin/
+support 1440, mobile 390, fa RTL, side-by-side home/admin vs previews),
+visually inspected: home closely matches preview, honest disabled/
+sign-in states, no preview data imported.
+Failed/unrun: not pixel-exact; spot terminal grid/portfolio donut and
+admin metric cards not reproduced (functional panels, no fake data);
+dark theme not implemented; authenticated panels API-tested only.
