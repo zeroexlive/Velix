@@ -457,11 +457,14 @@ Remaining deviations (not pixel-exact):
   list endpoints + pickers.
 - Missing columns closed where a real source exists (backend-gaps):
   journals debit/credit totals, SLA median first-response/resolution,
-  fee-policy version/effective (decided_at) table. Still missing
-  (no backend source, not faked): gas native balances/thresholds
-  (no Custodium contract field; stays unknown), deposit
-  confirmations detail, sessions device/location,
-  monitoring/cs-overview charts.
+  fee-policy version/effective (decided_at) table. Observability/
+  session tranche: sessions table shows browser/OS/device class +
+  masked IP prefix (labelled no location lookup; no geo-IP),
+  monitoring tab has a 14-day activity chart + per-day table from
+  stored timestamps, deposit detail shows confirmations/required,
+  block number, tx hash and from/to. Still missing (no backend
+  source, not faked): gas native balances/thresholds (no Custodium
+  contract field; stays unknown), cs-overview ticket-volume chart.
 - Amounts in tables are human-formatted exactly from atomic strings
   (string arithmetic, no float) where the asset/decimals are known;
   tick/lot/price atomic values without a decimal source remain as

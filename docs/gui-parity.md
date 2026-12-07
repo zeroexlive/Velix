@@ -69,9 +69,18 @@ locale update. The CS panel contains no admin/financial actions.
   Backend-gaps tranche closed journals debit/credit totals, SLA
   median first-response/resolution (null without data), fee-policy
   version/effective table, and exact atomic human formatting in
-  tables. Still no backend source (not faked): gas balances (no
-  Custodium contract field; unknown), deposit confirmations detail,
-  session device/location, monitoring charts.
+  tables. Observability/session tranche closed the rest with real
+  sources: session device (browser/OS/device class parsed from
+  User-Agent at login + masked IP prefix, labelled no-location; raw
+  UA/full IP not stored on the session, no geo-IP lookup), monitoring
+  14-day activity chart/table (orders/trades/tickets/deposits/
+  withdrawals per UTC day from stored timestamps), and deposit
+  confirmation detail (confirmations/required, custody-reported
+  block number, tx hash, from/to, held/reason in the GUI detail).
+  Still no backend source (not faked): gas balances/thresholds — the
+  pinned Custodium contract has no gas-station balance/threshold
+  field or endpoint (see docs/custodium-contract.md), so
+  gas_station_status stays `unknown`.
 
 ## Home sequence
 

@@ -66,4 +66,8 @@ export interface SessionView {
   last_seen_at: string
   active: boolean
   current: boolean
+  browser?: string
+  os?: string
+  device_class?: string
+  ip_prefix?: string
 }

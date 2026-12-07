@@ -95,3 +95,22 @@ Verified from source/docs:
 Gaps: pooled payout-wallet funding proof against live Custodium,
 funded testnet qualification, and deployed-revision pinning remain
 open; Velix dispatch therefore stays sandbox/double-gated.
+
+## Observability/session tranche contract check (2026-12-07)
+
+- Deposit confirmations: the pinned deposit serializer does carry
+  `confirmations`, `confirmations_required` and `block_number`
+  (already in `internal/custody.Deposit`); Velix now persists
+  `block_number` (migration 0020) alongside confirmations and surfaces
+  confirmations/block/tx-hash/from/to in the deposit detail GUI and
+  CS redacted read. Fields the serializer still does not carry:
+  occurrence/transfer index, asset id, decimals, wallet id, external
+  customer id, created_at (unchanged from Phase 3 notes).
+- Gas station: no gas balance, threshold, top-up or gas-station
+  endpoint/field exists in the pinned Custodium contract surface
+  Velix uses (deposit-addresses, wallets/deposits/balances,
+  transactions/lookup, assets, withdrawals, sweeps, health).
+  Wallet balances are per-asset account balances, not a gas-station
+  native balance/threshold read model. `gas_station_status`
+  therefore stays `unknown` — never derived or faked — until
+  Custodium exposes a real field and it is pinned here.

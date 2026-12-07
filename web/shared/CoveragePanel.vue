@@ -156,9 +156,42 @@ const rows = computed<Record<string, unknown>[]>(() => {
 const breaches = computed<Record<string, unknown>[]>(() =>
   Array.isArray(data.value?.breaches) ? (data.value.breaches as Record<string, unknown>[]) : [])
 const kvRows = computed(() =>
-  Object.entries(data.value ?? {}).map(([k, v]) => ({
-    k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
-  })))
+  Object.entries(data.value ?? {})
+    .filter(([k]) => k !== 'activity_series')
+    .map(([k, v]) => ({
+      k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
+    })))
+// Monitoring time-series from the real per-day activity_series
+// aggregates (stored timestamps); zero days stay zero.
+interface ActivityDay { date: string; orders: number; trades: number; tickets: number; deposits: number; withdrawals: number }
+const activitySeries = computed<ActivityDay[]>(() =>
+  Array.isArray(data.value?.activity_series) ? (data.value.activity_series as ActivityDay[]) : [])
+const monitoringChart = computed(() => {
+  const rows = activitySeries.value
+  if (rows.length === 0) return null
+  const keys = ['orders', 'trades', 'tickets', 'deposits', 'withdrawals'] as const
+  const max = Math.max(...rows.flatMap((r) => keys.map((k) => r[k])), 0)
+  const W = 720
+  const H = 220
+  const plotW = W - 44
+  const plotH = H - 34
+  const step = plotW / rows.length
+  const barW = Math.max(2, Math.min(7, step / 6))
+  const y = (n: number) => (max > 0 ? plotH - (n / max) * (plotH - 12) : plotH)
+  const classes = ['vx-series-orders', 'vx-series-trades', 'vx-series-tickets', 'vx-series-deposits', 'vx-series-withdrawals']
+  return {
+    W, H, plotW, plotH, max, barW,
+    days: rows.map((r, i) => ({
+      date: r.date.slice(5),
+      labelX: i * step + step / 2,
+      showLabel: i % 2 === 0 || i === rows.length - 1,
+      bars: keys.map((k, j) => ({
+        x: i * step + step / 2 + (j - 2) * barW - barW / 2,
+        y: y(r[k]), h: plotH - y(r[k]), cls: classes[j],
+      })),
+    })),
+  }
+})
 const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring', 'blacklist', 'custody', 'gas', 'fees', 'incidents', 'reports', 'policies', 'details', 'webhooks']
 const webhookRows = computed(() => rows.value.filter((row) =>
   (!webhookQuery.value || String(row.event_id ?? '').includes(webhookQuery.value)) &&
@@ -438,6 +471,41 @@ onMounted(load)
               <td><span class="vx-status warn">{{ row.status }}</span></td>
               <td><button type="button" class="vx-pillbtn" @click="releaseQuarantine(row)">{{ props.t.quarantineRelease }}</button></td>
             </tr>
+          </tbody>
+        </table>
+      </template>
+      <template v-else-if="tab === 'monitoring'">
+        <svg v-if="monitoringChart" class="vx-series" viewBox="0 0 720 220" role="img" :aria-label="props.t.activityTrend">
+          <g class="vx-axis">
+            <line x1="0" :x2="monitoringChart.plotW" :y1="monitoringChart.plotH" :y2="monitoringChart.plotH" />
+            <text :x="monitoringChart.plotW + 6" y="16">{{ monitoringChart.max }}</text>
+            <text :x="monitoringChart.plotW + 6" :y="monitoringChart.plotH">{{ 0 }}</text>
+          </g>
+          <g v-for="d in monitoringChart.days" :key="d.date">
+            <rect v-for="(b, i) in d.bars" :key="i" :x="b.x" :y="b.y" :width="monitoringChart.barW" :height="b.h" :class="b.cls" />
+            <text v-if="d.showLabel" :x="d.labelX" :y="monitoringChart.plotH + 18" text-anchor="middle" class="vx-axis-text">{{ d.date }}</text>
+          </g>
+        </svg>
+        <p class="vx-legend">
+          <span><i class="vx-series-orders"></i>{{ props.t.orders }}</span>
+          <span><i class="vx-series-trades"></i>{{ props.t.recentTrades }}</span>
+          <span><i class="vx-series-tickets"></i>{{ props.t.tickets }}</span>
+          <span><i class="vx-series-deposits"></i>{{ props.t.deposits }}</span>
+          <span><i class="vx-series-withdrawals"></i>{{ props.t.withdrawalsTitle }}</span>
+        </p>
+        <table>
+          <thead><tr><th>{{ props.t.date }}</th><th>{{ props.t.orders }}</th><th>{{ props.t.recentTrades }}</th><th>{{ props.t.tickets }}</th><th>{{ props.t.deposits }}</th><th>{{ props.t.withdrawalsTitle }}</th></tr></thead>
+          <tbody>
+            <tr v-for="r in activitySeries" :key="r.date">
+              <td>{{ r.date }}</td><td>{{ r.orders }}</td><td>{{ r.trades }}</td>
+              <td>{{ r.tickets }}</td><td>{{ r.deposits }}</td><td>{{ r.withdrawals }}</td>
+            </tr>
+            <tr v-if="activitySeries.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          </tbody>
+        </table>
+        <table>
+          <tbody>
+            <tr v-for="r in kvRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
           </tbody>
         </table>
       </template>

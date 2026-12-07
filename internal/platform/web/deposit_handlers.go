@@ -164,6 +164,7 @@ func (s *Server) handleCSDeposit(w http.ResponseWriter, r *http.Request) {
 		"asset_id": d.AssetID, "tx_hash": maskMiddle(d.TxHash),
 		"to_address":    maskMiddle(d.ToAddress),
 		"amount_atomic": d.AmountAtomic, "status": d.Status, "held": d.Held,
+		"block_number":           d.BlockNumber,
 		"confirmations":          d.Confirmations,
 		"confirmations_required": d.ConfirmationsRequired,
 		"journal_id":             d.JournalID, "freeze_required": d.FreezeRequired,

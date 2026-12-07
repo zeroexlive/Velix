@@ -207,7 +207,7 @@ func accountView(acc auth.Account) map[string]any {
 		"mfa_required":   acc.MFARequired,
 		"email_verified": acc.EmailVerifiedAt != nil,
 		"nickname":       acc.Nickname, "avatar_id": acc.AvatarID,
-		"created_at":     acc.CreatedAt,
+		"created_at": acc.CreatedAt,
 	}
 }
 
@@ -383,7 +383,8 @@ func (s *Server) loginHandler(realm identity.Realm) http.HandlerFunc {
 			return
 		}
 		rateKey := clientIP(r) + "|" + strings.ToLower(strings.TrimSpace(req.Email))
-		res, err := s.auth.Login(r.Context(), realm, req.Email, req.Password, req.MFACode, rateKey)
+		res, err := s.auth.LoginWithDevice(r.Context(), realm, req.Email, req.Password, req.MFACode, rateKey,
+			auth.ParseDevice(r.UserAgent(), clientIP(r)))
 		if err != nil {
 			// Own-account login history: record failures only when the
 			// account exists (never leak existence in the response).
@@ -481,6 +482,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"session": map[string]any{
 			"id": ac.Session.ID, "created_at": ac.Session.CreatedAt,
 			"expires_at": ac.Session.ExpiresAt, "stepped_up": ac.Session.SteppedUp(time.Now().UTC()),
+			"browser": ac.Session.Browser, "os": ac.Session.OS,
+			"device_class": ac.Session.DeviceClass, "ip_prefix": ac.Session.IPPrefix,
 		},
 	})
 }
@@ -499,6 +502,10 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 			"id": sess.ID, "created_at": sess.CreatedAt, "expires_at": sess.ExpiresAt,
 			"last_seen_at": sess.LastSeenAt, "active": sess.Active(now),
 			"current": sess.ID == ac.Session.ID,
+			// Coarse device captured at login; ip_prefix is a masked
+			// network prefix, not a location (no geo-IP lookup).
+			"browser": sess.Browser, "os": sess.OS,
+			"device_class": sess.DeviceClass, "ip_prefix": sess.IPPrefix,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})

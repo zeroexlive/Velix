@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.9.0-sandbox
+  version: 1.10.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -49,7 +49,7 @@ paths:
   /api/v1/auth/me:
     get: { summary: Current customer principal + permissions, responses: { '200': { description: Account } } }
   /api/v1/auth/sessions:
-    get: { summary: List own sessions, responses: { '200': { description: Sessions } } }
+    get: { summary: List own sessions with coarse device (browser/OS/device class) and masked IP prefix (no location lookup), responses: { '200': { description: Sessions } } }
   /api/v1/auth/sessions/revoke:
     post: { summary: Revoke own session(s), responses: { '200': { description: Revoked } } }
   /api/v1/auth/step-up:
@@ -457,7 +457,7 @@ paths:
   /staff/v1/admin/reports:
     get: { summary: Report builder operations/trial_balance/reconciliation/journals JSON or CSV (finance.read), responses: { '200': { description: Report } } }
   /staff/v1/admin/monitoring:
-    get: { summary: Monitoring dashboard, no pager (admin.monitoring.read), responses: { '200': { description: Monitoring } } }
+    get: { summary: Monitoring dashboard with 14-day activity series from stored timestamps, no pager (admin.monitoring.read), responses: { '200': { description: Monitoring } } }
   /staff/v1/admin/webhooks:
     get: { summary: Webhook inbox metadata, bodies never exposed (admin.webhooks.read), responses: { '200': { description: Events } } }
   /staff/v1/admin/webhooks/{event_id}/retry:

@@ -106,7 +106,7 @@ func (s *PostgresStore) DueProvisioning(ctx context.Context, now time.Time, limi
 
 const depCols = `id, custody_deposit_id, owner_uid, wallet_id, network, asset_id,
 	contract, tx_hash, from_address, to_address, amount_atomic::text,
-	canonical_amount_atomic::text, confirmations, confirmations_required,
+	canonical_amount_atomic::text, block_number, confirmations, confirmations_required,
 	status, held, COALESCE(journal_id,''), COALESCE(reversal_journal_id,''),
 	freeze_required, reason, created_at, updated_at`
 
@@ -115,7 +115,7 @@ func scanDeposit(row pgx.Row) (Deposit, error) {
 	err := row.Scan(&d.ID, &d.CustodyDepositID, &d.OwnerUID, &d.WalletID,
 		&d.Network, &d.AssetID, &d.Contract, &d.TxHash, &d.FromAddress,
 		&d.ToAddress, &d.AmountAtomic, &d.CanonicalAmountAtomic,
-		&d.Confirmations, &d.ConfirmationsRequired, &d.Status, &d.Held,
+		&d.BlockNumber, &d.Confirmations, &d.ConfirmationsRequired, &d.Status, &d.Held,
 		&d.JournalID, &d.ReversalJournalID, &d.FreezeRequired, &d.Reason,
 		&d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -141,11 +141,11 @@ func (s *PostgresStore) UpsertDeposit(ctx context.Context, d Deposit) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO deposits
 		(id, custody_deposit_id, owner_uid, wallet_id, network, asset_id,
 		 contract, tx_hash, from_address, to_address, amount_atomic,
-		 canonical_amount_atomic, confirmations, confirmations_required,
+		 canonical_amount_atomic, block_number, confirmations, confirmations_required,
 		 status, held, journal_id, reversal_journal_id, freeze_required,
 		 reason, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::numeric,$12::numeric,
-		 $13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+		 $13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 		ON CONFLICT (custody_deposit_id) DO UPDATE SET
 			owner_uid=EXCLUDED.owner_uid, wallet_id=EXCLUDED.wallet_id,
 			network=EXCLUDED.network, asset_id=EXCLUDED.asset_id,
@@ -153,6 +153,7 @@ func (s *PostgresStore) UpsertDeposit(ctx context.Context, d Deposit) error {
 			from_address=EXCLUDED.from_address, to_address=EXCLUDED.to_address,
 			amount_atomic=EXCLUDED.amount_atomic,
 			canonical_amount_atomic=EXCLUDED.canonical_amount_atomic,
+			block_number=EXCLUDED.block_number,
 			confirmations=EXCLUDED.confirmations,
 			confirmations_required=EXCLUDED.confirmations_required,
 			status=EXCLUDED.status, held=EXCLUDED.held,
@@ -162,7 +163,7 @@ func (s *PostgresStore) UpsertDeposit(ctx context.Context, d Deposit) error {
 			updated_at=EXCLUDED.updated_at`,
 		d.ID, d.CustodyDepositID, d.OwnerUID, d.WalletID, d.Network, d.AssetID,
 		d.Contract, d.TxHash, d.FromAddress, d.ToAddress, orZero(d.AmountAtomic),
-		orZero(d.CanonicalAmountAtomic), d.Confirmations, d.ConfirmationsRequired,
+		orZero(d.CanonicalAmountAtomic), d.BlockNumber, d.Confirmations, d.ConfirmationsRequired,
 		d.Status, d.Held, orNil(d.JournalID), orNil(d.ReversalJournalID),
 		d.FreezeRequired, d.Reason, d.CreatedAt, d.UpdatedAt)
 	return err

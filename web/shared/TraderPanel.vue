@@ -40,7 +40,7 @@ const tabs: { id: Tab; key: string }[] = [
 interface Balance { asset_id: string; available_atomic: string; hold_atomic: string; decimals: number }
 interface Order { id: string; symbol: string; side: string; type: string; status: string; price_ticks: number; filled_lots: number; qty_lots: number; created_at: string }
 interface Trade { id: string; symbol: string; price_ticks: number; qty_lots: number; created_at: string }
-interface Deposit { id: string; network: string; asset_id: string; status: string; canonical_amount_atomic: string; created_at: string }
+interface Deposit { id: string; network: string; asset_id: string; status: string; canonical_amount_atomic: string; created_at: string; updated_at?: string; tx_hash?: string; from_address?: string; to_address?: string; block_number?: number; confirmations?: number; confirmations_required?: number; held?: boolean; reason?: string }
 interface Network { network: string; asset_id: string; deposit_status: string; withdrawal_status: string }
 interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; created_at: string; last_used_at?: string; revoked_at?: string }
 interface Notif { id: string; kind: string; detail?: string; created_at: string; read_at?: string }
@@ -552,6 +552,14 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
               <div><small>{{ props.t.amount }}</small><b>{{ formatAssetAtomic(selectedDeposit.canonical_amount_atomic, selectedDeposit.asset_id) }}</b></div>
               <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ selectedDeposit.status }}</span></b></div>
               <div><small>{{ props.t.created }}</small><b>{{ selectedDeposit.created_at.slice(0, 16).replace('T', ' ') }}</b></div>
+              <div><small>{{ props.t.confirmations }}</small><b>{{ selectedDeposit.confirmations ?? '—' }} / {{ selectedDeposit.confirmations_required ?? '—' }}</b></div>
+              <div><small>{{ props.t.blockNumber }}</small><b>{{ selectedDeposit.block_number || '—' }}</b></div>
+              <div><small>{{ props.t.txHash }}</small><b class="font-mono break-all">{{ selectedDeposit.tx_hash || '—' }}</b></div>
+              <div><small>{{ props.t.fromAddress }}</small><b class="font-mono break-all">{{ selectedDeposit.from_address || '—' }}</b></div>
+              <div><small>{{ props.t.toAddress }}</small><b class="font-mono break-all">{{ selectedDeposit.to_address || '—' }}</b></div>
+              <div><small>{{ props.t.held }}</small><b>{{ selectedDeposit.held ? props.t.held : '—' }}</b></div>
+              <div v-if="selectedDeposit.reason"><small>{{ props.t.reason }}</small><b>{{ selectedDeposit.reason }}</b></div>
+              <div><small>{{ props.t.updated }}</small><b>{{ selectedDeposit.updated_at ? selectedDeposit.updated_at.slice(0, 16).replace('T', ' ') : '—' }}</b></div>
             </div>
           </div>
           <div class="vx-formcard">

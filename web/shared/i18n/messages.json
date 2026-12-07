@@ -408,7 +408,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "fa": {
   "language": "زبان",
@@ -819,7 +829,17 @@
   "medianResolution": "میانه حل‌وفصل",
   "quarantineRelease": "آزادسازی قرنطینه (حذف)",
   "selectRecord": "یک رکورد انتخاب کنید",
-  "noPendingRecords": "رکورد در انتظاری نیست"
+  "noPendingRecords": "رکورد در انتظاری نیست",
+  "device": "دستگاه",
+  "ipPrefix": "پیشوند IP (پوشیده، بدون مکان‌یابی)",
+  "confirmations": "تأییدها",
+  "blockNumber": "شماره بلاک",
+  "txHash": "هش تراکنش",
+  "fromAddress": "آدرس مبدأ",
+  "toAddress": "آدرس مقصد",
+  "held": "نگه‌داشته‌شده",
+  "reason": "دلیل",
+  "date": "تاریخ"
  },
  "zh-CN": {
   "language": "语言",
@@ -1230,7 +1250,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "ar": {
   "language": "اللغة",
@@ -1641,7 +1671,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "tr": {
   "language": "Dil",
@@ -2052,7 +2092,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "ru": {
   "language": "Язык",
@@ -2463,7 +2513,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "de": {
   "language": "Sprache",
@@ -2874,7 +2934,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -3285,7 +3355,17 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  },
  "ja": {
   "language": "言語",
@@ -3696,6 +3776,16 @@
   "medianResolution": "Median resolution",
   "quarantineRelease": "Release quarantine (discard)",
   "selectRecord": "Select a record",
-  "noPendingRecords": "No pending records"
+  "noPendingRecords": "No pending records",
+  "device": "Device",
+  "ipPrefix": "IP prefix (masked, no location lookup)",
+  "confirmations": "Confirmations",
+  "blockNumber": "Block number",
+  "txHash": "Transaction hash",
+  "fromAddress": "From address",
+  "toAddress": "To address",
+  "held": "Held",
+  "reason": "Reason",
+  "date": "Date"
  }
 }

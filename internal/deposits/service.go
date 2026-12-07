@@ -376,6 +376,7 @@ func (s *Service) ingest(ctx context.Context, up custody.Deposit) (Deposit, erro
 		rec.AmountAtomic = "0" // invalid upstream amount; status set below
 	}
 	rec.Confirmations, rec.ConfirmationsRequired = up.Confirmations, up.ConfirmationsRequired
+	rec.BlockNumber = up.BlockNumber
 	rec.Held = up.Held
 	rec.UpdatedAt = s.now()
 

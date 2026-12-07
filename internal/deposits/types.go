@@ -79,6 +79,7 @@ type Deposit struct {
 	ToAddress             string        `json:"to_address"`
 	AmountAtomic          string        `json:"amount_atomic"`           // network precision
 	CanonicalAmountAtomic string        `json:"canonical_amount_atomic"` // canonical precision
+	BlockNumber           int64         `json:"block_number,omitempty"`  // custody-reported; 0 = not reported
 	Confirmations         int64         `json:"confirmations"`
 	ConfirmationsRequired int64         `json:"confirmations_required"`
 	Status                DepositStatus `json:"status"`

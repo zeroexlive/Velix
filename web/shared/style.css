@@ -346,6 +346,8 @@ html[data-theme="dark"] .vx-authart { background: #1d2723; }
 .vx-series-orders { fill: var(--vx-green); background: var(--vx-green); }
 .vx-series-trades { fill: #8899ff; background: #8899ff; }
 .vx-series-tickets { fill: #f1a35a; background: #f1a35a; }
+.vx-series-deposits { fill: #4db6ac; background: #4db6ac; }
+.vx-series-withdrawals { fill: #e5739a; background: #e5739a; }
 .vx-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--vx-muted); }
 .vx-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; }
 @media (max-width: 760px) { .vx-dual { grid-template-columns: 1fr; } }

@@ -50,6 +50,7 @@ type client struct {
 	t       *testing.T
 	h       http.Handler
 	cookies []*http.Cookie
+	ua      string
 }
 
 func (c *client) do(method, path string, body any, csrf bool) (int, map[string]any, http.Header) {
@@ -61,6 +62,9 @@ func (c *client) do(method, path string, body any, csrf bool) (int, map[string]a
 	}
 	req := httptest.NewRequest(method, path, buf)
 	req.RemoteAddr = "127.0.0.1:1234"
+	if c.ua != "" {
+		req.Header.Set("User-Agent", c.ua)
+	}
 	for _, ck := range c.cookies {
 		req.AddCookie(ck)
 		if csrf && strings.Contains(ck.Name, "csrf") {

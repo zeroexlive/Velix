@@ -226,6 +226,12 @@ type LoginResult struct {
 // Login verifies password (+ TOTP/recovery when enabled). rateKey should
 // combine client IP and normalized email.
 func (s *Service) Login(ctx context.Context, realm identity.Realm, email, password, mfaCode, rateKey string) (LoginResult, error) {
+	return s.LoginWithDevice(ctx, realm, email, password, mfaCode, rateKey, DeviceInfo{})
+}
+
+// LoginWithDevice is Login plus the coarse device description stored on
+// the new session (browser/OS/device class + masked IP prefix).
+func (s *Service) LoginWithDevice(ctx context.Context, realm identity.Realm, email, password, mfaCode, rateKey string, device DeviceInfo) (LoginResult, error) {
 	if ok, _ := s.LoginLimiter.Allow("login|" + rateKey); !ok {
 		return LoginResult{}, ErrRateLimited
 	}
@@ -254,7 +260,7 @@ func (s *Service) Login(ctx context.Context, realm identity.Realm, email, passwo
 			return LoginResult{}, err
 		}
 	}
-	res, err := s.createSession(ctx, acc)
+	res, err := s.createSession(ctx, acc, device)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -287,7 +293,7 @@ func (s *Service) verifyMFA(ctx context.Context, acc Account, code string) error
 	return nil
 }
 
-func (s *Service) createSession(ctx context.Context, acc Account) (LoginResult, error) {
+func (s *Service) createSession(ctx context.Context, acc Account, device DeviceInfo) (LoginResult, error) {
 	tok, hash, err := randomToken()
 	if err != nil {
 		return LoginResult{}, err
@@ -305,6 +311,8 @@ func (s *Service) createSession(ctx context.Context, acc Account) (LoginResult, 
 	sess := Session{
 		ID: id, Realm: acc.Realm, SubjectUID: acc.UID, TokenHash: hash, CSRFHash: csrfHash,
 		CreatedAt: now, ExpiresAt: now.Add(ttl), LastSeenAt: now,
+		Browser: device.Browser, OS: device.OS,
+		DeviceClass: device.DeviceClass, IPPrefix: device.IPPrefix,
 	}
 	if err := s.Store.CreateSession(ctx, sess); err != nil {
 		return LoginResult{}, err

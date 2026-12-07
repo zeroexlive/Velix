@@ -1058,3 +1058,21 @@ typecheck, OpenAPI parses, smoke readyz blocked/no_go/trade_ready=false
 unauthenticated honest sign-in (~/workspace/your_files/velix-backendgaps/).
 Unrun: live PostgreSQL (migration 0019 + PG stores compile-reviewed),
 GitHub CI, live Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Observability/session tranche (local, not pushed)
+Session device: browser/OS/device class parsed from User-Agent at
+login (coarse families only, no versions/models, no fingerprinting)
++ masked IP prefix (/24 v4, /48 v6) stored on the session
+(migration 0020; raw UA/full IP not stored on session, no geo-IP/
+location lookup anywhere); sessions GUI + list/me APIs show device
+and prefix labelled no-location. Monitoring: 14-day UTC activity
+series (orders/trades/tickets/deposits/withdrawals per day from
+stored timestamps, honest zeros) in admin monitoring API + GUI
+chart/per-day table replacing KV-only. Deposit detail:
+confirmations/required, custody-reported block_number (now
+persisted, migration 0020), tx hash, from/to, held/reason surfaced
+in trader detail + CS redacted read. Gas: pinned Custodium contract
+has no gas balance/threshold field or endpoint (documented in
+docs/custodium-contract.md); gas_station_status stays unknown.
+OpenAPI v1.10.0-sandbox, 10 new i18n keys x9 (419/locale,
+unreviewed; fa translated).

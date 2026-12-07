@@ -77,6 +77,12 @@ type Session struct {
 	RevokedAt   *time.Time
 	LastSeenAt  time.Time
 	StepUpUntil *time.Time
+	// Coarse device description captured at login (see device.go).
+	// Empty for sessions created before this was recorded.
+	Browser     string
+	OS          string
+	DeviceClass string
+	IPPrefix    string // masked prefix only; never a location
 }
 
 func (s Session) Active(now time.Time) bool {

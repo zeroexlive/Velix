@@ -269,20 +269,24 @@ func (s *PostgresStore) CreateSession(ctx context.Context, sess Session) error {
 		return err
 	}
 	_, err = s.Pool.Exec(ctx, `INSERT INTO sessions
-		(id, realm, subject_id, subject_uid, token_hash, csrf_hash, created_at, expires_at, last_seen_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$7)`,
-		sess.ID, sess.Realm, acc.ID, sess.SubjectUID, sess.TokenHash, sess.CSRFHash, sess.CreatedAt, sess.ExpiresAt)
+		(id, realm, subject_id, subject_uid, token_hash, csrf_hash, created_at, expires_at, last_seen_at,
+		 browser, os, device_class, ip_prefix)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$7,$9,$10,$11,$12)`,
+		sess.ID, sess.Realm, acc.ID, sess.SubjectUID, sess.TokenHash, sess.CSRFHash, sess.CreatedAt, sess.ExpiresAt,
+		sess.Browser, sess.OS, sess.DeviceClass, sess.IPPrefix)
 	return err
 }
 
 const sessionCols = `id::text, realm, subject_uid, token_hash, COALESCE(csrf_hash,''::bytea),
-	created_at, expires_at, revoked_at, COALESCE(last_seen_at, created_at), step_up_until`
+	created_at, expires_at, revoked_at, COALESCE(last_seen_at, created_at), step_up_until,
+	COALESCE(browser,''), COALESCE(os,''), COALESCE(device_class,''), COALESCE(ip_prefix,'')`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var sess Session
 	var realm string
 	err := row.Scan(&sess.ID, &realm, &sess.SubjectUID, &sess.TokenHash, &sess.CSRFHash,
-		&sess.CreatedAt, &sess.ExpiresAt, &sess.RevokedAt, &sess.LastSeenAt, &sess.StepUpUntil)
+		&sess.CreatedAt, &sess.ExpiresAt, &sess.RevokedAt, &sess.LastSeenAt, &sess.StepUpUntil,
+		&sess.Browser, &sess.OS, &sess.DeviceClass, &sess.IPPrefix)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}

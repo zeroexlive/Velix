@@ -1189,11 +1189,89 @@ func (s *Server) handleAdminMonitoring(w http.ResponseWriter, r *http.Request) {
 			active++
 		}
 	}
+	// Real per-day activity series (last 14 UTC days) from stored
+	// timestamps only; empty days stay zero, nothing estimated.
+	type activityDay struct {
+		Date        string `json:"date"`
+		Orders      int    `json:"orders"`
+		Trades      int    `json:"trades"`
+		Tickets     int    `json:"tickets"`
+		Deposits    int    `json:"deposits"`
+		Withdrawals int    `json:"withdrawals"`
+	}
+	series := make([]activityDay, 14)
+	dayIndex := map[string]int{}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for i := range series {
+		d := today.AddDate(0, 0, i-13)
+		series[i].Date = d.Format("2006-01-02")
+		dayIndex[series[i].Date] = i
+	}
+	bump := func(t time.Time, kind int) {
+		if i, ok := dayIndex[t.UTC().Format("2006-01-02")]; ok {
+			switch kind {
+			case 0:
+				series[i].Orders++
+			case 1:
+				series[i].Trades++
+			case 2:
+				series[i].Tickets++
+			case 3:
+				series[i].Deposits++
+			case 4:
+				series[i].Withdrawals++
+			}
+		}
+	}
+	ctx := r.Context()
+	for _, m := range s.trading.Markets() {
+		orders, err := s.trading.Orders(ctx, m.Symbol, "")
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+			return
+		}
+		for _, o := range orders {
+			bump(o.CreatedAt, 0)
+		}
+		trades, _, err := s.trading.RecentTrades(ctx, m.Symbol, 10000)
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+			return
+		}
+		for _, tr := range trades {
+			bump(tr.CreatedAt, 1)
+		}
+	}
+	tickets, err := s.support.Queue(ctx, "", "", "", 10000)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	for _, t := range tickets {
+		bump(t.CreatedAt, 2)
+	}
+	deps, err := s.deposits.Store.ListAllDeposits(ctx, 10000)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	for _, d := range deps {
+		bump(d.CreatedAt, 3)
+	}
+	wds, err := s.withdrawals.StaffList(ctx, "", 10000)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	for _, wd := range wds {
+		bump(wd.CreatedAt, 4)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"environment": s.cfg.Env, "trade_ready": false, "database": db,
 		"requests": requests, "latency": latency, "markets": s.trading.Markets(),
 		"active_incidents": active, "launch_gates": "blocked", "pilot_decision": "no_go",
-		"note": "in-process metrics since start; no pager wired",
+		"activity_series": series,
+		"note":            "in-process metrics since start; activity from stored timestamps; no pager wired",
 	})
 }
 
