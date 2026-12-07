@@ -24,7 +24,7 @@ order and exit criteria rather than calendar dates.
 | Markets | ETH/USDT and SOL/USDT, disabled by default |
 | Deposits, withdrawals, copy / DCA | Disabled by default |
 | CI | **Not live** — `.github/workflows/ci.yml` was refused on push (GitHub App 403, see below) and is not in `main` |
-| PostgreSQL | Integration tests run locally for the first time on PostgreSQL 16 (V12): 4 of 5 pass, 1 fails — see below |
+| PostgreSQL | Integration tests run locally on PostgreSQL 16: 5 of 5 pass in V13 (144/144 Go tests with live PG; V12 found 2 defects, both fixed in V13) — see below |
 
 Markets, deposits, withdrawals, and copy / DCA stay disabled until
 the launch gates below clear. `VELIX_ENV=production` is refused in
@@ -138,6 +138,19 @@ time. See `docs/verification.md` for the exact results — including
 two PostgreSQL defects found by actually running the tests, which
 are recorded there as the next fix, not fixed here.
 
+### V13 — PostgreSQL defects fixed (this branch)
+
+Both V12 defects fixed on main `abeeeae` (see
+`docs/verification.md` for the exact results): fresh-database
+migrations now apply cleanly (21/21, then "no pending
+migrations") — migration 0016 renames the Phase 1 `email_outbox`
+to `auth_email_intent` (new migration 0021 guards it) and the auth
+store writes there — and withdrawals PostgreSQL reads now scan
+all 29 columns including the 6 fee columns from migration 0015.
+Go tests pass **144/144 with live PostgreSQL 16** (V12: 143/144).
+No custody, matching, ledger, RBAC, launch-gate, or UI change.
+Screenshots re-captured, no visual regression.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.
@@ -162,20 +175,26 @@ Pending and partial items called out in the repo include:
 - Gas balance visibility
 
 Verification gaps found in V12 (see `docs/verification.md` for
-exact commands and outcomes):
+exact commands and outcomes) — **both fixed in V13**:
 
-- **Fresh-database migrations fail at 0016.** Migration
-  `0002_auth.sql` creates `email_outbox` with the Phase 1 schema,
-  and `0016_email_outbox.sql` creates the same table again with
-  the incompatible email-tranche schema, with no `IF NOT EXISTS`,
-  rename, or drop. A fresh `go run ./cmd/migrate` stops at 0016.
-  The two Go stores also disagree: `internal/auth` inserts the
-  Phase 1 columns, `internal/email` the tranche columns.
-- **Withdrawals PostgreSQL read fails.** `TestPostgresWithdrawalRoundTrip`
-  fails: `wdCols` in `internal/withdrawals/postgres.go` selects 29
-  columns but `scanWithdrawal` scans only 23 — the 6 fee columns
-  added by migration 0015 are never read. Any PostgreSQL read of a
-  withdrawal fails the same way.
+- **Fresh-database migrations fail at 0016 — FIXED in V13.**
+  Migration `0002_auth.sql` creates `email_outbox` with the Phase 1
+  schema, and `0016_email_outbox.sql` created the same table again
+  with the incompatible email-tranche schema, with no `IF NOT
+  EXISTS`, rename, or drop. A fresh `go run ./cmd/migrate` stopped
+  at 0016. The two Go stores also disagreed: `internal/auth`
+  inserted the Phase 1 columns, `internal/email` the tranche
+  columns. V13: 0016 renames the Phase 1 table to
+  `auth_email_intent` (guarded on the `realm` column), the auth
+  store writes there, and new migration 0021 guards the table.
+  Fresh migrate now applies 21/21.
+- **Withdrawals PostgreSQL read fails — FIXED in V13.**
+  `TestPostgresWithdrawalRoundTrip` failed: `wdCols` in
+  `internal/withdrawals/postgres.go` selects 29 columns but
+  `scanWithdrawal` scanned only 23 — the 6 fee columns added by
+  migration 0015 were never read. Any PostgreSQL read of a
+  withdrawal failed the same way. V13: the scan reads all 29
+  columns, and the round-trip test asserts the fee fields.
 - **CI is not live.** The workflow file exists only on the local
   `v11-verification` branch; it was refused on push (403).
 - **PostgreSQL version note.** Local verification ran on
@@ -187,7 +206,7 @@ exact commands and outcomes):
 Frontend coverage is thinner than backend coverage: the web app
 has no frontend test files, only typecheck and build scripts.
 Backend tests total 144 Go test functions; with live PostgreSQL
-(V12) 143 pass and 1 fails (withdrawals, above).
+(V13) **144 pass** (V12: 143 pass, 1 failed on withdrawals).
 
 Internationalisation ships 9 locales — en, fa, zh-CN, ar, tr, ru,
 de, vi, ja — with 444 keys each. The strings are noted in the
@@ -225,14 +244,15 @@ is a new feature phase.
    jurisdiction, decide the KYC / AML approach and provider, and
    get the legal drafts reviewed and approved. This unblocks gate
    4 and the verification gap above.
-2. **Stand up real verification.** Fix the two PostgreSQL defects
-   found in V12 (migration 0002/0016 `email_outbox` conflict and
-   the withdrawals scan mismatch), get the CI workflow file pushed
-   by a route the GitHub App permits and confirm a run in the
-   Actions tab, and re-run the PostgreSQL integration tests
-   (preferably on PostgreSQL 17). `govulncheck` is clean (V11).
-   The current record is local verification on PostgreSQL 16
-   with 143/144 tests passing.
+2. **Stand up real verification.** The two PostgreSQL defects
+   found in V12 are fixed in V13 (migration 0002/0016
+   `email_outbox` conflict and the withdrawals scan mismatch).
+   Remaining: get the CI workflow file pushed by a route the
+   GitHub App permits and confirm a run in the Actions tab, and
+   re-run the PostgreSQL integration tests (preferably on
+   PostgreSQL 17). `govulncheck` is clean (V11, re-run clean in
+   V13). The current record is local verification on PostgreSQL
+   16 with 144/144 tests passing (V13).
 3. **Qualify custody on testnet.** Replace the contract double
    with a live Custodium sandbox / testnet integration, fund it,
    and produce reconciliation evidence for gate 3 and a funded
@@ -293,5 +313,5 @@ here as Phase 10 with its exit criteria before work on it starts.
 ---
 
 *Repository: https://github.com/zeroexlive/Velix — status in this
-document reflects main `7ee7af1` (merge PR #2, V11 verification),
-plus the V12 close-out work on branch `v12-closeout`, 8 Dec 2026.*
+document reflects main `abeeeae` (merge PR #3, V12 close-out),
+plus the V13 PostgreSQL fixes on branch `v13-postgres-fixes`, 8 Dec 2026.*

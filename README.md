@@ -83,6 +83,16 @@ recorded in `docs/verification.md`, not fixed yet. CI is not live:
 `.github/workflows/ci.yml` was refused on push (GitHub App 403)
 and is not in `main`.
 
+V13 (2026-12-08): both V12 PostgreSQL defects fixed (branch
+`v13-postgres-fixes`, not pushed yet). Fresh-database migrations
+now apply cleanly (21/21, then "no pending migrations"): migration
+0016 renames the Phase 1 `email_outbox` to `auth_email_intent`
+(new migration 0021 guards it), and the auth store writes there.
+Withdrawals PostgreSQL reads now scan all 29 columns including
+the 6 fee columns from migration 0015. Go tests pass 144/144
+with live PostgreSQL 16 (was 143/144 in V12). See
+`docs/verification.md`. CI is still not live.
+
 ## Run (local sandbox)
 ```sh
 go run ./cmd/api            # 127.0.0.1:8080, in-memory store (sandbox dev)
