@@ -326,6 +326,17 @@ func (s *Server) loginHandler(realm identity.Realm) http.HandlerFunc {
 			s.authError(w, r, err)
 			return
 		}
+		if realm == identity.RealmCustomer && s.coverage != nil {
+			blockedUser, _ := s.coverage.Blacklisted(r.Context(), "user", res.Account.UID)
+			blockedEmail, _ := s.coverage.Blacklisted(r.Context(), "email", res.Account.Email)
+			if blockedUser || blockedEmail {
+				_ = s.auth.Store.RevokeSession(r.Context(), res.Session.ID, time.Now().UTC())
+				s.account.RecordLoginEvent(r.Context(), res.Account.UID, string(realm),
+					false, "inactive", clientIP(r), r.UserAgent())
+				s.authError(w, r, auth.ErrAccountInactive)
+				return
+			}
+		}
 		s.account.RecordLoginEvent(r.Context(), res.Account.UID, string(realm),
 			true, "ok", clientIP(r), r.UserAgent())
 		s.setSessionCookies(w, realm, res)

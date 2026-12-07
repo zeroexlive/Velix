@@ -1,12 +1,12 @@
 # Velix
 
-Independent crypto-to-crypto spot exchange (in development, Phase 9
+Independent crypto-to-crypto spot exchange (in development, coverage tranche 1 after Phase 9
 DR/security/legal/pilot decision — NO-GO, all external gates BLOCKED). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
 Custodium as sole MPC custody provider, Ourbit for reference price/candles
 only. Sandbox/testnet only: no real funds, mainnet signing or public
 launch before independent security/legal review and written sign-off.
 
-Current state: Phase 9 complete locally (not pushed) — fail-closed config, nine-locale
+Current state: coverage tranche 1 complete locally (not pushed) — fail-closed config, nine-locale
 and 131-route registries, customer+staff auth (Argon2id, email-verification
 and reset tokens, TOTP MFA + recovery codes, hashed sessions, CSRF, rate
 limits, step-up, mandatory staff MFA), default-deny RBAC, PostgreSQL
@@ -49,7 +49,12 @@ launch-gate registry (8 external gates, all BLOCKED with zero external
 evidence; synthetic/tabletop/internal evidence can never satisfy them;
 maker-checker evidence API; pilot decision NO-GO; SBOM, synthetic
 restore drill, legal drafts and reviewer RFP prepared but unsent/
-unapproved). Email
+unapproved), and coverage tranche 1 (help/KB, incidents, manual
+blacklist, verification records-only with KYC undecided, sandbox-only
+internal transfers, account closure, quarantined attachments with
+malware scanning unavailable, journals/reports/monitoring/webhooks/
+custody-health/policies, SLA/profile; trader 36/40, admin 32/35,
+CS 16/16 concepts implemented — see `docs/coverage-tranche1.md`). Email
 delivery is honestly unavailable (outbox intent only). Readiness
 reports `trade_ready: false`; live Custodium/testnet funds were not
 used. See `AGENTS.md` for phase evidence/limitations,

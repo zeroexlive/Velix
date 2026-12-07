@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zeroexlive/Velix/internal/assets"
 	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/rbac"
@@ -476,6 +477,83 @@ func (s *Service) Subscriptions(ctx context.Context, followerUID string) ([]Copy
 	return list[CopySubscription](s, ctx, KindCopySubscription, followerUID, "")
 }
 
+func (s *Service) SubscriptionByID(ctx context.Context, followerUID, id string) (CopySubscription, error) {
+	sub, err := get[CopySubscription](s, ctx, KindCopySubscription, id)
+	if err != nil || sub.FollowerUID != followerUID {
+		return CopySubscription{}, ErrNotFound
+	}
+	return sub, nil
+}
+
+func (s *Service) DCAPlanByID(ctx context.Context, ownerUID, id string) (DCAPlan, error) {
+	plan, err := get[DCAPlan](s, ctx, KindDCAPlan, id)
+	if err != nil || plan.OwnerUID != ownerUID {
+		return DCAPlan{}, ErrNotFound
+	}
+	return plan, nil
+}
+
+// Valuation computes the loss-limit valuation described on CopyValuation.
+func (s *Service) Valuation(ctx context.Context, sub CopySubscription) (CopyValuation, error) {
+	m, err := s.trading.Market(sub.Symbol)
+	if err != nil {
+		return CopyValuation{}, err
+	}
+	balances, err := s.ledger.UserBalances(ctx, sub.AccountUID)
+	if err != nil {
+		return CopyValuation{}, err
+	}
+	quote, base := ledger.Zero(), ledger.Zero()
+	for _, b := range balances {
+		total := b.Available.Add(b.Hold)
+		switch b.AssetID {
+		case m.QuoteAsset:
+			quote = quote.Add(total)
+		case m.BaseAsset:
+			base = base.Add(total)
+		default:
+			if total.Sign() != 0 {
+				return CopyValuation{SubscriptionID: sub.ID, Method: "unavailable_unexpected_asset",
+					AllocationQuote: sub.AllocationQuote, LossLimitQuote: sub.LossLimitQuote}, nil
+			}
+		}
+	}
+	out := CopyValuation{SubscriptionID: sub.ID, Method: "local_last_trade_floor",
+		AllocationQuote: sub.AllocationQuote, LossLimitQuote: sub.LossLimitQuote}
+	value := quote
+	if base.Sign() > 0 {
+		last, ok, err := s.trading.LastTradeTicks(ctx, sub.Symbol)
+		if err != nil {
+			return CopyValuation{}, err
+		}
+		if !ok {
+			out.Method = "unavailable_no_local_last_trade"
+			return out, nil
+		}
+		out.LastTradeTicks = last
+		asset, _ := assets.Lookup(m.BaseAsset)
+		num := new(big.Int).Mul(base.Big(), big.NewInt(last))
+		num.Mul(num, bigOf(m.TickAtomic))
+		den := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(asset.Decimals)), nil)
+		baseValue, err := ledger.FromBig(new(big.Int).Quo(num, den))
+		if err != nil {
+			return CopyValuation{}, err
+		}
+		value = value.Add(baseValue)
+	}
+	loss := amountOf(sub.AllocationQuote).Sub(value)
+	out.ValueQuote = value.String()
+	out.LossQuote = loss.String()
+	out.Breached = amountOf(sub.LossLimitQuote).Sign() > 0 &&
+		loss.Cmp(amountOf(sub.LossLimitQuote)) >= 0
+	return out, nil
+}
+
+func bigOf(s string) *big.Int {
+	v, _ := new(big.Int).SetString(s, 10)
+	return v
+}
+
 func (s *Service) SetSubscriptionState(ctx context.Context, principal identity.Principal, id, state string) (CopySubscription, error) {
 	sub, err := get[CopySubscription](s, ctx, KindCopySubscription, id)
 	if err != nil {
@@ -658,6 +736,20 @@ func (s *Service) executeCopy(ctx context.Context, sub CopySubscription, tr trad
 	}
 	if m.Status != trading.MarketEnabledSandbox {
 		return skip("market_disabled")
+	}
+	if fresh, err := get[CopySubscription](s, ctx, KindCopySubscription, sub.ID); err == nil {
+		sub = fresh
+		if sub.State != "active" {
+			return skip("subscription_not_active")
+		}
+	}
+	if val, err := s.Valuation(ctx, sub); err == nil && val.Breached {
+		sub.State = "paused"
+		sub.PauseReason = "loss_limit"
+		sub.Version++
+		sub.UpdatedAt = s.now()
+		_ = s.put(ctx, KindCopySubscription, sub.ID, sub.FollowerUID, sub.State, sub)
+		return skip("loss_limit_auto_paused")
 	}
 	// Daily cap from today's executed copy quote.
 	execs, _ := list[CopyExecution](s, ctx, KindCopyExecution, sub.FollowerUID, "executed")

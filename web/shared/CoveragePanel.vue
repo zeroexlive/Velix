@@ -1,0 +1,312 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api, ApiFailure } from './api'
+
+// Coverage tranche 1 panel: dedicated detail views, help/KB, incidents,
+// blacklist, verification records, transfers, closure, attachments,
+// SLA/profile and admin journals/reports/monitoring/webhooks/custody/
+// policies. Honest empty/disabled states; KYC undecided and malware
+// scan unavailable are shown, never hidden.
+const props = defineProps<{ t: Record<string, string>; workspace: 'trader' | 'admin' | 'support' }>()
+
+const tabsByWorkspace: Record<string, { id: string; key: string }[]> = {
+  trader: [
+    { id: 'details', key: 'openOrders' },
+    { id: 'help', key: 'helpCenter' },
+    { id: 'transfers', key: 'transfers' },
+    { id: 'verification', key: 'verification' },
+    { id: 'closure', key: 'accountClosure' },
+    { id: 'attachments', key: 'attachments' },
+  ],
+  admin: [
+    { id: 'knowledge', key: 'knowledgeBase' },
+    { id: 'incidents', key: 'incidents' },
+    { id: 'blacklist', key: 'blacklist' },
+    { id: 'verification', key: 'verificationQueue' },
+    { id: 'journals', key: 'journals' },
+    { id: 'reports', key: 'reports' },
+    { id: 'monitoring', key: 'monitoring' },
+    { id: 'webhooks', key: 'webhooks' },
+    { id: 'custody', key: 'custodyHealth' },
+    { id: 'policies', key: 'policies' },
+  ],
+  support: [
+    { id: 'knowledge', key: 'knowledgeBase' },
+    { id: 'sla', key: 'sla' },
+    { id: 'profile', key: 'csProfile' },
+    { id: 'attachments', key: 'attachments' },
+  ],
+}
+const tabs = computed(() => tabsByWorkspace[props.workspace] ?? [])
+const tab = ref(tabs.value[0]?.id ?? 'details')
+const error = ref('')
+const notice = ref('')
+const data = ref<Record<string, unknown> | null>(null)
+const detail = ref<Record<string, unknown> | null>(null)
+const title = ref('')
+const body = ref('')
+const slug = ref('')
+const subject = ref('')
+const reason = ref('')
+const toUid = ref('')
+const amount = ref('')
+const asset = ref('USDT')
+const ticketId = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
+
+function fail(e: unknown) {
+  error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+}
+
+const endpoints: Record<string, string> = {
+  'trader:details': '/api/v1/account/open-orders',
+  'trader:help': '/api/v1/public/help',
+  'trader:transfers': '/api/v1/account/transfers',
+  'trader:verification': '/api/v1/account/verification',
+  'trader:closure': '/api/v1/account/closure',
+  'admin:knowledge': '/staff/v1/admin/content/knowledge',
+  'admin:incidents': '/staff/v1/admin/incidents',
+  'admin:blacklist': '/staff/v1/admin/blacklist',
+  'admin:verification': '/staff/v1/admin/verification-queue',
+  'admin:journals': '/staff/v1/admin/finance/journals',
+  'admin:reports': '/staff/v1/admin/reports?type=operations',
+  'admin:monitoring': '/staff/v1/admin/monitoring',
+  'admin:webhooks': '/staff/v1/admin/webhooks',
+  'admin:custody': '/staff/v1/admin/custody-health',
+  'admin:policies': '/staff/v1/admin/policies',
+  'support:knowledge': '/staff/v1/cs/knowledge',
+  'support:sla': '/staff/v1/cs/sla',
+  'support:profile': '/staff/v1/cs/profile',
+}
+
+async function load() {
+  error.value = ''
+  detail.value = null
+  const path = endpoints[`${props.workspace}:${tab.value}`]
+  if (!path) {
+    data.value = null
+    return
+  }
+  try {
+    data.value = await api<Record<string, unknown>>(path)
+  } catch (e) {
+    data.value = null
+    fail(e)
+  }
+}
+
+async function select(id: string) {
+  tab.value = id
+  await load()
+}
+
+async function showDetail(path: string) {
+  try {
+    detail.value = await api<Record<string, unknown>>(path)
+  } catch (e) {
+    fail(e)
+  }
+}
+
+const rows = computed<Record<string, unknown>[]>(() => {
+  if (!data.value) return []
+  for (const key of ['orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received']) {
+    const v = data.value[key]
+    if (Array.isArray(v)) return v as Record<string, unknown>[]
+  }
+  return []
+})
+
+function rowLabel(row: Record<string, unknown>): string {
+  return String(row.title ?? row.subject ?? row.id ?? row.symbol ?? JSON.stringify(row).slice(0, 80))
+}
+
+async function act(fn: () => Promise<void>) {
+  error.value = ''
+  notice.value = ''
+  try {
+    await fn()
+    notice.value = props.t.confirm ?? ''
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+const createKB = () =>
+  act(async () => {
+    const path = props.workspace === 'admin' ? '/staff/v1/admin/content/knowledge' : '/staff/v1/cs/knowledge'
+    await api(path, {
+      method: 'POST',
+      body: JSON.stringify({ title: title.value, body: body.value, locale: 'en', slug: slug.value, status: 'draft' }),
+    })
+    title.value = body.value = slug.value = ''
+  })
+
+const createIncident = () =>
+  act(async () => {
+    await api('/staff/v1/admin/incidents', {
+      method: 'POST',
+      body: JSON.stringify({ title: title.value, body: body.value, severity: 'minor' }),
+    })
+    title.value = body.value = ''
+  })
+
+const proposeBlacklist = () =>
+  act(async () => {
+    await api('/staff/v1/admin/blacklist', {
+      method: 'POST',
+      body: JSON.stringify({ subject_type: 'email', subject: subject.value, reason: reason.value }),
+    })
+    subject.value = reason.value = ''
+  })
+
+const createTransfer = () =>
+  act(async () => {
+    await api('/api/v1/account/transfers', {
+      method: 'POST',
+      body: JSON.stringify({
+        to_uid: toUid.value,
+        asset_id: asset.value,
+        amount: amount.value,
+        idempotency_key: `ui-${Date.now()}`,
+      }),
+    })
+    amount.value = ''
+  })
+
+const closeAccount = () =>
+  act(async () => {
+    detail.value = await api<Record<string, unknown>>('/api/v1/account/closure', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: 'CLOSE' }),
+    })
+  })
+
+async function uploadAttachment() {
+  const file = fileInput.value?.files?.[0]
+  if (!file || !ticketId.value) return
+  error.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const staff = props.workspace === 'support'
+    const csrfName = staff ? 'velix_staff_csrf' : 'velix_csrf'
+    const csrf = document.cookie
+      .split(';')
+      .map((p) => p.trim())
+      .find((p) => p.startsWith(`${csrfName}=`))
+      ?.slice(csrfName.length + 1)
+    const path = staff
+      ? `/staff/v1/cs/tickets/${ticketId.value}/attachments`
+      : `/api/v1/support/tickets/${ticketId.value}/attachments`
+    const res = await fetch(path, {
+      method: 'POST',
+      body: form,
+      credentials: 'same-origin',
+      headers: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
+    })
+    detail.value = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    if (!res.ok) throw new Error(String(detail.value.code ?? res.status))
+    notice.value = props.t.malwareScanUnavailable ?? ''
+  } catch (e) {
+    fail(e)
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="mb-10 rounded-[24px] border border-line bg-white p-5" data-testid="coverage-panel">
+    <h2 class="text-lg font-bold">{{ props.t.coverage }}</h2>
+    <nav class="mt-3 flex flex-wrap gap-2" :aria-label="props.t.coverage">
+      <button
+        v-for="item in tabs"
+        :key="item.id"
+        class="rounded-full border border-line px-3 py-1 text-sm"
+        :class="tab === item.id ? 'bg-accent font-semibold' : ''"
+        @click="select(item.id)"
+      >
+        {{ props.t[item.key] ?? item.id }}
+      </button>
+      <button class="rounded-full border border-line px-3 py-1 text-sm" @click="load">
+        {{ props.t.refresh }}
+      </button>
+    </nav>
+    <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
+    <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
+    <p v-if="tab === 'verification'" class="mt-3 text-sm text-subdued">{{ props.t.kycUndecided }}</p>
+    <p v-if="tab === 'attachments'" class="mt-3 text-sm text-subdued">{{ props.t.malwareScanUnavailable }}</p>
+
+    <div class="mt-4 grid gap-4 text-sm md:grid-cols-2">
+      <div>
+        <ul class="space-y-2">
+          <li v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <button
+              v-if="props.workspace === 'trader' && tab === 'details' && row.id"
+              class="text-start underline"
+              @click="showDetail(`/api/v1/orders/${row.id}?symbol=${row.symbol ?? ''}`)"
+            >
+              {{ rowLabel(row) }} · {{ row.status ?? '' }}
+            </button>
+            <span v-else>{{ rowLabel(row) }} · {{ row.status ?? '' }}</span>
+          </li>
+        </ul>
+        <p v-if="rows.length === 0 && !data" class="text-subdued">{{ props.t.signInRequired }}</p>
+        <p v-else-if="rows.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+
+        <div v-if="props.workspace === 'trader' && tab === 'details'" class="mt-4 flex flex-wrap gap-2">
+          <button class="rounded-full border border-line px-3 py-1" @click="showDetail('/api/v1/copy/leader-dashboard')">
+            {{ props.t.leadDashboard }}
+          </button>
+          <button class="rounded-full border border-line px-3 py-1" @click="showDetail('/api/v1/account/history/deposits?limit=1')">
+            {{ props.t.depositDetail }}
+          </button>
+          <button class="rounded-full border border-line px-3 py-1" @click="showDetail('/api/v1/account/history/withdrawals?limit=1')">
+            {{ props.t.withdrawalDetail }}
+          </button>
+        </div>
+
+        <div v-if="tab === 'knowledge'" class="mt-4 space-y-2">
+          <input v-model="title" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.subject" />
+          <input v-model="slug" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="slug" />
+          <textarea v-model="body" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
+          <button class="rounded-full border border-line px-3 py-1" @click="createKB">{{ props.t.knowledgeBase }}</button>
+        </div>
+        <div v-if="tab === 'incidents'" class="mt-4 space-y-2">
+          <input v-model="title" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.subject" />
+          <textarea v-model="body" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
+          <button class="rounded-full border border-line px-3 py-1" @click="createIncident">{{ props.t.incidents }}</button>
+        </div>
+        <div v-if="tab === 'blacklist'" class="mt-4 space-y-2">
+          <input v-model="subject" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.email" />
+          <input v-model="reason" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
+          <button class="rounded-full border border-line px-3 py-1" @click="proposeBlacklist">{{ props.t.blacklist }}</button>
+        </div>
+        <div v-if="tab === 'transfers'" class="mt-4 space-y-2">
+          <input v-model="toUid" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="to_uid" />
+          <input v-model="asset" class="w-full rounded-[11px] border border-line px-2 py-1" aria-label="asset" />
+          <input v-model="amount" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.amount" />
+          <button class="rounded-full border border-line px-3 py-1" @click="createTransfer">{{ props.t.transfers }}</button>
+        </div>
+        <div v-if="tab === 'closure'" class="mt-4">
+          <button class="rounded-full border border-line px-3 py-1" @click="closeAccount">
+            {{ props.t.accountClosure }}
+          </button>
+        </div>
+        <div v-if="tab === 'attachments'" class="mt-4 space-y-2">
+          <input v-model="ticketId" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="ticket_id" />
+          <input ref="fileInput" type="file" class="w-full text-sm" />
+          <button class="rounded-full border border-line px-3 py-1" @click="uploadAttachment">
+            {{ props.t.attachments }}
+          </button>
+        </div>
+      </div>
+      <div>
+        <pre v-if="detail" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(detail, null, 2) }}</pre>
+        <pre v-else-if="data" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data, null, 2) }}</pre>
+      </div>
+    </div>
+  </section>
+</template>

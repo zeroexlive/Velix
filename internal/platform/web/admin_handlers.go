@@ -334,7 +334,7 @@ func (s *Server) handleAdminMarketHalt(halt bool) http.HandlerFunc {
 			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "reason required")
 			return
 		}
-		m, err := s.trading.SetHalted(r.PathValue("symbol"), halt)
+		m, err := s.trading.SetHalted(r.Context(), r.PathValue("symbol"), halt)
 		if err != nil {
 			s.tradingError(w, r, err)
 			return

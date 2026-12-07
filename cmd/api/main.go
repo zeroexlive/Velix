@@ -14,6 +14,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/account"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
+	"github.com/zeroexlive/Velix/internal/coverage"
 	"github.com/zeroexlive/Velix/internal/custody"
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/launchgate"
@@ -42,6 +43,7 @@ func main() {
 	var supStore support.Store
 	var stratStore strategy.Store
 	var gateStore launchgate.Store
+	var covStore coverage.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -61,6 +63,7 @@ func main() {
 		supStore = support.NewPostgresStore(store.Pool)
 		stratStore = strategy.NewPostgresStore(store.Pool)
 		gateStore = launchgate.NewPostgresStore(store.Pool)
+		covStore = coverage.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -74,6 +77,7 @@ func main() {
 		supStore = support.NewMemoryStore()
 		stratStore = strategy.NewMemoryStore()
 		gateStore = launchgate.NewMemoryStore()
+		covStore = coverage.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -98,12 +102,15 @@ func main() {
 
 	// Phase 8: copy/DCA/MM gated workstreams, disabled unless
 	// VELIX_STRATEGIES=true in sandbox.
+	if err := trd.LoadHalts(context.Background()); err != nil {
+		log.Warn("market halt load failed", "error", err.Error())
+	}
 	strat := strategy.NewService(stratStore, trd, led, cfg.StrategiesEnabled)
 	// Phase 9: launch gates start BLOCKED with zero external evidence;
 	// production stays refused in config regardless of evidence records.
-	webSrv := web.NewWithLaunchGate(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+	webSrv := web.NewWithCoverage(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
 		account.NewService(acctStore), support.NewService(supStore), strat,
-		launchgate.NewService(gateStore))
+		launchgate.NewService(gateStore), coverage.NewService(covStore))
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),

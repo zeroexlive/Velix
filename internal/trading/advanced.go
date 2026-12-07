@@ -114,7 +114,7 @@ func (s *Service) cancelSibling(ctx context.Context, st *engineState, o *Order, 
 // trigger (orders stay pending). Post-only/FOK conditions are re-checked
 // at trigger time; failure cancels the order and releases its hold.
 func (s *Service) processTriggers(ctx context.Context, m Market, st *engineState, now time.Time) error {
-	if s.marketStatus(m.Symbol) == MarketHalted {
+	if st.Halted || s.Halted[m.Symbol] {
 		return nil
 	}
 	for {

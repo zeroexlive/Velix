@@ -45,6 +45,8 @@ type Store interface {
 	// ListJournals returns journals touching the given user owner's
 	// accounts, newest first, with all lines (service filters to own).
 	ListJournals(ctx context.Context, ownerUID string, limit int) ([]Journal, error)
+	ListAllJournals(ctx context.Context, operation string, limit int) ([]Journal, error)
+	ListInbox(ctx context.Context, limit int) ([]InboxRecord, error)
 	OutboxPending(ctx context.Context, limit int) ([]OutboxEvent, error)
 	MarkOutboxPublished(ctx context.Context, id string, now time.Time) error
 }

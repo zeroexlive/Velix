@@ -121,6 +121,7 @@ func commandHash(cmd Command) string {
 		Order   *Order
 		OrderID string
 		Owner   string
-	}{cmd.Kind, cmd.Order, cmd.OrderID, cmd.OwnerUID})
+		Halted  *bool
+	}{cmd.Kind, cmd.Order, cmd.OrderID, cmd.OwnerUID, cmd.Halted})
 	return checksum(string(raw))
 }

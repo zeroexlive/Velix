@@ -189,3 +189,18 @@ func (s *MemoryStore) ListAllDeposits(_ context.Context, limit int) ([]Deposit, 
 	}
 	return out, nil
 }
+
+func (s *MemoryStore) ListCustodyEvents(_ context.Context, limit int) ([]CustodyEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]CustodyEvent, 0, len(s.events))
+	for _, e := range s.events {
+		e.Body = nil
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}

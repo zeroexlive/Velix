@@ -13,6 +13,7 @@ import (
 // snapshot payload; the book is derived from resting orders.
 type engineState struct {
 	Symbol      string            `json:"symbol"`
+	Halted      bool              `json:"halted,omitempty"`
 	Seq         int64             `json:"seq"`
 	Orders      map[string]*Order `json:"orders"`
 	OrderIDs    []string          `json:"order_ids"`

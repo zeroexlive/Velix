@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -124,6 +125,62 @@ func (s *MemoryStore) ListJournals(_ context.Context, ownerUID string, limit int
 		}
 		return out[i].ID > out[k].ID
 	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) ListAllJournals(_ context.Context, operation string, limit int) ([]Journal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	out := []Journal{}
+	for _, j := range s.state.journals {
+		if operation == "" || j.Operation == operation {
+			out = append(out, j)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		if !out[i].CreatedAt.Equal(out[k].CreatedAt) {
+			return out[i].CreatedAt.After(out[k].CreatedAt)
+		}
+		return out[i].ID > out[k].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) ListInbox(_ context.Context, limit int) ([]InboxRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	out := []InboxRecord{}
+	for key, rec := range s.state.inbox {
+		provider, eventID := key, ""
+		for i := 0; i < len(key); i++ {
+			if key[i] == 0 {
+				provider, eventID = key[:i], key[i+1:]
+				break
+			}
+		}
+		out = append(out, InboxRecord{Provider: provider, EventID: eventID, BodyHash: rec.hash, Status: rec.status})
+	}
+	for _, q := range s.state.quarantine {
+		parts := strings.Split(q, "\x00")
+		rec := InboxRecord{Status: "quarantined"}
+		if len(parts) == 3 {
+			rec.Provider, rec.EventID, rec.BodyHash = parts[0], parts[1], parts[2]
+		}
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].Provider+out[i].EventID < out[k].Provider+out[k].EventID })
 	if len(out) > limit {
 		out = out[:limit]
 	}

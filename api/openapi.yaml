@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 9)
-  version: 1.0.0-sandbox
+  title: Velix API (Coverage tranche 1)
+  version: 1.1.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -14,7 +14,7 @@ info:
     notes never customer-visible, announcements; CS denied financial
     mutations; Phase 8 advanced orders triggered by local last trade
     only, MM controls, gated copy/DCA disabled by default, SDK/ops
-    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused); readiness trade_ready=false). Errors use
+    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -115,12 +115,12 @@ paths:
   /api/v1/public/markets/{symbol}/candles:
     get: { summary: UTC candles from local fills only, responses: { '200': { description: Candles } } }
   /api/v1/public/markets/{symbol}/reference:
-    get: { summary: Ourbit external reference price (503 unless enabled; ?candles=1 adds 1m reference candles), responses: { '200': { description: Reference }, '503': { description: Reference unavailable } } }
+    get: { summary: 'Ourbit external reference price (503 unless enabled; candles=1 adds 1m reference candles)', responses: { '200': { description: Reference }, '503': { description: Reference unavailable } } }
   /api/v1/public/markets/{symbol}/stream:
     get: { summary: SSE depth snapshot + updates (after_seq gap recovery, once=1 polling), responses: { '200': { description: text/event-stream } } }
   /api/v1/orders:
     post: { summary: Place own order incl advanced trigger_price/trailing_bps/oco_group/display_quantity/expires_at (local last-trade triggers only), responses: { '201': { description: Order }, '200': { description: Replayed order }, '403': { description: Unverified/forbidden }, '409': { description: Market disabled/halted or idempotency clash }, '422': { description: Insufficient funds } } }
-    get: { summary: List own orders (?symbol=), responses: { '200': { description: Orders } } }
+    get: { summary: 'List own orders (?symbol=)', responses: { '200': { description: Orders } } }
   /api/v1/orders/{id}:
     get: { summary: Own order detail, responses: { '200': { description: Order }, '404': { description: Not found } } }
   /api/v1/orders/{id}/cancel:
@@ -128,7 +128,7 @@ paths:
   /api/v1/orders/{id}/replace:
     post: { summary: Replace = cancel + new order (priority resets), responses: { '201': { description: New order } } }
   /api/v1/trades:
-    get: { summary: Own trades/fills (?symbol=), responses: { '200': { description: Trades } } }
+    get: { summary: 'Own trades/fills (?symbol=)', responses: { '200': { description: Trades } } }
   /staff/v1/admin/markets/{symbol}/orders:
     get: { summary: Staff market orders read (finance.read or market.list; CS denied), responses: { '200': { description: Orders }, '403': { description: Forbidden } } }
   /api/v1/wallet/withdrawal-quote:
@@ -146,7 +146,7 @@ paths:
   /api/v1/wallet/address-book/{id}:
     delete: { summary: Remove own address-book entry (step-up), responses: { '200': { description: Deleted } } }
   /staff/v1/admin/finance/withdrawals:
-    get: { summary: Staff withdrawals list/queue (?status=, finance.read; CS denied), responses: { '200': { description: Withdrawals }, '403': { description: Forbidden } } }
+    get: { summary: 'Staff withdrawals list/queue (?status=, finance.read; CS denied)', responses: { '200': { description: Withdrawals }, '403': { description: Forbidden } } }
   /staff/v1/admin/finance/withdrawals/{id}:
     get: { summary: Staff withdrawal detail + audit trail (finance.read), responses: { '200': { description: Withdrawal + audit } } }
   /staff/v1/admin/finance/withdrawals/{id}/review:
@@ -369,3 +369,87 @@ paths:
     post: { summary: Submit gate evidence, maker-checker, step-up (launchgate.evidence.propose); synthetic/tabletop/internal never satisfies an external gate, responses: { '201': { description: Evidence } } }
   /staff/v1/admin/launch-gates/evidence/{id}/review:
     post: { summary: Review gate evidence, maker cannot review own, step-up (launchgate.evidence.approve), responses: { '200': { description: Evidence } } }
+  /api/v1/public/help:
+    get: { summary: Published knowledge-base articles, locale fallback marked, responses: { '200': { description: Articles } } }
+  /api/v1/public/help/{id}:
+    get: { summary: Published article by id or slug, responses: { '200': { description: Article }, '404': { description: Not published } } }
+  /api/v1/public/incidents:
+    get: { summary: Public incidents, gates blocked, trade_ready false, responses: { '200': { description: Incidents } } }
+  /api/v1/public/coverage:
+    get: { summary: Route-coverage counts from registry evidence with remaining reasons, responses: { '200': { description: Coverage } } }
+  /api/v1/account/open-orders:
+    get: { summary: Own resting and pending-trigger orders, responses: { '200': { description: Orders } } }
+  /api/v1/copy/subscriptions/{id}:
+    get: { summary: Own copy subscription detail with local valuation, responses: { '200': { description: Subscription + valuation + executions } } }
+  /api/v1/copy/leader-dashboard:
+    get: { summary: Own leader dashboard, actual fills only, responses: { '200': { description: Leader + stats } } }
+  /api/v1/dca/plans/{id}:
+    get: { summary: Own DCA plan detail with runs, responses: { '200': { description: Plan + runs } } }
+  /api/v1/account/verification:
+    get: { summary: Own verification status, KYC undecided, records only, responses: { '200': { description: Verification } } }
+  /api/v1/account/verification/cases:
+    post: { summary: Record verification case metadata only, no identity approval, responses: { '201': { description: Case } } }
+  /api/v1/account/transfers:
+    get: { summary: Own internal transfers, responses: { '200': { description: Sent + received } } }
+    post: { summary: Sandbox-only internal transfer by UID, step-up, exact ledger, responses: { '201': { description: Transfer }, '409': { description: Disabled or non-sandbox }, '422': { description: Insufficient funds } } }
+  /api/v1/account/closure:
+    get: { summary: Closure eligibility and blockers, responses: { '200': { description: Eligibility } } }
+    post: { summary: Close account when eligible, step-up, confirm CLOSE, records retained, responses: { '200': { description: Closed }, '409': { description: Blocked } } }
+  /api/v1/support/tickets/{id}/attachments:
+    get: { summary: Own ticket attachment metadata, malware_scan unavailable, responses: { '200': { description: Attachments } } }
+    post: { summary: Upload attachment (multipart file), quarantined, responses: { '201': { description: Attachment } } }
+  /api/v1/support/attachments/{id}/download:
+    get: { summary: Download refused while malware scanning unavailable, responses: { '409': { description: Quarantined } } }
+  /staff/v1/cs/knowledge:
+    get: { summary: CS knowledge base (support.knowledge.read), responses: { '200': { description: Articles } } }
+    post: { summary: Create article (support.knowledge.manage, cs_lead), responses: { '201': { description: Article } } }
+  /staff/v1/cs/knowledge/{id}/status:
+    post: { summary: Article status (support.knowledge.manage), responses: { '200': { description: Article } } }
+  /staff/v1/cs/sla:
+    get: { summary: SLA policies and breaches from real tickets, responses: { '200': { description: SLA } } }
+  /staff/v1/cs/sla/policies:
+    post: { summary: Create SLA policy (support.sla.manage, step-up), responses: { '201': { description: Policy } } }
+  /staff/v1/cs/profile:
+    get: { summary: CS profile and active sessions, responses: { '200': { description: Profile } } }
+    patch: { summary: Update CS locale, responses: { '200': { description: Profile } } }
+  /staff/v1/cs/tickets/{id}/attachments:
+    get: { summary: Ticket attachment metadata (support.case.read), responses: { '200': { description: Attachments } } }
+    post: { summary: Upload quarantined attachment, responses: { '201': { description: Attachment } } }
+  /staff/v1/cs/attachments/{id}/download:
+    get: { summary: Download refused while quarantined, responses: { '409': { description: Quarantined } } }
+  /staff/v1/admin/content/knowledge:
+    get: { summary: Admin knowledge base (content.manage), responses: { '200': { description: Articles } } }
+    post: { summary: Create article (content.manage), responses: { '201': { description: Article } } }
+  /staff/v1/admin/content/knowledge/{id}/status:
+    post: { summary: Article status (content.manage), responses: { '200': { description: Article } } }
+  /staff/v1/admin/incidents:
+    get: { summary: Incidents (admin.incident.manage), responses: { '200': { description: Incidents } } }
+    post: { summary: Create incident (admin.incident.manage), responses: { '201': { description: Incident } } }
+  /staff/v1/admin/incidents/{id}/status:
+    post: { summary: Incident status, responses: { '200': { description: Incident } } }
+  /staff/v1/admin/blacklist:
+    get: { summary: Manual blacklist (admin.blacklist.propose), responses: { '200': { description: Entries } } }
+    post: { summary: Propose blacklist entry, maker-checker, step-up, responses: { '201': { description: Entry } } }
+  /staff/v1/admin/blacklist/{id}/review:
+    post: { summary: Review blacklist entry (admin.blacklist.approve, step-up), responses: { '200': { description: Entry } } }
+  /staff/v1/admin/blacklist/{id}/revoke:
+    post: { summary: Revoke active entry (admin.blacklist.approve, step-up), responses: { '200': { description: Entry } } }
+  /staff/v1/admin/verification-queue:
+    get: { summary: Verification records queue, KYC undecided (admin.verification.read), responses: { '200': { description: Queue } } }
+  /staff/v1/admin/verification-queue/{id}/status:
+    post: { summary: Case status only, never KYC approval (admin.verification.review, step-up), responses: { '200': { description: Case } } }
+  /staff/v1/admin/finance/journals:
+    get: { summary: Ledger journals browser (finance.read), responses: { '200': { description: Journals } } }
+  /staff/v1/admin/reports:
+    get: { summary: Report builder operations/trial_balance/reconciliation/journals JSON or CSV (finance.read), responses: { '200': { description: Report } } }
+  /staff/v1/admin/monitoring:
+    get: { summary: Monitoring dashboard, no pager (admin.monitoring.read), responses: { '200': { description: Monitoring } } }
+  /staff/v1/admin/webhooks:
+    get: { summary: Webhook inbox metadata, bodies never exposed (admin.webhooks.read), responses: { '200': { description: Events } } }
+  /staff/v1/admin/custody-health:
+    get: { summary: Custodium health, unknown never green (admin.custody.read), responses: { '200': { description: Health } } }
+  /staff/v1/admin/policies:
+    get: { summary: Risk policies and effective values (policy.propose), responses: { '200': { description: Policies } } }
+    post: { summary: Propose enforceable policy, maker-checker, step-up (policy.propose), responses: { '201': { description: Policy } } }
+  /staff/v1/admin/policies/{id}/review:
+    post: { summary: Review policy (policy.approve, step-up), responses: { '200': { description: Policy } } }

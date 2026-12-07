@@ -144,6 +144,63 @@ func (s *PostgresStore) ListJournals(ctx context.Context, ownerUID string, limit
 	return out, nil
 }
 
+func (s *PostgresStore) ListAllJournals(ctx context.Context, operation string, limit int) ([]Journal, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM journals
+		WHERE ($1='' OR operation=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, operation, limit)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Journal, 0, len(ids))
+	for _, id := range ids {
+		j, err := journalByID(ctx, s.Pool, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+func (s *PostgresStore) ListInbox(ctx context.Context, limit int) ([]InboxRecord, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT provider, event_id, body_hash, status, created_at FROM (
+		SELECT provider, event_id, body_hash, status, created_at FROM inbox_events
+		UNION ALL
+		SELECT provider, event_id, body_hash, 'quarantined', created_at FROM inbox_quarantine
+	) inbox ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []InboxRecord{}
+	for rows.Next() {
+		var rec InboxRecord
+		if err := rows.Scan(&rec.Provider, &rec.EventID, &rec.BodyHash, &rec.Status, &rec.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
 func (s *PostgresStore) OutboxPending(ctx context.Context, limit int) ([]OutboxEvent, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100

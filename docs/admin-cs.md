@@ -64,28 +64,24 @@ content, and Phase 8 market-maker, admin-copy, admin-dca,
 admin-strategy-runs (strategy overview/leaders/subscriptions/plans/
 runs, MM programmes + kill switch, strategy halt/resume; granular
 strategy.manage / strategy.halt / marketmaker.manage permissions).
-Partial 8 — verification-queue (status view only, no
-KYC flow), gas (read-only unknown status), journals (journal lookup
-API, no browser UI), reports (reconciliation/finance reads, no report
-builder), policies (risk-limits read, no policy editor), monitoring
-(readyz/metrics, no dashboard), webhooks (inbox exists, no admin UI),
-custody-health (readiness component only). Pending 3 — blacklist,
-incidents, admin-growth.
+Tranche 1 added journals browser, report builder, monitoring
+dashboard, webhook inbox UI, custody-health dashboard, manual
+blacklist, incidents and enforceable maker-checker policies.
 
-CS (16 concepts): implemented 13 — cs-login, cs-overview, lookup,
-cs-user, cs-deposit, cs-withdrawal, cs-order, cs-queue, cs-ticket,
-cs-new, escalations, macros, cs-strategy (Phase 8 redacted counts-only
-read; CS still denied every strategy/financial mutation). Partial 2 —
-sla (counts/avg first-reply, no SLA policy engine), cs-profile (staff
-me/sessions only). Pending 1 — knowledge (announcements are admin
-content, no KB).
+CS (16 concepts): implemented 16 after tranche 1 — cs-login,
+cs-overview, lookup, cs-user, cs-deposit, cs-withdrawal, cs-order,
+cs-queue, cs-ticket, cs-new, escalations, macros, cs-strategy
+(redacted counts-only read), knowledge, sla, cs-profile.
 
-Trader coverage after Phase 8: 26/40 implemented, 8 partial,
-6 pending (see docs/trader.md).
+Coverage after tranche 1 (see `docs/coverage-tranche1.md`):
+admin 32/35 implemented, 2 partial (verification-queue records-only
+KYC undecided, gas unknown without deployed custody), 1 pending
+(admin-growth, growth/legal decision); CS 16/16 implemented
+(knowledge, sla, cs-profile added; CS still denied every
+admin/financial mutation); trader 36/40, 1 partial, 3 pending.
 
 ## Next
 
-Phase 9: DR/security/legal/pilot decision. External gates (independent
-security review, legal/compliance, funded testnet qualification, real
-restore drill, written sign-off) must not be simulated. Production
-gate unchanged.
+External gates only: independent review/pentest, legal/KYC-AML
+decision, funded testnet, real DR drill, key ceremony, written
+sign-off. Production gate unchanged, pilot NO-GO.

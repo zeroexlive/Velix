@@ -21,6 +21,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/account"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
+	"github.com/zeroexlive/Velix/internal/coverage"
 	"github.com/zeroexlive/Velix/internal/custody"
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/i18n"
@@ -47,6 +48,7 @@ type Server struct {
 	support           *support.Service
 	strategy          *strategy.Service
 	launchgate        *launchgate.Service
+	coverage          *coverage.Service
 	mmOrderLimiter    *auth.Limiter
 	wsMu              sync.Mutex
 	wsClients         map[*wsClient]bool
@@ -80,6 +82,15 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 	}
 	return NewWithTrading(cfg, log, svc, storeKind, led, dep,
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
+}
+
+// NewWithCoverage is the coverage-tranche constructor.
+func NewWithCoverage(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service, sup *support.Service, strat *strategy.Service, gates *launchgate.Service, cov *coverage.Service) *Server {
+	s := NewWithLaunchGate(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct, sup, strat, gates)
+	if cov != nil {
+		s.coverage = cov
+	}
+	return s
 }
 
 // NewWithLaunchGate is the full Phase 9 constructor.
@@ -138,6 +149,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		support:           support.NewService(support.NewMemoryStore()),
 		strategy:          strategy.NewService(strategy.NewMemoryStore(), trd, led, cfg.StrategiesEnabled),
 		launchgate:        launchgate.NewService(launchgate.NewMemoryStore()),
+		coverage:          coverage.NewService(coverage.NewMemoryStore()),
 		mmOrderLimiter:    auth.NewLimiter(600, time.Minute, nil),
 		wsClients:         map[*wsClient]bool{},
 		orderLimiter:      auth.NewLimiter(60, time.Minute, nil),
@@ -158,6 +170,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerSupportRoutes()
 	s.registerStrategyRoutes()
 	s.registerLaunchGateRoutes()
+	s.registerCoverageRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
@@ -354,7 +367,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"notifications": "in_app", "support": "tickets",
 			"admin": "console", "strategies": strategiesState,
 			"advanced_orders": "sandbox", "sdk": "in_repo",
-			"launch_gates": "blocked", "pilot_decision": "no_go",
+			"launch_gates": "blocked", "pilot_decision": "no_go", "coverage": "sandbox_records",
 		},
 	})
 }

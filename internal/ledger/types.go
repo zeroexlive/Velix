@@ -257,3 +257,12 @@ type ReconciliationRow struct {
 	ExternalDiff        *Amount `json:"external_diff_atomic,omitempty"`
 	Status              string  `json:"status"` // ok | mismatch | unknown (fail-closed)
 }
+
+// InboxRecord is the admin webhook-inbox read model (body never exposed).
+type InboxRecord struct {
+	Provider  string    `json:"provider"`
+	EventID   string    `json:"event_id"`
+	BodyHash  string    `json:"body_hash"`
+	Status    string    `json:"status"` // accepted | quarantined
+	CreatedAt time.Time `json:"created_at,omitempty"`
+}

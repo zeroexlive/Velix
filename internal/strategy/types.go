@@ -125,9 +125,25 @@ type CopySubscription struct {
 	LossLimitQuote  string    `json:"loss_limit_quote_atomic"`
 	SlippageBps     int64     `json:"slippage_bps"`
 	ConsentVersion  string    `json:"consent_version"`
+	PauseReason     string    `json:"pause_reason,omitempty"`
 	Version         int64     `json:"version"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// CopyValuation values an isolated copy subaccount from local data only:
+// quote available+hold plus base available+hold at the LOCAL last trade
+// (floor). No local last trade with base held = unavailable, never a
+// reference-price estimate. Loss = allocation - value.
+type CopyValuation struct {
+	SubscriptionID  string `json:"subscription_id"`
+	Method          string `json:"method"` // local_last_trade_floor | unavailable_no_local_last_trade
+	AllocationQuote string `json:"allocation_quote_atomic"`
+	ValueQuote      string `json:"value_quote_atomic,omitempty"`
+	LossQuote       string `json:"loss_quote_atomic,omitempty"`
+	LossLimitQuote  string `json:"loss_limit_quote_atomic"`
+	LastTradeTicks  int64  `json:"last_trade_ticks,omitempty"`
+	Breached        bool   `json:"loss_limit_breached"`
 }
 
 type CopyExecution struct {

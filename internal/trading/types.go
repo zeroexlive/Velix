@@ -323,10 +323,11 @@ type Event struct {
 type Command struct {
 	Symbol    string    `json:"symbol"`
 	Seq       int64     `json:"seq"`
-	Kind      string    `json:"kind"` // place | cancel
+	Kind      string    `json:"kind"` // place | cancel | cancel_all | halt
 	Order     *Order    `json:"order,omitempty"`
 	OrderID   string    `json:"order_id,omitempty"`
 	OwnerUID  string    `json:"owner_uid,omitempty"`
+	Halted    *bool     `json:"halted,omitempty"`
 	Hash      string    `json:"hash"`
 	CreatedAt time.Time `json:"created_at"`
 }

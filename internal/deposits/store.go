@@ -24,5 +24,6 @@ type Store interface {
 
 	InsertCustodyEvent(ctx context.Context, e CustodyEvent) error
 	PendingCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)
+	ListCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)
 	UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error
 }

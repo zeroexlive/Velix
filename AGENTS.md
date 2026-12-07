@@ -560,3 +560,67 @@ External gates only (see docs/phase9-launch-gates.md): independent
 review/pentest, legal/KYC-AML decision, funded testnet, real DR drill,
 key ceremony, written sign-off. Push of Phase 9 awaits Lucas
 (`trade.webp` + `ci.yml` remain local-only).
+
+Update: Phase 9 was pushed 2026-12-07 as 22 text files to remote `main`
+`fc458eb5` (`trade.webp` + `ci.yml` remain local-only).
+
+## Coverage tranche 1 — 2026-12-07 (local only, not pushed)
+
+Delivered: route-coverage closure (see `docs/coverage-tranche1.md`;
+counts also at `GET /api/v1/public/coverage`). Trader 26/40+8 partial
++6 pending → 36/1/3 (open-orders, order/deposit/withdrawal detail,
+copy-detail, lead-dashboard, dca-detail, help/KB, sandbox-only
+internal transfers, account closure; verification partial
+records-only KYC undecided; reserve-inclusion/referral/rewards
+pending external/legal). Admin 24/35+8+3 → 32/2/1 (journals,
+reports builder, monitoring, webhooks, custody-health, manual
+blacklist maker-checker enforced at login/withdrawal/transfer/
+closure, incidents, enforceable maker-checker policies;
+verification-queue + gas partial, admin-growth pending). CS
+13/16+2+1 → 16/0/0 (knowledge, SLA policies/breaches, cs-profile;
+CS still denied every admin/financial mutation). Ticket attachments
+quarantined (malware scanning unavailable, download refused).
+`internal/coverage` records + migration `0011_coverage.sql` (no
+seeded content) + PG/memory stores; Coverage panel in trader/admin/
+support shells; 25 new strings x 9 locales (unreviewed); OpenAPI
+v1.1.0-sandbox (also fixed pre-existing invalid `?` flow summaries).
+Recorded gaps closed: copy loss-limit valuation (local last trade
+only, floor; breach auto-pauses with durable skip) and durable
+market halt/resume commands replayed across restart.
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages incl. sdk);
+  `go test -race ./internal/trading/ ./internal/strategy/
+  ./internal/coverage/ ./internal/platform/web/` pass.
+- New tests: coverage records/maker-checker/quarantine, halt replay
+  across restart, copy valuation auto-pause, HTTP deny matrix (CS
+  denied admin/financial coverage surfaces, KB/SLA lead-only,
+  blacklist/policy maker-checker, attachment quarantine 409,
+  verification records-only, transfer validation, closure revokes
+  login, public help/incidents/coverage).
+- Frontend `npm run build` passes; TypeScript SDK `tsc --noEmit`
+  passes; OpenAPI YAML parses (201 paths).
+- Built API smoke: readyz launch_gates=blocked pilot_decision=no_go
+  trade_ready=false matching/strategies/withdrawals disabled;
+  public coverage/help/incidents honest empty/counts; anon
+  open-orders 401; production refused exit 2.
+- Screenshots via vanilla Chrome Headless Shell outside repo in
+  `~/workspace/your_files/velix-coverage1/` (trader/admin/support
+  1440, trader mobile 390), visually inspected: Coverage panels with
+  new tabs, honest sign-in-required states. No fake data.
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG coverage/ledger/
+  deposits stores compile-reviewed). GitHub CI not run.
+- Authenticated coverage panels verified by API tests, not
+  screenshot (screenshot session unauthenticated).
+- KYC undecided (verification records only), malware scanning
+  unavailable (attachments quarantined, never served), email
+  unavailable, USDT unverified, gates BLOCKED / pilot NO-GO.
+  Nothing pushed for this tranche.
+
+## Next
+External/legal decisions only for remaining coverage (KYC, reserve
+evidence, growth/rewards, Custodium gas) plus Phase 9 external
+gates. Push of coverage tranche 1 awaits Lucas (`trade.webp` +
+`ci.yml` remain local-only).

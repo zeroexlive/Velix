@@ -122,6 +122,18 @@ func (s *Server) handleRequestWithdrawal(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	body.normalize()
+	if s.coverage != nil {
+		ac := authFrom(r)
+		for _, chk := range []struct{ typ, subj string }{
+			{"user", ac.Account.UID}, {"email", ac.Account.Email}, {"address", body.Destination},
+		} {
+			if blocked, _ := s.coverage.Blacklisted(r.Context(), chk.typ, chk.subj); blocked {
+				writeError(w, idFrom(r), http.StatusForbidden, "blacklisted",
+					"withdrawal blocked by manual blacklist case")
+				return
+			}
+		}
+	}
 	key := body.IdempotencyKey
 	if key == "" {
 		key = r.Header.Get("Idempotency-Key")

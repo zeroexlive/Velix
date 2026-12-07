@@ -71,6 +71,9 @@ func (s *Service) Markets() []Market {
 }
 
 func (s *Service) marketStatus(symbol string) MarketStatus {
+	if st, ok := s.states[symbol]; ok && st.Halted {
+		return MarketHalted
+	}
 	if s.Halted[symbol] {
 		return MarketHalted
 	}
@@ -84,18 +87,55 @@ func (s *Service) marketStatus(symbol string) MarketStatus {
 // blocks new orders (ErrMarketHalted); resuming returns the market to
 // its configured status — it never enables a market that config has
 // not enabled for sandbox.
-func (s *Service) SetHalted(symbol string, halted bool) (Market, error) {
+// SetHalted appends a durable halt/resume command and snapshots it, so
+// replay after restart reproduces halt timing (conditional orders do
+// not trigger while halted, including during replay).
+func (s *Service) SetHalted(ctx context.Context, symbol string, halted bool) (Market, error) {
 	m, err := s.Market(symbol)
 	if err != nil {
 		return Market{}, err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return Market{}, err
+	}
+	if st.Halted != halted {
+		now := s.Now()
+		cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "halt", Halted: &halted, CreatedAt: now}
+		cmd.Hash = commandHash(cmd)
+		if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+			return Market{}, err
+		}
+		st.Seq = cmd.Seq
+		st.Halted = halted
+		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+			return Market{}, err
+		}
+	}
 	if s.Halted == nil {
 		s.Halted = map[string]bool{}
 	}
 	s.Halted[m.Symbol] = halted
-	s.mu.Unlock()
 	return s.Market(symbol)
+}
+
+// LoadHalts loads persisted halt state for every market (startup/read).
+func (s *Service) LoadHalts(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range registry {
+		st, err := s.ensureLoaded(ctx, m)
+		if err != nil {
+			return err
+		}
+		if s.Halted == nil {
+			s.Halted = map[string]bool{}
+		}
+		s.Halted[m.Symbol] = st.Halted
+	}
+	return nil
 }
 
 // AllTrades returns recent local fills across markets (admin/CS
@@ -166,6 +206,11 @@ func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, err
 			return nil, err
 		}
 	}
+	if s.Halted == nil {
+		s.Halted = map[string]bool{}
+	}
+	st.Halted = st.Halted || s.Halted[m.Symbol]
+	s.Halted[m.Symbol] = st.Halted
 	return st, nil
 }
 
@@ -235,6 +280,17 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 		return nil
 	case "cancel_all":
 		return s.applyCancelAll(ctx, st, cmd.OwnerUID, cmd.Seq, cmd.CreatedAt)
+	case "halt":
+		if cmd.Halted == nil {
+			return fmt.Errorf("%w: halt command missing state", ErrValidation)
+		}
+		st.Halted = *cmd.Halted
+		if !st.Halted {
+			// Resume: triggers that became due while halted fire now,
+			// deterministically at the resume command time.
+			return s.processTriggers(ctx, m, st, cmd.CreatedAt)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%w: unknown command kind %q", ErrValidation, cmd.Kind)
 	}
@@ -430,11 +486,11 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 		}
 		return st.Orders[existingID], true, nil
 	}
-	switch m.Status {
-	case MarketDisabled:
-		return nil, false, ErrMarketDisabled
-	case MarketHalted:
+	if st.Halted || s.Halted[m.Symbol] {
 		return nil, false, ErrMarketHalted
+	}
+	if !s.EnabledSandbox[m.Symbol] {
+		return nil, false, ErrMarketDisabled
 	}
 	if req.ExpiresAt != nil && !req.ExpiresAt.After(now) {
 		return nil, false, fmt.Errorf("%w: expires_at must be in the future", ErrValidation)

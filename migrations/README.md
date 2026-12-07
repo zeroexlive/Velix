@@ -39,6 +39,10 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
 
 - `0010_launch_gates.sql` — launch-gate evidence records (no seeded
   evidence; all external gates BLOCKED), Phase 9 RBAC additions.
+- `0011_coverage.sql` — coverage_records (KB, incidents, manual
+  blacklist, verification cases, closure requests, SLA policies,
+  quarantined ticket attachments, risk policies, internal transfers;
+  no seeded content), tranche 1 RBAC additions.
 
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +

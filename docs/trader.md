@@ -55,24 +55,22 @@ record. Read/unread + mark-all-read. Email channel reports
 
 ## Trader route coverage (40 concepts)
 
-Implemented (26): overview, spot, order-history, trade-history,
-balances, deposit, withdraw, deposit-history, withdrawal-history,
-address-book, statements, profile, security, sessions, api-keys,
-notifications, tickets, ticket-detail, and Phase 8 gated copy/DCA:
-copy-setup, copy-portfolio, copy-history, lead-apply, lead-earnings
-(zero, no profit share), dca-create, dca-plans, dca-history.
-Strategies are disabled by default; the panel shows honest
-disabled/empty states and actual-fill data only.
+After coverage tranche 1 (see `docs/coverage-tranche1.md`):
+implemented 36, partial 1, pending 3.
 
-Partial (8): open-orders (in orders history, no dedicated view),
-order-detail / deposit-detail / withdrawal-detail (API detail exists,
-UI shows lists), verification (status shown; no verification flow
-beyond email), copy-detail / lead-dashboard / dca-detail (API + panel
-lists, no dedicated detail pages).
+Implemented (36): the Phase 8 list (26) plus open-orders,
+order-detail, deposit-detail, withdrawal-detail, copy-detail,
+lead-dashboard, dca-detail, help (published knowledge base),
+transfers (sandbox-only internal transfer by UID) and
+account-closure (eligibility blockers, records retained). Ticket
+attachments are quarantined (malware scanning unavailable).
 
-Pending (6): transfers, help, reserve-inclusion, referral-dashboard,
-rewards, account-closure.
+Partial (1): verification — case records only, KYC undecided.
 
-Trader UI: navigation tabs across the implemented surfaces, wired to
-the real APIs, honest empty/disabled states, new strings in 9 locales
-(unreviewed translations), RTL via locale direction (fa/ar).
+Pending (3): reserve-inclusion (external Custodium reserve
+evidence), referral-dashboard, rewards (growth/legal decision).
+
+Trader UI: navigation tabs plus the Coverage panel across the
+implemented surfaces, wired to the real APIs, honest
+empty/disabled states, strings in 9 locales (unreviewed), RTL via
+locale direction (fa/ar).

@@ -742,6 +742,24 @@ func (s *Service) JournalByID(ctx context.Context, id string) (Journal, error) {
 	return s.Store.JournalByID(ctx, id)
 }
 
+// ListAllJournals is the admin journal browser read (finance.read gated
+// by handlers; CS never reaches it).
+func (s *Service) ListAllJournals(ctx context.Context, operation string, limit int) ([]Journal, error) {
+	out, err := s.Store.ListAllJournals(ctx, operation, limit)
+	if out == nil {
+		out = []Journal{}
+	}
+	return out, err
+}
+
+func (s *Service) ListInbox(ctx context.Context, limit int) ([]InboxRecord, error) {
+	out, err := s.Store.ListInbox(ctx, limit)
+	if out == nil {
+		out = []InboxRecord{}
+	}
+	return out, err
+}
+
 // StatementEntry is one own-account journal line for statements/exports.
 // DeltaAtomic is signed in normal-side terms for the user's account
 // (positive = balance increased). Other parties' lines are never exposed.

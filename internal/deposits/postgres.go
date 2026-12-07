@@ -245,6 +245,27 @@ func (s *PostgresStore) PendingCustodyEvents(ctx context.Context, limit int) ([]
 	return out, rows.Err()
 }
 
+func (s *PostgresStore) ListCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT event_id, event_type, status, detail,
+		created_at, updated_at FROM custody_events ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CustodyEvent{}
+	for rows.Next() {
+		var e CustodyEvent
+		if err := rows.Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (s *PostgresStore) UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error {
 	tag, err := s.Pool.Exec(ctx, `UPDATE custody_events SET status=$2, detail=$3,
 		updated_at=now() WHERE event_id=$1`, eventID, status, detail)
