@@ -20,6 +20,7 @@ import CoveragePanel from './CoveragePanel.vue'
 import ReferralPanel from './ReferralPanel.vue'
 import PublicPanel from './PublicPanel.vue'
 import DemoPanel from './DemoPanel.vue'
+import UserDashboard from './UserDashboard.vue'
 
 // Shell layout per pack previews: customer = editorial top nav + hero
 // (home.webp) + shortcut cards + auth split (login.webp, identity art);
@@ -76,6 +77,7 @@ watchEffect(() => {
         <a href="#trade">{{ t.strategies }}</a>
         <a href="#public">{{ t.events }}</a>
         <a href="#referral">{{ t.referral }}</a>
+        <a href="#dashboard">{{ t.userDashboard }}</a>
       </nav>
       <div class="vx-nav-right">
         <span class="vx-sandbox"><i></i>{{ t.sandboxPreview }}</span>
@@ -151,7 +153,7 @@ watchEffect(() => {
         <div class="vx-authart">
           <img :src="identityArt" alt="" />
           <div class="vx-caption">
-            <h2>{{ t.signIn }}</h2>
+            <h2>{{ t.makeItYours }}</h2>
             <p class="text-sm">{{ t.foundationNotice }}</p>
           </div>
         </div>
@@ -172,6 +174,7 @@ watchEffect(() => {
       </div>
       <div id="public"><PublicPanel :t="t" :locale="localeId" /></div>
       <DemoPanel :t="t" />
+      <div id="dashboard"><UserDashboard :t="t" /></div>
       <div id="trade"><TraderPanel :t="t" /></div>
       <CoveragePanel :t="t" workspace="trader" />
       <div id="referral"><ReferralPanel :t="t" workspace="trader" /></div>

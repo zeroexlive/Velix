@@ -204,6 +204,7 @@ func accountView(acc auth.Account) map[string]any {
 		"permissions": permStrs, "mfa_enabled": acc.TOTPEnabled,
 		"mfa_required":   acc.MFARequired,
 		"email_verified": acc.EmailVerifiedAt != nil,
+		"created_at":     acc.CreatedAt,
 	}
 }
 

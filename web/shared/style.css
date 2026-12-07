@@ -345,3 +345,103 @@ html[data-theme="dark"] .vx-authart { background: #1d2723; }
 .vx-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--vx-muted); }
 .vx-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; }
 @media (max-width: 760px) { .vx-dual { grid-template-columns: 1fr; } }
+
+/* ---- fidelity batch 1: per-screen page pattern (pack previews:
+   markets/fees/about/help-public/overview/balances/order-history/
+   security/profile/referral-dashboard/login/register) ---- */
+.vx-pagehead { display: flex; flex-wrap: wrap; align-items: flex-end;
+  justify-content: space-between; gap: 16px; margin: 26px 0 20px; }
+.vx-pagehead h2 { font-size: clamp(40px, 4.6vw, 66px); font-weight: 690;
+  letter-spacing: -.065em; line-height: 1; margin: 0; }
+.vx-pagehead p { color: var(--vx-muted); font-size: 15px; margin: 12px 0 0; max-width: 560px; }
+.vx-pageactions { display: flex; flex-wrap: wrap; gap: 10px; }
+.vx-banner { display: grid; grid-template-columns: 1.15fr .85fr; overflow: hidden;
+  border: 1px solid var(--vx-border); border-radius: var(--vx-radius-hero);
+  background: var(--vx-surface); margin-bottom: 16px; min-height: 240px; }
+.vx-banner-copy { padding: clamp(26px, 4vw, 52px); display: flex; flex-direction: column;
+  justify-content: center; align-items: flex-start; gap: 12px; }
+.vx-banner-copy h3 { font-size: clamp(30px, 3.4vw, 48px); font-weight: 690;
+  letter-spacing: -.06em; line-height: 1.02; margin: 0; }
+.vx-banner-copy h3 em { font-style: normal; color: var(--vx-green); }
+.vx-banner-copy p { color: var(--vx-muted); font-size: 14px; margin: 0; max-width: 480px; }
+.vx-banner-art { position: relative; min-height: 240px; background: #e2ebd6; overflow: hidden; }
+.vx-banner-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vx-banner-art .vx-art-tag { top: auto; bottom: 20px; background: transparent; padding: 0; }
+.vx-tablecard { border: 1px solid var(--vx-border); border-radius: var(--vx-radius-panel);
+  background: var(--vx-surface); padding: 8px 6px 14px; overflow-x: auto; margin-bottom: 16px; }
+.vx-tablecard > h3 { font-size: 19px; letter-spacing: -.03em; margin: 16px 18px 8px; }
+.vx-tablecard .vx-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;
+  padding: 10px 18px 16px; border-bottom: 1px solid var(--vx-border); }
+.vx-filters label { display: grid; gap: 6px; font-size: 12px; color: var(--vx-muted); }
+.vx-status { display: inline-block; border-radius: 999px; padding: 3px 11px;
+  font-size: 11px; font-weight: 650; background: var(--vx-surface2); color: var(--vx-muted); }
+.vx-status.ok { background: #dff3d8; color: #246344; }
+.vx-status.warn { background: #fdf3d7; color: #7a5b12; }
+html[data-theme="dark"] .vx-status.ok { background: #22392a; color: #b7f99b; }
+html[data-theme="dark"] .vx-status.warn { background: #3a3018; color: #f1d08a; }
+.vx-marketcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px; margin-bottom: 26px; }
+.vx-marketcard { border: 1px solid var(--vx-border); border-radius: var(--vx-radius-panel);
+  background: var(--vx-surface); padding: 20px; text-align: start; color: var(--vx-text); }
+.vx-marketcard b { font-size: 15px; display: block; }
+.vx-marketcard small { color: var(--vx-muted); display: block; }
+.vx-marketcard .vx-mprice { font-size: 27px; font-weight: 690; letter-spacing: -.04em;
+  margin: 16px 0 4px; display: block; }
+.vx-subtabs { display: flex; gap: 6px; align-items: center; padding: 12px 18px 4px; }
+.vx-subtabs button { border: 0; background: transparent; color: var(--vx-muted);
+  padding: 7px 14px; border-radius: 999px; font-size: 13px; }
+.vx-subtabs button.active { background: var(--vx-surface2); color: var(--vx-text); font-weight: 700; }
+.vx-subtabs input { margin-inline-start: auto; }
+.vx-portfolio { display: grid; grid-template-columns: 1.35fr .9fr; gap: 14px; margin-bottom: 14px; }
+.vx-portfolio-main { position: relative; overflow: hidden; border: 1px solid var(--vx-border);
+  border-radius: var(--vx-radius-hero); background: var(--vx-surface); min-height: 270px; }
+.vx-portfolio-main img { position: absolute; inset-inline-end: 0; top: 0; height: 100%;
+  width: 46%; object-fit: cover; }
+.vx-portfolio-copy { position: relative; z-index: 1; padding: clamp(24px, 3.5vw, 44px); }
+.vx-portfolio-total { font-size: clamp(44px, 4.6vw, 68px); font-weight: 690;
+  letter-spacing: -.06em; line-height: 1; margin: 14px 0 10px; }
+.vx-alloccard { border: 1px solid var(--vx-border); border-radius: var(--vx-radius-hero);
+  background: var(--vx-surface); padding: 26px; }
+.vx-authform h2 { font-size: 42px !important; font-weight: 690; letter-spacing: -.055em;
+  line-height: 1.02; margin: 8px 0 10px; }
+.vx-authform form { display: grid; gap: 4px; }
+.vx-authform label { font-size: 12px; font-weight: 600; }
+.vx-authform input { padding: 13px 15px; margin-top: 5px; }
+.vx-authform button[type="submit"] { width: 100%; padding: 14px; font-size: 14px;
+  background: #121a14; color: #fff; margin-top: 10px; }
+html[data-theme="dark"] .vx-authform button[type="submit"] { background: #b7f99b; color: #111c12; }
+.vx-authalt { width: 100%; padding: 13px; border-radius: 999px; font-weight: 650;
+  border: 1px solid var(--vx-border); background: transparent; color: var(--vx-text);
+  text-decoration: none !important; text-align: center; }
+@media (max-width: 1023px) {
+  .vx-banner, .vx-portfolio { grid-template-columns: 1fr; }
+  .vx-banner-art { min-height: 200px; }
+  .vx-portfolio-main img { width: 100%; opacity: .35; }
+}
+#public, #trade, #auth, #referral, #top { scroll-margin-top: 92px; }
+
+/* ---- user dashboard (Ourbit profile layout inspired, Velix style) ---- */
+#dashboard { scroll-margin-top: 92px; }
+.vx-userdash { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; align-items: start; }
+.vx-usernav { display: grid; gap: 2px; background: var(--vx-surface);
+  border: 1px solid var(--vx-border); border-radius: var(--vx-radius-panel); padding: 10px;
+  position: sticky; top: 96px; }
+.vx-usernav button { text-align: start; border: 0; background: transparent;
+  color: var(--vx-text); padding: 11px 13px; border-radius: 11px; font-size: 14px; }
+.vx-usernav button:hover { background: var(--vx-surface2); }
+.vx-usernav button.active { background: var(--vx-surface2); font-weight: 700; }
+.vx-usermain { min-width: 0; display: grid; gap: 2px; }
+.vx-avatar { width: 52px; height: 52px; border-radius: 50%; display: grid;
+  place-items: center; background: var(--vx-accent); color: #111c12;
+  font-size: 22px; font-weight: 800; flex: none; }
+.vx-accountgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 18px; margin-top: 24px; }
+.vx-accountgrid small { display: block; color: var(--vx-muted); font-size: 11px; margin-bottom: 5px; }
+.vx-accountgrid b { font-size: 14px; overflow-wrap: anywhere; }
+.vx-feegrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+@media (max-width: 760px) {
+  .vx-userdash { grid-template-columns: 1fr; }
+  .vx-usernav { position: static; grid-template-columns: repeat(2, 1fr); }
+}
+.vx-links { gap: 16px; white-space: nowrap; }
+.vx-nav { gap: 24px; }

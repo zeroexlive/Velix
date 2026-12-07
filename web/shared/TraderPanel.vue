@@ -5,6 +5,9 @@ import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
 import TicketsPanel from './TicketsPanel.vue'
 import StrategyPanel from './StrategyPanel.vue'
+import walletArt from './assets/wallet.webp'
+import securityArt from './assets/security.webp'
+import identityArt from './assets/identity.webp'
 
 // Phase 6 trader shell: navigation across implemented surfaces, wired to
 // real private APIs. Honest empty/disabled states only — no fake
@@ -33,7 +36,7 @@ const tabs: { id: Tab; key: string }[] = [
 ]
 
 interface Balance { asset_id: string; available_atomic: string; hold_atomic: string; decimals: number }
-interface Order { id: string; symbol: string; side: string; type: string; status: string; filled_lots: number; qty_lots: number; created_at: string }
+interface Order { id: string; symbol: string; side: string; type: string; status: string; price_ticks: number; filled_lots: number; qty_lots: number; created_at: string }
 interface Trade { id: string; symbol: string; price_ticks: number; qty_lots: number; created_at: string }
 interface Deposit { id: string; network: string; asset_id: string; status: string; canonical_amount_atomic: string; created_at: string }
 interface Network { network: string; asset_id: string; deposit_status: string; withdrawal_status: string }
@@ -109,6 +112,42 @@ const currentPassword = ref('')
 const newPassword = ref('')
 const depNetwork = ref('ethereum')
 const depAsset = ref('ETH')
+
+const balanceQuery = ref('')
+const hideZero = ref(false)
+const orderPair = ref('')
+const orderStatus = ref('')
+const visibleBalances = computed(() =>
+  balances.value.filter((b) => {
+    if (balanceQuery.value && !b.asset_id.toLowerCase().includes(balanceQuery.value.toLowerCase())) return false
+    if (hideZero.value && atomicToNumber(b.available_atomic, b.decimals) + atomicToNumber(b.hold_atomic, b.decimals) === 0) return false
+    return true
+  }),
+)
+const visibleOrders = computed(() =>
+  orders.value.filter((o) =>
+    (!orderPair.value || o.symbol === orderPair.value) &&
+    (!orderStatus.value || o.status === orderStatus.value)),
+)
+const orderStatuses = computed(() => [...new Set(orders.value.map((o) => o.status))])
+// Valued totals from real balances + local last trade only (USDT=1);
+// unpriced assets make the total partial, shown with a dash note.
+function valuedTotal(part: 'available_atomic' | 'hold_atomic'): number | null {
+  let total = 0
+  for (const b of balances.value) {
+    const amount = atomicToNumber(b[part], b.decimals)
+    if (amount === 0) continue
+    const price = b.asset_id === 'USDT' ? 1 : lastPrices.value[b.asset_id]
+    if (!price) return null
+    total += amount * price
+  }
+  return total
+}
+const availableValue = computed(() => valuedTotal('available_atomic'))
+const holdValue = computed(() => valuedTotal('hold_atomic'))
+const fmtUsd = (v: number | null) => (v === null ? '—' : `$${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`)
+const fmtAtomic = (atomic: string, decimals: number) =>
+  atomicToNumber(atomic, decimals).toLocaleString(undefined, { maximumFractionDigits: 8 })
 
 let retry: ReturnType<typeof setInterval> | undefined
 
@@ -273,6 +312,19 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
       </button>
     </div>
 
+    <div v-if="['dashboard', 'balances', 'orders', 'security', 'settings'].includes(tab)" class="vx-pagehead">
+      <div>
+        <h2>{{ tab === 'dashboard' ? props.t.accountOverview : tab === 'balances' ? props.t.walletBalances : tab === 'orders' ? props.t.ordersHistory : tab === 'security' ? props.t.securityCenter : props.t.profile }}</h2>
+        <p>{{ props.t.foundationNotice }}</p>
+      </div>
+      <div class="vx-pageactions">
+        <button type="button" class="vx-btn vx-btn-dark" @click="tab = 'deposits'">{{ props.t.deposit }}</button>
+        <button type="button" class="vx-btn" @click="tab = 'withdrawals'">{{ props.t.withdraw }}</button>
+        <button v-if="tab === 'balances'" type="button" class="vx-btn" :aria-pressed="hideZero" @click="hideZero = !hideZero">{{ props.t.hideZero }}</button>
+        <button type="button" class="vx-btn" @click="tab = 'orders'">{{ props.t.viewHistory }}</button>
+      </div>
+    </div>
+
     <p v-if="error" class="mt-3 text-sm text-red-700" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
     <p v-if="!authed && tab !== 'spot' && tab !== 'strategies'" class="mt-4 text-sm text-subdued">
@@ -294,66 +346,124 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
 
     <template v-else-if="authed">
       <div v-if="tab === 'dashboard'" class="mt-4 space-y-3 text-sm">
-        <p>{{ props.t.openOrders }}: {{ openOrders }} · {{ props.t.notifications }}: {{ unread }}</p>
-        <ul>
-          <li v-for="m in markets" :key="m.symbol">{{ m.symbol }} — {{ m.status }}</li>
-        </ul>
-        <p v-if="balances.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
-        <div class="vx-donut-wrap">
-          <div class="vx-donut" :style="allocation.gradient ? { background: allocation.gradient } : {}">
-            <div><b>{{ allocation.segments.length }}</b><small>{{ props.t.balances }}</small></div>
-          </div>
-          <div class="vx-allocation">
-            <p class="vx-eyebrow">{{ props.t.allocation }}</p>
-            <p v-if="allocation.segments.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
-            <div v-for="seg in allocation.segments" :key="seg.asset" class="vx-allocation-row">
-              <span><i :style="{ background: seg.color }"></i>{{ seg.asset }}</span>
-              <b>{{ seg.pct.toFixed(1) }}%</b>
+        <div class="vx-portfolio">
+          <div class="vx-portfolio-main">
+            <img :src="walletArt" alt="" />
+            <div class="vx-portfolio-copy">
+              <span class="vx-eyebrow">{{ props.t.total }} · {{ props.t.sandboxPreview }}</span>
+              <div class="vx-portfolio-total">{{ allocation.total > 0 ? fmtUsd(allocation.total) : '—' }}</div>
+              <p class="text-subdued">{{ balances.length === 0 ? props.t.noBalances : props.t.valuationUnavailable }}</p>
+              <div class="mt-4 flex flex-wrap gap-3">
+                <button type="button" class="vx-btn vx-btn-dark" @click="tab = 'deposits'">{{ props.t.deposit }}</button>
+                <button type="button" class="vx-btn" @click="tab = 'withdrawals'">{{ props.t.withdraw }}</button>
+                <button type="button" class="vx-btn" @click="tab = 'spot'">{{ props.t.trade }}</button>
+              </div>
             </div>
-            <p
-              v-for="r in allocation.rows.filter((x) => x.value === null && x.amount > 0)"
-              :key="'u' + r.asset" class="text-subdued"
-            >
-              {{ r.asset }} · {{ props.t.valuationUnavailable }}
-            </p>
+          </div>
+          <div class="vx-alloccard">
+            <p class="vx-eyebrow">{{ props.t.allocation }}</p>
+            <div class="vx-donut-wrap mt-3">
+              <div class="vx-donut" :style="allocation.gradient ? { background: allocation.gradient } : {}">
+                <div><b>{{ allocation.segments.length }}</b><small>{{ props.t.balances }}</small></div>
+              </div>
+              <div class="vx-allocation">
+                <p v-if="allocation.segments.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
+                <div v-for="seg in allocation.segments" :key="seg.asset" class="vx-allocation-row">
+                  <span><i :style="{ background: seg.color }"></i>{{ seg.asset }}</span>
+                  <b>{{ seg.pct.toFixed(1) }}%</b>
+                </div>
+                <p v-for="r in allocation.rows.filter((x) => x.value === null && x.amount > 0)" :key="'u' + r.asset" class="text-subdued">
+                  {{ r.asset }} · {{ props.t.valuationUnavailable }}
+                </p>
+              </div>
+            </div>
           </div>
         </div>
-        <ul v-if="balances.length > 0">
-          <li v-for="b in balances" :key="b.asset_id">
-            {{ b.asset_id }}: {{ b.available_atomic }} ({{ props.t.availableBalance }}, atomic)
-          </li>
-        </ul>
+        <div class="vx-metrics" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+          <div class="vx-metric"><small>{{ props.t.availableBalance }}</small><strong>{{ fmtUsd(availableValue) }}</strong></div>
+          <div class="vx-metric"><small>{{ props.t.inOrders }}</small><strong>{{ fmtUsd(holdValue) }}</strong><span class="sub">{{ props.t.openOrders }}: {{ openOrders }}</span></div>
+          <div class="vx-metric"><small>{{ props.t.pending }}</small><strong>—</strong><span class="sub">{{ props.t.notifications }}: {{ unread }}</span></div>
+        </div>
+
+        <div class="vx-tablecard">
+          <h3>{{ props.t.accountOverview }}</h3>
+          <table>
+            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.availableBalance }}</th><th>{{ props.t.inOrders }}</th><th>{{ props.t.total }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <tbody>
+              <tr v-for="b in balances" :key="b.asset_id">
+                <td><b>{{ b.asset_id }}</b></td>
+                <td>{{ fmtAtomic(b.available_atomic, b.decimals) }}</td>
+                <td>{{ fmtAtomic(b.hold_atomic, b.decimals) }}</td>
+                <td>{{ fmtAtomic(String(BigInt(b.available_atomic) + BigInt(b.hold_atomic)), b.decimals) }}</td>
+                <td><button type="button" class="vx-btn" @click="tab = 'balances'">{{ props.t.viewHistory }}</button></td>
+              </tr>
+              <tr v-if="balances.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noBalances }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul><li v-for="m in markets" :key="m.symbol">{{ m.symbol }} — {{ m.status }}</li></ul>
       </div>
 
       <div v-else-if="tab === 'balances'" class="mt-4 text-sm">
-        <p v-if="balances.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
-        <div class="vx-donut-wrap">
-          <div class="vx-donut" :style="allocation.gradient ? { background: allocation.gradient } : {}">
-            <div><b>{{ allocation.segments.length }}</b><small>{{ props.t.balances }}</small></div>
-          </div>
-          <div class="vx-allocation">
-            <p class="vx-eyebrow">{{ props.t.allocation }}</p>
-            <p v-if="allocation.segments.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
-            <div v-for="seg in allocation.segments" :key="seg.asset" class="vx-allocation-row">
-              <span><i :style="{ background: seg.color }"></i>{{ seg.asset }}</span>
-              <b>{{ seg.pct.toFixed(1) }}%</b>
+        <div class="vx-portfolio">
+          <div class="vx-portfolio-main">
+            <img :src="walletArt" alt="" />
+            <div class="vx-portfolio-copy">
+              <span class="vx-eyebrow">{{ props.t.total }} · {{ props.t.sandboxPreview }}</span>
+              <div class="vx-portfolio-total">{{ allocation.total > 0 ? fmtUsd(allocation.total) : '—' }}</div>
+              <p class="text-subdued">{{ balances.length === 0 ? props.t.noBalances : props.t.valuationUnavailable }}</p>
+              <div class="mt-4 flex flex-wrap gap-3">
+                <button type="button" class="vx-btn vx-btn-dark" @click="tab = 'deposits'">{{ props.t.deposit }}</button>
+                <button type="button" class="vx-btn" @click="tab = 'withdrawals'">{{ props.t.withdraw }}</button>
+                <button type="button" class="vx-btn" @click="tab = 'spot'">{{ props.t.trade }}</button>
+              </div>
             </div>
-            <p
-              v-for="r in allocation.rows.filter((x) => x.value === null && x.amount > 0)"
-              :key="'u' + r.asset" class="text-subdued"
-            >
-              {{ r.asset }} · {{ props.t.valuationUnavailable }}
-            </p>
+          </div>
+          <div class="vx-alloccard">
+            <p class="vx-eyebrow">{{ props.t.allocation }}</p>
+            <div class="vx-donut-wrap mt-3">
+              <div class="vx-donut" :style="allocation.gradient ? { background: allocation.gradient } : {}">
+                <div><b>{{ allocation.segments.length }}</b><small>{{ props.t.balances }}</small></div>
+              </div>
+              <div class="vx-allocation">
+                <p v-if="allocation.segments.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
+                <div v-for="seg in allocation.segments" :key="seg.asset" class="vx-allocation-row">
+                  <span><i :style="{ background: seg.color }"></i>{{ seg.asset }}</span>
+                  <b>{{ seg.pct.toFixed(1) }}%</b>
+                </div>
+                <p v-for="r in allocation.rows.filter((x) => x.value === null && x.amount > 0)" :key="'u' + r.asset" class="text-subdued">
+                  {{ r.asset }} · {{ props.t.valuationUnavailable }}
+                </p>
+              </div>
+            </div>
           </div>
         </div>
-        <table v-if="balances.length > 0" class="w-full text-start">
-          <thead><tr><th class="text-start">{{ props.t.balances }}</th><th class="text-start">available_atomic</th><th class="text-start">hold_atomic</th></tr></thead>
-          <tbody>
-            <tr v-for="b in balances" :key="b.asset_id">
-              <td>{{ b.asset_id }}</td><td>{{ b.available_atomic }}</td><td>{{ b.hold_atomic }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="vx-metrics" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+          <div class="vx-metric"><small>{{ props.t.availableBalance }}</small><strong>{{ fmtUsd(availableValue) }}</strong></div>
+          <div class="vx-metric"><small>{{ props.t.inOrders }}</small><strong>{{ fmtUsd(holdValue) }}</strong><span class="sub">{{ props.t.openOrders }}: {{ openOrders }}</span></div>
+          <div class="vx-metric"><small>{{ props.t.pending }}</small><strong>—</strong><span class="sub">{{ props.t.notifications }}: {{ unread }}</span></div>
+        </div>
+
+        <div class="vx-tablecard">
+          <h3>{{ props.t.walletBalances }}</h3>
+          <div class="vx-filters">
+            <label>{{ props.t.search }} {{ props.t.asset }}<input v-model="balanceQuery" :placeholder="props.t.search" /></label>
+            <button type="button" class="vx-btn" :aria-pressed="hideZero" @click="hideZero = !hideZero">{{ props.t.hideZero }}</button>
+          </div>
+          <table>
+            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.availableBalance }}</th><th>{{ props.t.inOrders }}</th><th>{{ props.t.total }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <tbody>
+              <tr v-for="b in visibleBalances" :key="b.asset_id">
+                <td><b>{{ b.asset_id }}</b></td>
+                <td>{{ fmtAtomic(b.available_atomic, b.decimals) }}</td>
+                <td>{{ fmtAtomic(b.hold_atomic, b.decimals) }}</td>
+                <td>{{ fmtAtomic(String(BigInt(b.available_atomic) + BigInt(b.hold_atomic)), b.decimals) }}</td>
+                <td><button type="button" class="vx-btn" @click="tab = 'orders'">{{ props.t.viewHistory }}</button></td>
+              </tr>
+              <tr v-if="visibleBalances.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noBalances }}</td></tr>
+            </tbody>
+          </table>
+        </div>
         <h3 class="mt-4 font-semibold">{{ props.t.statement }}</h3>
         <p v-if="statement.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
         <ul v-else>
@@ -393,13 +503,33 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
       </div>
 
       <div v-else-if="tab === 'orders'" class="mt-4 text-sm">
-        <h3 class="font-semibold">{{ props.t.ordersHistory }}</h3>
-        <p v-if="orders.length === 0" class="text-subdued">{{ props.t.noOrders }}</p>
-        <ul v-else>
-          <li v-for="o in orders" :key="o.id">
-            {{ o.created_at }} · {{ o.symbol }} {{ o.side }} {{ o.type }} · {{ o.status }} · {{ o.filled_lots }}/{{ o.qty_lots }}
-          </li>
-        </ul>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.ordersHistory }}</h3>
+          <div class="vx-filters">
+            <label>{{ props.t.pair }}
+              <select v-model="orderPair"><option value="">{{ props.t.pair }}</option>
+                <option v-for="m in markets" :key="m.symbol" :value="m.symbol">{{ m.symbol }}</option></select>
+            </label>
+            <label>{{ props.t.status }}
+              <select v-model="orderStatus"><option value="">{{ props.t.status }}</option>
+                <option v-for="st in orderStatuses" :key="st" :value="st">{{ st }}</option></select>
+            </label>
+            <a class="vx-btn" href="/api/v1/account/reports/trades.csv">{{ props.t.downloadCsv }}</a>
+          </div>
+          <table>
+            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.side ?? 'Side' }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.filled }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <tbody>
+              <tr v-for="o in visibleOrders" :key="o.id">
+                <td class="font-mono">{{ o.id.slice(0, 8) }}</td>
+                <td><b>{{ o.symbol }}</b></td><td>{{ o.side }} {{ o.type }}</td>
+                <td>{{ o.price_ticks }}</td><td>{{ o.qty_lots }}</td>
+                <td>{{ o.qty_lots ? Math.round((o.filled_lots / o.qty_lots) * 100) : 0 }}%</td>
+                <td><span class="vx-status" :class="o.status === 'filled' ? 'ok' : 'warn'">{{ o.status }}</span></td>
+              </tr>
+              <tr v-if="visibleOrders.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noOrders }}</td></tr>
+            </tbody>
+          </table>
+        </div>
         <h3 class="mt-4 font-semibold">{{ props.t.recentTrades }}</h3>
         <p v-if="trades.length === 0" class="text-subdued">{{ props.t.noLocalTrades }}</p>
         <ul v-else>
@@ -424,9 +554,24 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
       </div>
 
       <div v-else-if="tab === 'security'" class="mt-4 space-y-3 text-sm">
-        <ul>
-          <li v-for="(v, k) in security" :key="k">{{ k }}: {{ String(v) }}</li>
-        </ul>
+        <div class="vx-banner">
+          <div class="vx-banner-copy">
+            <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+            <h3>{{ props.t.securityCenter }}<em>.</em></h3>
+            <p>{{ props.t.foundationNotice }}</p>
+          </div>
+          <div class="vx-banner-art"><img :src="securityArt" alt="" /></div>
+        </div>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.securityCenter }}</h3>
+          <table>
+            <thead><tr><th>{{ props.t.securityCenter }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <tbody>
+              <tr v-for="(v, k) in security" :key="k"><td>{{ k }}</td><td><span class="vx-status">{{ String(v) }}</span></td></tr>
+              <tr v-if="Object.keys(security).length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
         <div class="flex flex-wrap gap-2">
           <input v-model="stepUpPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.stepUp" :aria-label="props.t.stepUp" />
           <input v-model="currentPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.currentPassword" :aria-label="props.t.currentPassword" />
@@ -497,8 +642,19 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
       </div>
 
       <div v-else-if="tab === 'settings'" class="mt-4 text-sm">
-        <p>{{ props.t.profile }} · {{ props.t.language }}: {{ props.t.settings }}</p>
-        <p class="text-subdued">{{ props.t.emailDeliveryUnavailable }}</p>
+        <div class="vx-banner">
+          <div class="vx-banner-copy">
+            <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+            <h3>{{ props.t.profile }}<em>.</em></h3>
+            <p>{{ props.t.foundationNotice }}</p>
+          </div>
+          <div class="vx-banner-art"><img :src="identityArt" alt="" /></div>
+        </div>
+        <div class="vx-tablecard" style="padding: 22px">
+          <h3 style="margin: 0 0 14px">{{ props.t.profile }}</h3>
+          <p>{{ props.t.language }} · {{ props.t.settings }}</p>
+          <p class="text-subdued">{{ props.t.emailDeliveryUnavailable }}</p>
+        </div>
       </div>
     </template>
   </section>

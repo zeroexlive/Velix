@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import walletArt from './assets/wallet.webp'
 
 // Referral/affiliate panel: trader dashboard (code/link copy, masked
 // referrals, real commission records, verify-by-UID, affiliate apply),
@@ -136,10 +137,22 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="mb-10 rounded-[24px] border border-line bg-surface p-5" data-testid="referral-panel">
-    <h2 class="text-lg font-bold">
-      {{ props.workspace === 'admin' ? props.t.growth : props.t.referral }}
-    </h2>
+  <section class="mb-10" data-testid="referral-panel">
+    <div v-if="props.workspace === 'trader'" class="vx-banner">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+        <h3>{{ props.t.referral }}<em>.</em></h3>
+        <p>{{ props.t.commissionDisabled }}</p>
+        <button v-if="data" type="button" class="vx-btn vx-btn-accent" @click="copyText(String(data.link_path))">
+          {{ props.t.copyCode }} {{ props.t.referralLink }} ↗
+        </button>
+      </div>
+      <div class="vx-banner-art">
+        <img :src="walletArt" alt="" />
+        <span class="vx-art-tag">BUILT FOR WHAT'S NEXT</span>
+      </div>
+    </div>
+    <h2 v-else class="text-lg font-bold">{{ props.t.growth }}</h2>
     <p v-if="!commissionEnabled" class="mt-2 text-sm text-subdued">{{ props.t.commissionDisabled }}</p>
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
@@ -168,12 +181,20 @@ onMounted(load)
         {{ props.t.referredUsers }}: {{ data.referred_count }} · {{ props.t.activeReferrals }}:
         {{ data.active_count }}
       </p>
-      <ul class="space-y-1">
-        <li v-for="(row, i) in referrals" :key="i">
-          {{ row.uid_masked }} · {{ row.status }} · {{ String(row.joined_at).slice(0, 10) }}
-        </li>
-      </ul>
-      <p v-if="referrals.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.referral }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.referredUsers }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, i) in referrals" :key="i">
+              <td class="font-mono">{{ row.uid_masked }}</td>
+              <td>{{ String(row.joined_at).slice(0, 10) }}</td>
+              <td><span class="vx-status">{{ row.status }}</span></td>
+            </tr>
+            <tr v-if="referrals.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+      </div>
       <pre class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data.commission, null, 2) }}</pre>
       <div class="flex flex-wrap gap-2">
         <input

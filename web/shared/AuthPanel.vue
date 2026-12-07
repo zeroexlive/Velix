@@ -29,6 +29,8 @@ const newPassword = ref('')
 const totpSecret = ref('')
 const recoveryCodes = ref<string[]>([])
 const mfaEnrolmentRequired = ref(false)
+const confirmPassword = ref('')
+const acceptTerms = ref(false)
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${props.t.authFailed ?? ''}: ${e.message} (${e.code})` : (props.t.authFailed ?? '')
@@ -84,11 +86,14 @@ const login = () =>
 
 const register = () =>
   submit(async () => {
+    if (password.value !== confirmPassword.value) throw new Error(props.t.confirmPassword)
+    if (!acceptTerms.value) throw new Error(props.t.acceptTerms)
     const res = await api<{ email_delivery: string }>('/api/v1/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email: email.value, password: password.value, locale: props.locale, referral_code: referralCode.value }),
     })
     password.value = ''
+    confirmPassword.value = ''
     notice.value = (res.email_delivery === 'sent' || res.email_delivery === 'queued') ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
     view.value = 'verify'
   })
@@ -232,16 +237,25 @@ onMounted(loadMe)
     </template>
 
     <form v-else class="space-y-3" @submit.prevent="view === 'login' ? login() : view === 'register' ? register() : view === 'verify' ? verify() : view === 'invite' ? acceptInvite() : confirmReset()">
-      <h2 class="text-xl font-bold">
+      <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+      <h2>
         {{ staff ? t.staffSignIn : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'reset' ? t.resetPassword : t.signIn }}
       </h2>
+      <p class="text-sm text-subdued">{{ t.foundationNotice }}</p>
       <label v-if="view === 'login' || view === 'register' || view === 'reset'" class="block text-sm">
         {{ t.email }}
-        <input v-model="email" type="email" required autocomplete="email" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+        <input v-model="email" type="email" required autocomplete="email" :placeholder="t.email" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
       <label v-if="view === 'login' || view === 'register'" class="block text-sm">
         {{ t.password }}
-        <input v-model="password" type="password" required minlength="12" :autocomplete="view === 'register' ? 'new-password' : 'current-password'" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+        <input v-model="password" type="password" required minlength="12" :autocomplete="view === 'register' ? 'new-password' : 'current-password'" :placeholder="t.password" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <label v-if="view === 'register'" class="block text-sm">
+        {{ t.confirmPassword }}
+        <input v-model="confirmPassword" type="password" required minlength="12" autocomplete="new-password" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" :placeholder="t.confirmPassword" />
+      </label>
+      <label v-if="view === 'register'" class="flex items-center gap-2 text-sm">
+        <input v-model="acceptTerms" type="checkbox" required /> {{ t.acceptTerms }}
       </label>
       <label v-if="view === 'register'" class="block text-sm">
         {{ t.referralCode }}
@@ -263,10 +277,11 @@ onMounted(loadMe)
         {{ busy ? t.loading : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'reset' ? t.resetPassword : view === 'invite' ? t.acceptInvite : t.signIn }}
       </button>
       <div class="flex flex-wrap gap-3 text-sm">
-        <button v-if="!staff && view !== 'register'" type="button" class="underline" @click="view = 'register'">{{ t.signUp }}</button>
-        <button v-if="view !== 'login'" type="button" class="underline" @click="view = 'login'">{{ t.signIn }}</button>
+        <button v-if="!staff && view === 'login'" type="button" class="vx-authalt" @click="view = 'register'">{{ t.signUp }}</button>
+        <button v-if="view === 'register'" type="button" class="vx-authalt" @click="view = 'login'">{{ t.signIn }}</button>
+        <button v-else-if="view !== 'login'" type="button" class="underline" @click="view = 'login'">{{ t.signIn }}</button>
         <button v-if="!staff && view === 'login'" type="button" class="underline" @click="view = 'verify'">{{ t.verifyEmail }}</button>
-        <button v-if="view === 'login'" type="button" class="underline" @click="view = 'reset'">{{ t.forgotPassword }}</button>
+        <button v-if="view === 'login'" type="button" class="vx-authalt" @click="view = 'reset'">{{ t.forgotPassword }}</button>
         <button v-if="staff && view === 'login'" type="button" class="underline" @click="view = 'invite'">{{ t.acceptInvite }}</button>
         <button v-if="view === 'verify'" type="button" class="underline" :disabled="busy" @click="resend">{{ t.resendVerification }}</button>
         <button v-if="view === 'reset'" type="button" class="underline" :disabled="busy" @click="requestReset">{{ t.resetPassword }}</button>

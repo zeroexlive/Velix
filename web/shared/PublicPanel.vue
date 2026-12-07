@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import identityArt from './assets/identity.webp'
+import tradeArt from './assets/trade.webp'
 
 // Public-site panel: hash-routed public concepts (#/markets, #/fees, …)
 // rendered from real public APIs only. Empty lists stay empty, legal is
@@ -56,6 +58,10 @@ const contactEmail = ref('')
 const consent = ref(false)
 const channelType = ref('domain')
 const identifier = ref('')
+const query = ref('')
+const category = ref('')
+const marketTab = ref<'spot' | 'favorites' | 'usdt'>('spot')
+const favorites = ref<string[]>(JSON.parse(localStorage.getItem('velix-favorites') || '[]'))
 
 const current = computed(() => sections.find((s) => s.slug === slug.value) ?? sections[0]!)
 const isForm = computed(() =>
@@ -77,6 +83,23 @@ const summary = computed(() => {
   if (typeof data.value?.note === 'string') return data.value.note
   return ''
 })
+
+const visibleRows = computed(() =>
+  rows.value.filter((row) => {
+    const text = JSON.stringify(row).toLowerCase()
+    if (query.value && !text.includes(query.value.toLowerCase())) return false
+    if (category.value && !text.includes(category.value.toLowerCase())) return false
+    if (slug.value === 'markets' && marketTab.value === 'favorites')
+      return favorites.value.includes(String(row.symbol ?? ''))
+    if (slug.value === 'markets' && marketTab.value === 'usdt')
+      return String(row.symbol ?? '').endsWith('USDT')
+    return true
+  }),
+)
+// Banner per preview: about/help-public use identity art, fees trade art.
+const bannerArt = computed(() =>
+  slug.value === 'fees' ? tradeArt : ['about', 'help-public'].includes(slug.value) ? identityArt : '',
+)
 
 function pathFor(s: string): string {
   if (s === 'announcements') return `/api/v1/public/announcements?locale=${props.locale}`
@@ -147,15 +170,19 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="mb-6 rounded-[24px] border border-line bg-surface p-5" :aria-label="t.publicSite">
-    <div class="flex flex-wrap items-center gap-3">
-      <h2 class="text-xl font-bold">{{ t.publicSite }}</h2>
-      <span class="rounded-full border border-line px-3 py-1 text-xs text-subdued">
-        {{ t.gatesBlocked }} · {{ t.pilotNoGo }}
-      </span>
-      <span class="text-xs text-subdued">{{ t.referenceOnly }}</span>
+  <section class="mb-6" :aria-label="t.publicSite">
+    <div class="vx-pagehead">
+      <div>
+        <h2>{{ t[current.key] ?? current.slug }}</h2>
+        <p>{{ t.gatesBlocked }} · {{ t.pilotNoGo }} · {{ t.referenceOnly }}</p>
+      </div>
+      <div class="vx-pageactions">
+        <button type="button" class="vx-btn vx-btn-dark" @click="go('markets')">{{ t.markets }}</button>
+        <a class="vx-btn" href="#trade">{{ t.trade }}</a>
+        <button type="button" class="vx-btn" @click="go('fees')">{{ t.fees }}</button>
+      </div>
     </div>
-    <nav class="mt-4 flex flex-wrap gap-2" :aria-label="t.publicSite">
+    <nav class="mt-2 flex flex-wrap gap-2" :aria-label="t.publicSite">
       <button
         v-for="s in sections"
         :key="s.slug"
@@ -168,29 +195,124 @@ onMounted(() => {
       </button>
     </nav>
 
-    <h3 class="mt-5 text-lg font-semibold">{{ t[current.key] ?? current.slug }}</h3>
-    <p v-if="['terms', 'privacy', 'risk-disclosure'].includes(slug)" class="mt-1 text-sm text-subdued">
+    <div v-if="bannerArt" class="vx-banner mt-5">
+      <div class="vx-banner-copy">
+        <span class="vx-eyebrow">VELIX / DISCOVER</span>
+        <h3>{{ t[current.key] ?? current.slug }}<em>.</em></h3>
+        <p v-if="summary">{{ summary }}</p>
+        <p v-else>{{ t.foundationNotice }}</p>
+        <div class="flex flex-wrap gap-3">
+          <button type="button" class="vx-btn vx-btn-accent" @click="go('markets')">{{ t.exploreMarkets }} ↗</button>
+          <button type="button" class="vx-btn" @click="go('help-public')">{{ t.helpCenter }} ↗</button>
+        </div>
+      </div>
+      <div class="vx-banner-art">
+        <img :src="bannerArt" alt="" />
+        <span class="vx-art-tag">BUILT FOR WHAT'S NEXT</span>
+      </div>
+    </div>
+    <p v-if="['terms', 'privacy', 'risk-disclosure'].includes(slug)" class="mt-3 text-sm text-subdued">
       {{ t.draftNotice }}
     </p>
-    <p v-if="summary" class="mt-2 max-w-3xl text-sm text-subdued">{{ summary }}</p>
+    <p v-if="summary && !bannerArt" class="mt-3 max-w-3xl text-sm text-subdued">{{ summary }}</p>
     <p v-if="error" class="mt-2 text-sm text-red-700" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-2 text-sm font-semibold" role="status">{{ notice }}</p>
 
-    <ul v-if="rows.length" class="mt-4 grid gap-2 md:grid-cols-2">
-      <li v-for="(row, i) in rows" :key="i" class="rounded-[16px] border border-line p-3 text-sm">
+    <!-- Markets preview: cards + directory table, real local data only.
+         No local last trade yet = dash, never a preview price. -->
+    <template v-if="slug === 'markets'">
+      <div class="vx-marketcards mt-5">
+        <button v-for="row in visibleRows" :key="String(row.symbol)" type="button" class="vx-marketcard" @click="go('markets')">
+          <b>{{ String(row.symbol ?? '').replace(/USDT$/, '') }}</b>
+          <small>{{ row.symbol }} · {{ row.status }}</small>
+          <span class="vx-mprice">—</span>
+          <small>{{ t.localLastTrade }} · {{ t.referenceOnly }}</small>
+        </button>
+      </div>
+      <span class="vx-eyebrow">MARKET DIRECTORY</span>
+      <div class="vx-pagehead" style="margin-top: 8px"><h2 style="font-size: 38px">{{ t.allSpotMarkets }}</h2></div>
+      <div class="vx-tablecard">
+        <div class="vx-subtabs">
+          <button type="button" :class="{ active: marketTab === 'spot' }" @click="marketTab = 'spot'">Spot</button>
+          <button type="button" :class="{ active: marketTab === 'favorites' }" @click="marketTab = 'favorites'">{{ t.favorites }}</button>
+          <button type="button" :class="{ active: marketTab === 'usdt' }" @click="marketTab = 'usdt'">USDT</button>
+          <input v-model="query" :placeholder="t.search" :aria-label="t.search" />
+        </div>
+        <table>
+          <thead><tr>
+            <th>{{ t.pair }}</th><th>{{ t.localLastTrade }}</th><th>{{ t.change24h }}</th>
+            <th>{{ t.volume }} (USDT)</th><th>{{ t.status }}</th><th>{{ t.action }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="row in visibleRows" :key="String(row.symbol)">
+              <td><b>{{ String(row.symbol ?? '').replace(/USDT$/, '/USDT') }}</b></td>
+              <td>—</td><td>—</td><td>—</td>
+              <td><span class="vx-status warn">{{ row.status }}</span></td>
+              <td><a class="vx-btn vx-btn-dark" href="#trade">{{ t.trade }}</a></td>
+            </tr>
+            <tr v-if="visibleRows.length === 0"><td colspan="6" class="text-subdued">{{ t.emptyPublished }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <!-- Fees preview: filter + maker/taker table from market policy. -->
+    <div v-else-if="slug === 'fees'" class="vx-tablecard mt-5">
+      <h3>{{ t.fees }}</h3>
+      <div class="vx-filters">
+        <label>{{ t.asset }}<input v-model="query" :placeholder="t.asset" /></label>
+        <button type="button" class="vx-btn">{{ t.filter }}</button>
+      </div>
+      <table>
+        <thead><tr>
+          <th>{{ t.asset }}</th><th>{{ t.maker }}</th><th>{{ t.taker }}</th>
+          <th>{{ t.status }}</th><th>{{ t.action }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="row in visibleRows" :key="String(row.symbol)">
+            <td><b>{{ row.symbol }}</b></td>
+            <td>{{ (Number(row.maker_fee_bps) / 100).toFixed(2) }}%</td>
+            <td>{{ (Number(row.taker_fee_bps) / 100).toFixed(2) }}%</td>
+            <td><span class="vx-status warn">{{ row.status }}</span></td>
+            <td><button type="button" class="vx-btn" @click="go('fees')">{{ t.fees }}</button></td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="5" class="text-subdued">{{ t.emptyPublished }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Help preview: directory search/category + article table. -->
+    <div v-else-if="slug === 'help-public' || slug === 'faq'" class="vx-tablecard mt-5">
+      <h3>{{ t.helpCenter }}</h3>
+      <div class="vx-filters">
+        <label style="flex: 1">{{ t.search }}<input v-model="query" :placeholder="t.search" /></label>
+        <label style="flex: 1">{{ t.category }}<input v-model="category" :placeholder="t.category" /></label>
+      </div>
+      <table>
+        <thead><tr><th>{{ t.article }}</th><th>{{ t.category }}</th><th>{{ t.updated }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ row.title ?? row.id ?? '—' }}</b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
+            <td>{{ (row.data as Record<string, unknown> | undefined)?.category ?? '—' }}</td>
+            <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="3" class="text-subdued">{{ t.emptyPublished }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ul v-else-if="visibleRows.length" class="mt-4 grid gap-2 md:grid-cols-2">
+      <li v-for="(row, i) in visibleRows" :key="i" class="rounded-[16px] border border-line bg-surface p-3 text-sm">
         <span class="font-semibold">
           {{ row.display ?? row.title ?? row.symbol ?? row.handle ?? row.asset_id ?? row.id ?? '—' }}
         </span>
         <span class="ms-2 text-subdued">
           {{ row.status ?? row.deposit_status ?? row.network ?? '' }}
         </span>
-        <span v-if="row.maker_fee_bps !== undefined" class="ms-2 text-subdued">
-          maker {{ row.maker_fee_bps }}bps · taker {{ row.taker_fee_bps }}bps
-        </span>
         <p v-if="row.body" class="mt-1 text-subdued">{{ row.body }}</p>
       </li>
     </ul>
-    <p v-else-if="data && !isForm" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
+    <p v-else-if="data && !isForm && slug !== 'markets'" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
 
     <form v-if="isForm" class="mt-4 grid max-w-xl gap-3" @submit.prevent="submitForm">
       <template v-if="slug === 'official-verify'">

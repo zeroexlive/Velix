@@ -74,3 +74,48 @@ Donut valuation depends on local last trade (no reference valuation).
 Admin series is daily counts (preview granularity unknown/synthetic).
 Spot % slider uses available balance only (holds excluded). New
 strings x9 locales unreviewed.
+
+## Per-screen audit batch 1 (12 screens)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity4/` (preview left, ours right).
+Common pattern applied: page head (large title + subtitle + pill
+actions), split-art banner, table card with filters/status pills.
+Audited so far: home, spot, admin overview (rounds 1-3) + batch 1
+below = 15 of 151 previews; remaining screens not yet audited.
+
+- markets: close — cards + directory table (Spot/Favorites/USDT,
+  search, Trade pill); only ETH/SOL markets exist, disabled, prices
+  dash (preview BNB/TRX/TON + prices are synthetic, not imported);
+  public section chip nav is extra chrome.
+- fees: close — banner (trade art) + filter + maker/taker % table
+  from real market policy; no network-fee/effective-date columns
+  (no approved network-fee policy to publish).
+- about: close — identity banner + summary; extra chip nav and
+  empty-published line below.
+- help-public: close — identity banner + directory search/category
+  + Article/Category/Updated table; empty (nothing published).
+- overview (dashboard): close — Account overview head + actions,
+  portfolio card (wallet art, dash total, no balances), allocation
+  donut empty ring, Available/In orders/Pending cards, asset table;
+  trader tab bar is extra chrome; Pending has no real source (dash).
+- balances: close — Wallet balances head + Deposit/Withdraw/Hide
+  zero/View history, portfolio + allocation, metric cards, search +
+  hide-zero table; statement section below is extra.
+- order-history: close — filters (pair/status, CSV export) + table
+  ID/Pair/Side/Price/Quantity/Filled%/Status pill; empty (no orders);
+  price/qty are ticks/lots as stored, date-range filter absent.
+- security: close — banner (security art) + method/status table
+  from real security summary; change-password form + login history
+  below (preview actions are separate screens).
+- profile (settings): deviation — banner (identity art) + profile
+  card, but display-name/time-zone/save are not implemented (only
+  language/settings note); recorded, not faked.
+- referral-dashboard: close — wallet banner + copy-link action +
+  masked referral table (ID/Updated/Status); commission/verify/
+  affiliate forms below are extra functional sections.
+- login: close — identity split, "Make it yours.", eyebrow, large
+  Sign in, email/password placeholders, dark submit, Create account
+  + Forgot password pills; MFA field + verify link are extra states.
+- register: close — same split, Create account, confirm password +
+  accept-terms added to match preview, Sign in pill; referral-code
+  field is extra.

@@ -840,3 +840,37 @@ go test ./..., frontend build, smoke, screenshots spot
 light/dark/fa/mobile + admin + side-by-side (outside repo).
 Unrun: live PG/CI/Custodium/SMTP; populated authenticated panels not
 screenshot-verified. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Design fidelity batch 1 (local, not pushed)
+Per-screen audit+fix of 12 previews (markets, fees, about, help-public,
+overview, balances, order-history, security, profile/settings,
+referral-dashboard, login, register): shared page-head/banner/table-card
+pattern, markets cards+directory, fees maker/taker table, help
+directory, portfolio+allocation+metric cards, balances search/hide-zero,
+orders filters/table, security/profile/referral banners, auth
+confirm-password/accept-terms + pill actions. 22 new i18n keys x9
+(263/locale, unreviewed). Verdicts in docs/design-fidelity.md
+(15/151 previews audited incl. rounds 1-3). Verified: go vet,
+go test ./..., frontend build, smoke readyz blocked/no_go/
+trade_ready=false + production refused exit 2, authenticated
+screenshots + side-by-side in ~/workspace/your_files/velix-fidelity4/.
+Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## User dashboard (Ourbit-inspired, local, not pushed)
+Lucas supplied an Ourbit profile screenshot; extracted sections
+Profile/Vouchers/Security/Identification/Referral/Withdrawal
+Addr./Contacts/Sub-Account Management/API Management/Settings built as
+`web/shared/UserDashboard.vue` (left section nav + cards, Velix editorial
+style; no personal data from screenshot used). Real data only: masked
+email, real UID, sign-up time (accountView now exposes created_at),
+last login from login history, daily withdrawal limit unavailable
+(withdrawals disabled, dash), Identification records-only/KYC
+undecided with Verify Now to section, Spot maker/taker fees from real
+market policy (no futures), real referral link. Security/API/addresses/
+settings wired to existing APIs/panels; Vouchers + Sub-Account
+Management gated unavailable (no backend, new scope, not faked).
+13 new i18n keys x9 (276/locale, unreviewed). Verified: go vet,
+go test ./..., frontend build, smoke readyz blocked/no_go/
+trade_ready=false + production refused exit 2, authenticated
+screenshots in ~/workspace/your_files/velix-dashboard/.
+Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
