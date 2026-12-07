@@ -11,6 +11,7 @@ import AdminPanel from './AdminPanel.vue'
 import SupportPanel from './SupportPanel.vue'
 import CoveragePanel from './CoveragePanel.vue'
 import ReferralPanel from './ReferralPanel.vue'
+import PublicPanel from './PublicPanel.vue'
 
 // Shell: navigation chrome, locale/RTL switching, auth, trader spot +
 // withdrawal panels and the admin finance panel, wired to real APIs.
@@ -80,6 +81,7 @@ watchEffect(() => {
         />
       </div>
     </main>
+    <PublicPanel v-if="props.workspace === 'trader'" :t="t" :locale="localeId" />
     <TraderPanel v-if="props.workspace === 'trader'" :t="t" />
     <CoveragePanel v-if="props.workspace === 'trader'" :t="t" workspace="trader" />
     <ReferralPanel v-if="props.workspace === 'trader'" :t="t" workspace="trader" />

@@ -36,6 +36,13 @@ const (
 	KindAttachment   = "ticket_attachment"
 	KindPolicy       = "risk_policy"
 	KindTransfer     = "internal_transfer"
+	KindInquiry      = "public_inquiry"
+	KindFeedback     = "product_feedback"
+	KindListing      = "listing_application"
+	KindEvent        = "event"
+	KindJob          = "job"
+	KindChannel      = "verified_channel"
+	KindDownload     = "download_release"
 )
 
 var validStatuses = map[string]map[string]bool{
@@ -48,6 +55,13 @@ var validStatuses = map[string]map[string]bool{
 	KindAttachment:   {"quarantined": true},
 	KindPolicy:       {"proposed": true, "approved": true, "rejected": true},
 	KindTransfer:     {"completed": true},
+	KindInquiry:      {"received": true, "triaged": true, "closed": true},
+	KindFeedback:     {"received": true, "triaged": true, "closed": true},
+	KindListing:      {"received": true, "under_review": true, "closed": true},
+	KindEvent:        {"proposed": true, "published": true, "rejected": true, "archived": true},
+	KindJob:          {"proposed": true, "published": true, "rejected": true, "archived": true},
+	KindChannel:      {"proposed": true, "published": true, "rejected": true, "archived": true},
+	KindDownload:     {"proposed": true, "published": true, "rejected": true, "archived": true},
 }
 
 // Record is one coverage record. Content is attachment bytes only and is
@@ -146,6 +160,25 @@ func validate(r Record) error {
 		if err := ValidatePolicy(r.Data["key"], r.Data["value"]); err != nil {
 			return err
 		}
+	case KindInquiry, KindFeedback, KindListing:
+		if strings.TrimSpace(r.Title) == "" || strings.TrimSpace(r.Body) == "" ||
+			r.Data["consent"] != "true" {
+			return fmt.Errorf("%w: title/body/consent required", ErrValidation)
+		}
+	case KindEvent, KindJob:
+		if strings.TrimSpace(r.Title) == "" {
+			return fmt.Errorf("%w: title required", ErrValidation)
+		}
+	case KindChannel:
+		if !oneOf(r.Data["channel_type"], "domain", "email", "social") ||
+			strings.TrimSpace(r.Data["identifier"]) == "" {
+			return fmt.Errorf("%w: channel_type/identifier required", ErrValidation)
+		}
+	case KindDownload:
+		if strings.TrimSpace(r.Data["platform"]) == "" ||
+			!strings.HasPrefix(r.Data["url"], "https://") {
+			return fmt.Errorf("%w: platform/https url required", ErrValidation)
+		}
 	}
 	return nil
 }
@@ -216,6 +249,20 @@ func prefixFor(kind string) string {
 		return "pol_"
 	case KindTransfer:
 		return "itr_"
+	case KindInquiry:
+		return "inq_"
+	case KindFeedback:
+		return "fbk_"
+	case KindListing:
+		return "lst_"
+	case KindEvent:
+		return "evt_"
+	case KindJob:
+		return "job_"
+	case KindChannel:
+		return "chn_"
+	case KindDownload:
+		return "dlr_"
 	}
 	return "cov_"
 }
@@ -272,6 +319,8 @@ func (s *Service) Review(ctx context.Context, kind, id, actor string, approve bo
 	if approve {
 		if kind == KindBlacklist {
 			status = "active"
+		} else if kind == KindEvent || kind == KindJob || kind == KindChannel || kind == KindDownload {
+			status = "published"
 		} else {
 			status = "approved"
 		}

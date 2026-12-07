@@ -44,6 +44,12 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
   quarantined ticket attachments, risk policies, internal transfers;
   no seeded content), tranche 1 RBAC additions.
 
+- `0012_referral.sql` — referral/affiliate records (codes, attribution,
+  commission policy default disabled).
+- `0013_public_site.sql` — public intake/CMS record kinds in
+  coverage_records (inquiries, feedback, listings, events, jobs,
+  verified channels, download releases; nothing seeded).
+
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +
 integration tests). It was NOT run on the build cell (no PostgreSQL /

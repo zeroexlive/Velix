@@ -52,6 +52,7 @@ type Server struct {
 	coverage              *coverage.Service
 	referral              *referral.Service
 	referralVerifyLimiter *auth.Limiter
+	publicIntakeLimiter   *auth.Limiter
 	mmOrderLimiter        *auth.Limiter
 	wsMu                  sync.Mutex
 	wsClients             map[*wsClient]bool
@@ -164,6 +165,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		coverage:              coverage.NewService(coverage.NewMemoryStore()),
 		referral:              referral.NewService(referral.NewMemoryStore(), led),
 		referralVerifyLimiter: auth.NewLimiter(30, time.Minute, nil),
+		publicIntakeLimiter:   auth.NewLimiter(30, time.Minute, nil),
 		mmOrderLimiter:        auth.NewLimiter(600, time.Minute, nil),
 		wsClients:             map[*wsClient]bool{},
 		orderLimiter:          auth.NewLimiter(60, time.Minute, nil),
@@ -186,6 +188,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerLaunchGateRoutes()
 	s.registerCoverageRoutes()
 	s.registerReferralRoutes()
+	s.registerPublicRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s

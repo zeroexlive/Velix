@@ -677,3 +677,26 @@ Authenticated referral panels verified by API tests, not screenshot.
 Commission economics unset by design (disabled/0 until Lucas approves
 a policy). Email unavailable, USDT unverified, gates BLOCKED / pilot
 NO-GO. Nothing pushed for this tranche.
+
+## Public-site tranche — 2026-12-07 (local only, not pushed)
+Delivered: public coverage scored 8/14/18 -> 34 implemented / 6 partial /
+0 pending of 40 (`docs/public-site.md`, `/api/v1/public/coverage`).
+Fees from market policy, FAQ/events/careers/community/downloads
+published-records only (CMS maker-checker publish), legal drafts marked
+draft_not_approved, reserves evidence_unavailable, demo unavailable,
+announcement/leader detail, honest public pages, consent-gated
+rate-limited inquiry/feedback/listing intake with opaque receipts,
+exact-match verify-channel (identifier never fetched), sitemap/robots,
+SEO meta, hash-routed PublicPanel, 24 strings x 9 locales (unreviewed),
+migration 0013, OpenAPI v1.3.0-sandbox.
+Verified: `go vet ./...`, `go test ./...` pass (incl. public honest
+empties, intake consent, CS content deny, maker-checker publish,
+lookalike channel not_listed, sitemap public-only); frontend build
+pass; smoke readyz blocked/no_go trade_ready=false, coverage public
+34/6/0, verify-channel registry_empty, production refused exit 2.
+Screenshots vanilla Chrome Headless Shell in
+`~/workspace/your_files/velix-public/` (markets/fees 1440, mobile 390,
+fa RTL fees), visually inspected.
+Failed/unrun: live PostgreSQL NOT run (no server/Docker; bounded apt
+update timed out, no package lists; migration 0013 compile-reviewed).
+GitHub CI not run. Nothing pushed for this tranche.
