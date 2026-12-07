@@ -69,7 +69,7 @@ const aliases: Record<string, string> = {
   settings: 'gear', profile: 'user', vouchers: 'ticket',
   identification: 'id', addresses: 'book', addressBook: 'book',
   subAccounts: 'layers', overview: 'grid', operationsOverview: 'grid',
-  users: 'users', gates: 'lock', launchGates: 'lock', audit: 'search',
+  users: 'users', staff: 'users', staffAccounts: 'users', gates: 'lock', launchGates: 'lock', audit: 'search',
   auditTrail: 'search', content: 'megaphone', announcements: 'megaphone',
   email: 'mail', emailDelivery: 'mail', queue: 'list', lookup: 'search',
   escalations: 'flag', macros: 'book', coverage: 'grid', growth: 'chart',

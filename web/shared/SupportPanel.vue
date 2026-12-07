@@ -17,8 +17,8 @@ const tabs: { id: Tab; key: string }[] = [
   { id: 'macros', key: 'macros' },
 ]
 
-interface Ticket { id: string; subject: string; status: string; priority: string; escalated_to?: string }
-interface Message { id: string; author_role: string; visibility: string; body: string }
+interface Ticket { id: string; subject: string; status: string; priority: string; escalated_to?: string; category?: string; assignee_uid?: string; owner_uid?: string; created_at?: string }
+interface Message { id: string; author_role: string; visibility: string; body: string; created_at?: string }
 
 const error = ref('')
 const notice = ref('')
@@ -31,6 +31,7 @@ const replyBody = ref('')
 const noteBody = ref('')
 const lookupQuery = ref('')
 const lookupResult = ref('')
+const lookupRows = ref<{ k: string; v: string }[]>([])
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
@@ -87,6 +88,9 @@ async function lookup() {
       `/staff/v1/cs/lookup?q=${encodeURIComponent(lookupQuery.value)}`,
     )
     lookupResult.value = JSON.stringify(res, null, 2)
+    lookupRows.value = Object.entries(res).map(([k, v]) => ({
+      k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
+    }))
   } catch (e) {
     fail(e)
   }
@@ -98,6 +102,7 @@ onMounted(load)
 <template>
   <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="support-panel">
     <h2 class="text-lg font-bold">{{ props.t.support }}</h2>
+    <div class="vx-csnotice">{{ props.t.csNotice }}</div>
     <nav class="mt-3 flex flex-wrap gap-2" :aria-label="props.t.support">
       <button
         v-for="item in tabs"
@@ -115,59 +120,92 @@ onMounted(load)
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
 
-    <div v-if="tab === 'queue'" class="mt-4 grid gap-4 text-sm md:grid-cols-2">
-      <div>
-        <ul class="space-y-2">
-          <li v-for="ticket in tickets" :key="ticket.id">
-            <button class="text-start underline" @click="open(ticket)">
-              {{ ticket.subject }} · {{ ticket.status }} · {{ ticket.priority }}
-            </button>
-          </li>
-        </ul>
-        <p v-if="tickets.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+    <div v-if="tab === 'queue'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.ticketQueue }}</h3>
+        <table>
+          <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.assignee }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <tbody>
+            <tr v-for="ticket in tickets" :key="ticket.id">
+              <td class="font-mono">{{ String(ticket.id).slice(0, 8) }}</td><td>{{ ticket.subject }}</td>
+              <td><span class="vx-status">{{ ticket.priority }}</span></td>
+              <td class="font-mono">{{ ticket.assignee_uid ?? '—' }}</td>
+              <td><span class="vx-status warn">{{ ticket.status }}</span></td>
+              <td><button class="vx-pillbtn" @click="open(ticket)">{{ props.t.openTicket }}</button></td>
+            </tr>
+            <tr v-if="tickets.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ tickets.length }}</span><span>1 / 1</span></p>
       </div>
-      <div v-if="selected">
-        <h3 class="font-semibold">{{ selected.subject }}</h3>
-        <ul class="mt-2 space-y-2">
-          <li v-for="m in messages" :key="m.id">
-            <span class="font-semibold">{{ m.author_role }}</span>
-            <span v-if="m.visibility === 'internal'"> ({{ props.t.internalNote }})</span>:
+      <div v-if="selected" class="vx-casegrid">
+        <div class="vx-formcard">
+          <h3>{{ props.t.caseWorkspace }} · {{ selected.subject }}</h3>
+          <div v-for="m in messages" :key="m.id" class="vx-msg" :class="{ internal: m.visibility === 'internal' }">
+            <small>{{ m.author_role }}<span v-if="m.visibility === 'internal'"> · {{ props.t.internalNote }}</span><span v-if="m.created_at"> · {{ String(m.created_at).slice(0, 16).replace('T', ' ') }}</span></small>
             {{ m.body }}
-          </li>
-        </ul>
-        <textarea v-model="replyBody" class="mt-3 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.reply" />
-        <button class="mt-1 rounded-full border border-line px-3 py-1" @click="send('reply')">
-          {{ props.t.reply }}
-        </button>
-        <textarea v-model="noteBody" class="mt-3 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.internalNote" />
-        <button class="mt-1 rounded-full border border-line px-3 py-1" @click="send('note')">
-          {{ props.t.internalNote }}
-        </button>
+          </div>
+          <p v-if="messages.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+          <textarea v-model="replyBody" class="mt-3 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.reply" />
+          <button class="vx-btn vx-btn-accent mt-1" @click="send('reply')">{{ props.t.reply }}</button>
+          <textarea v-model="noteBody" class="mt-3 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.internalNote" />
+          <button class="vx-pillbtn mt-1" @click="send('note')">{{ props.t.internalNote }}</button>
+        </div>
+        <div class="vx-formcard">
+          <h3>{{ props.t.caseWorkspace }}</h3>
+          <div class="vx-kv">
+            <div><small>{{ props.t.status }}</small><b>{{ selected.status }}</b></div>
+            <div><small>{{ props.t.priority }}</small><b>{{ selected.priority }}</b></div>
+            <div><small>{{ props.t.category }}</small><b>{{ selected.category ?? '—' }}</b></div>
+            <div><small>{{ props.t.assignee }}</small><b class="font-mono">{{ selected.assignee_uid ?? '—' }}</b></div>
+            <div><small>{{ props.t.created }}</small><b>{{ String(selected.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</b></div>
+          </div>
+        </div>
       </div>
     </div>
 
     <div v-else-if="tab === 'lookup'" class="mt-4 text-sm">
-      <div class="flex gap-2">
-        <input v-model="lookupQuery" class="rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.lookup" />
-        <button class="rounded-full border border-line px-3 py-1" @click="lookup">{{ props.t.lookup }}</button>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.lookup }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.lookup }}<input v-model="lookupQuery" :placeholder="props.t.lookup" /></label>
+          <button class="vx-btn vx-btn-accent" @click="lookup">{{ props.t.search }}</button>
+        </div>
+        <table v-if="lookupRows.length">
+          <tbody>
+            <tr v-for="r in lookupRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
+          </tbody>
+        </table>
+        <p v-else class="vx-directory-empty">{{ props.t.noResults }}</p>
       </div>
-      <pre v-if="lookupResult" class="mt-3 overflow-auto whitespace-pre-wrap">{{ lookupResult }}</pre>
     </div>
 
     <div v-else-if="tab === 'escalations'" class="mt-4 text-sm">
-      <ul class="space-y-1">
-        <li v-for="ticket in escalations" :key="ticket.id">
-          {{ ticket.subject }} · {{ ticket.status }} · {{ ticket.escalated_to }}
-        </li>
-      </ul>
-      <p v-if="escalations.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.escalations }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.assignee }}</th></tr></thead>
+          <tbody>
+            <tr v-for="ticket in escalations" :key="ticket.id">
+              <td>{{ ticket.subject }}</td><td><span class="vx-status warn">{{ ticket.status }}</span></td><td>{{ ticket.escalated_to ?? '—' }}</td>
+            </tr>
+            <tr v-if="escalations.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div v-else class="mt-4 text-sm">
-      <ul class="space-y-2">
-        <li v-for="m in macros" :key="m.id"><span class="font-semibold">{{ m.title }}</span>: {{ m.body }}</li>
-      </ul>
-      <p v-if="macros.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.macros }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.message }}</th></tr></thead>
+          <tbody>
+            <tr v-for="m in macros" :key="m.id"><td><b>{{ m.title }}</b></td><td>{{ m.body }}</td></tr>
+            <tr v-if="macros.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 </template>

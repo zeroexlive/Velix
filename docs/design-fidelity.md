@@ -157,3 +157,44 @@ states throughout; no preview balances/prices/records imported.
   release published, honest empty (no fake download links).
 - community: close — identity banner + directory table; no channels
   published, honest empty.
+
+## Per-screen audit batch 3 (14 screens, admin + CS)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity6/` (preview left, ours right;
+screenshot session unauthenticated staff, honest sign-in/no-results,
+populated tables API-tested). Audited so far: 28 + 14 below = 42 of
+151 previews. Admin overview was already counted in rounds 1-3;
+email-health has no pack preview (deviation: metric cards + masked
+recent table in console pattern, SMTP unconfigured = unavailable).
+CS redaction preserved (masked email/UID, memo_present only upstream);
+no preview records imported.
+
+- users: close — filter row + table UID/masked email/verification/
+  created/status pill + row count; no export/open-customer action.
+- admin-markets: close — table pair/tick/lot/min-notional (atomic as
+  stored)/status; create/edit absent (operator config, halt/resume API).
+- staff: close — new Staff tab, table masked email/roles/MFA/status;
+  invite/role-edit forms absent in GUI (API + step-up only).
+- audit: close — table actor/action/target/time; filter/export absent.
+- content (announcements): close — table title/slug/updated/status;
+  create/publish forms absent in GUI (API maker-checker only).
+- journals: close — table ID/operation/actor/created from real ledger
+  journals; debit/credit columns absent (lines not in list payload).
+- admin-withdrawals: close — finance table ID/UID/network/asset/
+  amount/status + reconciliation/treasury cards; review actions API-only.
+- admin-growth: close — table category/subject/status/action for
+  policy/affiliate/payout review; stats/abuse remain JSON detail.
+- monitoring: deviation — key/value table of real monitoring payload,
+  not preview chart layout.
+- cs-queue: close — amber CS notice + table ID/subject/priority/
+  assignee/status/Open ticket + row count; queue filter absent.
+- cs-ticket: close — case workspace split: conversation (internal
+  notes highlighted, never customer-visible) + case-information KV;
+  escalate/resolve actions API-only in GUI.
+- lookup: close — filter row + redacted key/value result table;
+  exact-match only, no sample results.
+- knowledge: close — table subject/category/updated/status + create
+  form below; empty (nothing published/seeded).
+- sla: close — table priority/status/overdue-breach count from real
+  tickets + operator policies; no policy = honest empty, median
+  response not computed.

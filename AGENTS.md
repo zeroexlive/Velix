@@ -920,3 +920,22 @@ subtabs, refresh/theme/hamburger/favorites glyphs replaced.
 Verified: go vet, go test ./..., frontend build, smoke, screenshots
 home/dashboard/admin/mobile in ~/workspace/your_files/velix-icons/.
 Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Design fidelity batch 3 (local, not pushed)
+Admin+CS per-screen audit+fix of 14 previews (users, admin-markets,
+staff, audit, content, journals, admin-withdrawals, admin-growth,
+monitoring, cs-queue, cs-ticket, lookup, knowledge, sla): console
+table-card pattern (filter row, status pills, row count), new Staff
+tab, finance withdrawal/reconciliation/treasury tables, growth review
+table, email-health metric cards + masked recent table (no preview),
+CS amber redaction notice, queue table, case workspace split with
+internal-note highlight + case KV, lookup redacted KV table,
+knowledge/SLA/journals/monitoring tables replacing JSON dumps.
+14 new i18n keys x9 locales (310/locale, unreviewed). Audited
+42/151 previews. Verified: go vet, go test ./..., frontend build,
+smoke readyz blocked/no_go/trade_ready=false + production refused
+exit 2, screenshots + side-by-side in
+~/workspace/your_files/velix-fidelity6/ (unauthenticated staff
+session, honest sign-in/no-results). Unrun: live PG/CI/Custodium/
+SMTP; populated staff tables API-tested, not screenshot-verified.
+Gates BLOCKED, pilot NO-GO. Not pushed.

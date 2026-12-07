@@ -7,7 +7,7 @@ import { api, ApiFailure } from './api'
 // Unknown/break states render as-is; nothing is auto-adjusted here.
 const props = defineProps<{ t: Record<string, string> }>()
 
-interface Withdrawal { id: string; network: string; asset_id: string; status: string }
+interface Withdrawal { id: string; network: string; asset_id: string; status: string; owner_uid?: string; amount_atomic?: string }
 interface ReconRow { asset_id: string; status: string; severity: string }
 
 const queue = ref<Withdrawal[]>([])
@@ -40,28 +40,39 @@ onMounted(load)
   <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="finance-panel">
     <h2 class="text-lg font-bold">{{ props.t.financeTitle }}</h2>
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
-    <div class="mt-4 grid gap-4 md:grid-cols-3">
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.reviewQueue }}</h3>
-        <ul class="mt-2 text-sm">
-          <li v-for="w in queue" :key="w.id">
-            {{ w.network }}:{{ w.asset_id }} · {{ w.status }}
-          </li>
-        </ul>
-        <p v-if="queue.length === 0" class="text-sm text-subdued">{{ props.t.noResults }}</p>
+    <div class="vx-tablecard mt-4">
+      <h3>{{ props.t.withdrawalsTitle }} · {{ props.t.reviewQueue }}</h3>
+      <table>
+        <thead><tr><th>ID</th><th>UID</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="w in queue" :key="w.id">
+            <td class="font-mono">{{ String(w.id).slice(0, 8) }}</td><td class="font-mono">{{ w.owner_uid ?? '—' }}</td>
+            <td>{{ w.network }}</td><td>{{ w.asset_id }}</td><td class="font-mono">{{ w.amount_atomic ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ w.status }}</span></td>
+          </tr>
+          <tr v-if="queue.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody>
+      </table>
+      <p class="vx-rowcount"><span>{{ queue.length }}</span><span>1 / 1</span></p>
+    </div>
+    <div class="vx-split2">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.reconciliation }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th><th>{{ props.t.priority }}</th></tr></thead>
+          <tbody>
+            <tr v-for="r in recon" :key="r.asset_id">
+              <td>{{ r.asset_id }}</td>
+              <td><span :class="r.status === 'ok' ? 'vx-status ok' : 'vx-status warn'">{{ r.status }}</span></td>
+              <td>{{ r.severity }}</td>
+            </tr>
+            <tr v-if="recon.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
       </div>
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.reconciliation }}</h3>
-        <ul class="mt-2 text-sm">
-          <li v-for="r in recon" :key="r.asset_id">
-            {{ r.asset_id }} · {{ r.status }} · {{ r.severity }}
-          </li>
-        </ul>
-        <p v-if="recon.length === 0" class="text-sm text-subdued">{{ props.t.noResults }}</p>
-      </div>
-      <div>
-        <h3 class="text-sm font-semibold">{{ props.t.treasury }}</h3>
-        <p class="mt-2 text-sm">{{ treasuryStatus || props.t.noResults }}</p>
+      <div class="vx-formcard">
+        <h3>{{ props.t.treasury }}</h3>
+        <div class="vx-kv"><div><small>{{ props.t.status }}</small><b>{{ treasuryStatus || props.t.noResults }}</b></div></div>
       </div>
     </div>
   </section>

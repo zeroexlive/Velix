@@ -486,3 +486,19 @@ html[data-theme="dark"] .vx-authform button[type="submit"] { background: #b7f99b
 .vx-rail nav a, .vx-usernav button, .vx-mobile-menu a { display: flex; }
 .vx-theme-toggle .vx-navicon, .vx-hamburger .vx-navicon {
   width: 18px; height: 18px; margin-inline-end: 0; vertical-align: middle; }
+
+/* ---- fidelity batch 3: admin/CS console table cards ---- */
+.vx-csnotice { background: #fdf6e0; border: 1px solid #ecd9a0; color: #7a5b12;
+  border-radius: 12px; padding: 12px 16px; font-size: 13px; margin: 14px 0; }
+html[data-theme="dark"] .vx-csnotice { background: #3a3018; border-color: #6b5a26; color: #f1d08a; }
+.vx-rowcount { color: var(--vx-muted); font-size: 12px; padding: 12px 18px 2px;
+  display: flex; justify-content: space-between; }
+.vx-casegrid { display: grid; grid-template-columns: 1.6fr .9fr; gap: 14px; align-items: start; }
+.vx-msg { border-bottom: 1px solid var(--vx-border); padding: 13px 2px; font-size: 13px; }
+.vx-msg small { color: var(--vx-muted); display: block; margin-bottom: 4px; }
+.vx-msg.internal { background: #fdf6e0; border-radius: 10px; padding: 13px 14px; }
+html[data-theme="dark"] .vx-msg.internal { background: #3a3018; }
+.vx-pillbtn { border: 1px solid var(--vx-border); background: var(--vx-surface);
+  color: var(--vx-text); border-radius: 999px; padding: 7px 16px; font-size: 12px; white-space: nowrap; }
+.vx-pillbtn:hover { background: var(--vx-surface2); }
+@media (max-width: 1023px) { .vx-casegrid { grid-template-columns: 1fr; } }

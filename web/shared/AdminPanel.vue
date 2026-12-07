@@ -8,12 +8,13 @@ import NavIcon from './NavIcon.vue'
 // that need step-up surface the API error instead of faking success.
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'overview' | 'users' | 'markets' | 'strategies' | 'gates' | 'audit' | 'content' | 'email'
+type Tab = 'overview' | 'users' | 'markets' | 'staff' | 'strategies' | 'gates' | 'audit' | 'content' | 'email'
 const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'overview', key: 'operationsOverview' },
   { id: 'users', key: 'users' },
   { id: 'markets', key: 'markets' },
+  { id: 'staff', key: 'staffAccounts' },
   { id: 'strategies', key: 'strategyAdmin' },
   { id: 'gates', key: 'launchGates' },
   { id: 'audit', key: 'auditTrail' },
@@ -23,12 +24,13 @@ const tabs: { id: Tab; key: string }[] = [
 
 const error = ref('')
 const overview = ref<Record<string, unknown> | null>(null)
-const customers = ref<{ uid: string; email: string; status: string }[]>([])
+const customers = ref<{ uid: string; email: string; status: string; created_at?: string; email_verified?: boolean; nickname?: string }[]>([])
+const staffList = ref<{ uid: string; email: string; status: string; roles?: string[]; mfa_enabled?: boolean }[]>([])
 const search = ref('')
-const markets = ref<{ symbol: string; display: string; status: string }[]>([])
+const markets = ref<{ symbol: string; display: string; status: string; tick_atomic?: string; lot_atomic?: string; min_notional_atomic?: string }[]>([])
 const audit = ref<{ action: string; actor_uid: string; resource: string; created_at: string }[]>([])
 const strategyOverview = ref<Record<string, unknown> | null>(null)
-const announcements = ref<{ id: string; slug: string; status: string }[]>([])
+const announcements = ref<{ id: string; slug: string; status: string; titles?: Record<string, string>; updated_at?: string }[]>([])
 const emailHealth = ref<Record<string, unknown> | null>(null)
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
 
@@ -91,6 +93,13 @@ const seriesChart = computed(() => {
   }
 })
 
+const pill = (st: string) =>
+  ['active', 'published', 'enabled_sandbox', 'ok', 'completed'].includes(st) ? 'vx-status ok'
+  : ['disabled', 'draft', 'pending_verification', 'halted'].includes(st) ? 'vx-status warn' : 'vx-status'
+const maskEmail = (e: string) => {
+  const [a, b] = e.split('@')
+  return b ? `${(a ?? '').slice(0, 2)}•••@${b}` : e
+}
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
 }
@@ -103,6 +112,10 @@ async function load() {
       `/staff/v1/admin/users?search=${encodeURIComponent(search.value)}`,
     )
     customers.value = u.customers
+    try {
+      const st = await api<{ staff: typeof staffList.value }>('/staff/v1/admin/staff')
+      staffList.value = st.staff
+    } catch { staffList.value = [] }
     const m = await api<{ markets: typeof markets.value }>('/staff/v1/admin/markets')
     markets.value = m.markets
     const a = await api<{ audit_events: typeof audit.value }>('/staff/v1/admin/audit?limit=50')
@@ -218,21 +231,62 @@ onMounted(load)
     </div>
 
     <div v-else-if="tab === 'users'" class="mt-4 text-sm">
-      <div class="flex gap-2">
-        <input v-model="search" class="rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.lookup" />
-        <button class="rounded-full border border-line px-3 py-1" @click="load">{{ props.t.lookup }}</button>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.users }}</h3>
+        <div class="vx-filters">
+          <label>UID / {{ props.t.email }}<input v-model="search" :placeholder="props.t.lookup" /></label>
+          <button class="vx-btn vx-btn-accent" @click="load">{{ props.t.search }}</button>
+        </div>
+        <table>
+          <thead><tr><th>UID</th><th>{{ props.t.email }}</th><th>{{ props.t.verification }}</th><th>{{ props.t.created }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="u in customers" :key="u.uid">
+              <td class="font-mono">{{ u.uid }}</td><td>{{ maskEmail(u.email) }}</td>
+              <td><span :class="u.email_verified ? 'vx-status ok' : 'vx-status warn'">{{ u.email_verified ? props.t.verifyEmail : props.t.unverified }}</span></td>
+              <td>{{ String(u.created_at ?? '—').slice(0, 10) }}</td>
+              <td><span :class="pill(u.status)">{{ u.status }}</span></td>
+            </tr>
+            <tr v-if="customers.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ customers.length }}</span><span>1 / 1</span></p>
       </div>
-      <ul class="mt-3 space-y-1">
-        <li v-for="u in customers" :key="u.uid">{{ u.email }} · {{ u.status }} · {{ u.uid }}</li>
-      </ul>
-      <p v-if="customers.length === 0" class="mt-2 text-subdued">{{ props.t.noResults }}</p>
     </div>
 
     <div v-else-if="tab === 'markets'" class="mt-4 text-sm">
-      <ul class="space-y-1">
-        <li v-for="m in markets" :key="m.symbol">{{ m.display }} · {{ m.status }}</li>
-      </ul>
-      <p v-if="markets.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.markets }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.tickSize }}</th><th>{{ props.t.lotSize }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="m in markets" :key="m.symbol">
+              <td><b>{{ m.display }}</b></td><td class="font-mono">{{ m.tick_atomic ?? '—' }}</td>
+              <td class="font-mono">{{ m.lot_atomic ?? '—' }}</td><td class="font-mono">{{ m.min_notional_atomic ?? '—' }}</td>
+              <td><span :class="pill(m.status)">{{ m.status }}</span></td>
+            </tr>
+            <tr v-if="markets.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ markets.length }}</span><span>1 / 1</span></p>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'staff'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.staffAccounts }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.email }}</th><th>{{ props.t.scopes }}</th><th>MFA</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="a in staffList" :key="a.uid">
+              <td>{{ maskEmail(a.email) }}</td><td>{{ (a.roles ?? []).join(', ') || '—' }}</td>
+              <td><span :class="a.mfa_enabled ? 'vx-status ok' : 'vx-status warn'">{{ a.mfa_enabled ? 'MFA' : '—' }}</span></td>
+              <td><span :class="pill(a.status)">{{ a.status }}</span></td>
+            </tr>
+            <tr v-if="staffList.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ staffList.length }}</span><span>1 / 1</span></p>
+      </div>
     </div>
 
     <div v-else-if="tab === 'strategies'" class="mt-4 text-sm">
@@ -251,25 +305,66 @@ onMounted(load)
     </div>
 
     <div v-else-if="tab === 'audit'" class="mt-4 text-sm">
-      <ul class="space-y-1">
-        <li v-for="(e, i) in audit" :key="i">{{ e.created_at }} · {{ e.action }} · {{ e.resource }}</li>
-      </ul>
-      <p v-if="audit.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.auditTrail }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.actor }}</th><th>{{ props.t.action }}</th><th>{{ props.t.target }}</th><th>{{ props.t.updated }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(e, i) in audit" :key="i">
+              <td class="font-mono">{{ e.actor_uid }}</td><td>{{ e.action }}</td>
+              <td class="font-mono">{{ e.resource }}</td><td>{{ String(e.created_at).slice(0, 16).replace('T', ' ') }}</td>
+            </tr>
+            <tr v-if="audit.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ audit.length }}</span><span>1 / 1</span></p>
+      </div>
     </div>
 
     <div v-else-if="tab === 'email'" class="mt-4 text-sm">
       <template v-if="emailHealth">
-        <p class="font-semibold">{{ props.t.emailDelivery }} · {{ emailHealth.state }}</p>
-        <pre class="mt-2 overflow-auto whitespace-pre-wrap">{{ JSON.stringify(emailHealth, null, 2) }}</pre>
+        <div class="vx-metrics">
+          <div class="vx-metric"><small>{{ props.t.emailDelivery }}</small>
+            <strong>{{ emailHealth.state }}</strong>
+            <span class="sub">{{ emailHealth.configured ? props.t.activeReferrals : props.t.emailDeliveryUnavailable }}</span></div>
+          <div v-for="(n, k) in (emailHealth.counts as Record<string, number> ?? {})" :key="k" class="vx-metric">
+            <small>{{ k }}</small><strong>{{ n }}</strong><span class="sub">{{ props.t.emailDelivery }}</span>
+          </div>
+        </div>
+        <div class="vx-tablecard mt-4">
+          <h3>{{ props.t.emailDelivery }}</h3>
+          <table>
+            <thead><tr><th>{{ props.t.email }}</th><th>{{ props.t.category }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+            <tbody>
+              <tr v-for="(r, i) in ((emailHealth.recent as Record<string, unknown>[] | undefined) ?? [])" :key="i">
+                <td>{{ r.masked_recipient ?? '—' }}</td><td>{{ r.kind ?? '—' }}</td>
+                <td><span :class="pill(String(r.status ?? ''))">{{ r.status ?? '—' }}</span></td>
+                <td>{{ String(r.updated_at ?? r.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+              </tr>
+              <tr v-if="!((emailHealth.recent as unknown[] | undefined)?.length)"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
       </template>
       <p v-else class="text-subdued">{{ props.t.emailDeliveryUnavailable }}</p>
     </div>
 
     <div v-else class="mt-4 text-sm">
-      <ul class="space-y-1">
-        <li v-for="a in announcements" :key="a.id">{{ a.slug }} · {{ a.status }}</li>
-      </ul>
-      <p v-if="announcements.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.announcements }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.subject }}</th><th>Slug</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="a in announcements" :key="a.id">
+              <td>{{ a.titles?.en ?? a.slug }}</td><td class="font-mono">{{ a.slug }}</td>
+              <td>{{ String(a.updated_at ?? '—').slice(0, 10) }}</td>
+              <td><span :class="pill(a.status)">{{ a.status }}</span></td>
+            </tr>
+            <tr v-if="announcements.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ announcements.length }}</span><span>1 / 1</span></p>
+      </div>
     </div>
   </section>
 </template>

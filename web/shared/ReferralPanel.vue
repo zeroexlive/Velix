@@ -235,38 +235,30 @@ onMounted(load)
           {{ props.t.refresh }}
         </button>
       </div>
-      <ul class="space-y-1">
-        <li v-for="p in policies" :key="String(p.id)">
-          v{{ p.version }} · {{ p.status }} · {{ p.rate_bps }}bps
-          <button
-            v-if="p.status === 'proposed'"
-            class="ms-2 rounded-full border border-line px-2 py-0.5"
-            @click="review(`/staff/v1/admin/growth/policy/${p.id}/review`, true)"
-          >
-            {{ props.t.confirm }}
-          </button>
-        </li>
-        <li v-for="a in applications" :key="String(a.id)">
-          {{ props.t.affiliate }} · {{ a.requested_code || a.uid }} · {{ a.status }}
-          <button
-            v-if="a.status === 'pending'"
-            class="ms-2 rounded-full border border-line px-2 py-0.5"
-            @click="review(`/staff/v1/admin/growth/affiliate/${a.id}/review`, true)"
-          >
-            {{ props.t.confirm }}
-          </button>
-        </li>
-        <li v-for="p in payouts" :key="String(p.id)">
-          {{ props.t.commission }} · {{ p.asset_id }} {{ p.amount_atomic }} · {{ p.status }}
-          <button
-            v-if="p.status === 'proposed'"
-            class="ms-2 rounded-full border border-line px-2 py-0.5"
-            @click="review(`/staff/v1/admin/growth/payouts/${p.id}/review`, true)"
-          >
-            {{ props.t.confirm }}
-          </button>
-        </li>
-      </ul>
+      <div class="vx-tablecard">
+        <h3>{{ props.t.growth }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.category }}</th><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <tbody>
+            <tr v-for="p in policies" :key="`pol-${String(p.id)}`">
+              <td>{{ props.t.policies }}</td><td>v{{ p.version }} · {{ p.rate_bps }}bps</td>
+              <td><span class="vx-status warn">{{ p.status }}</span></td>
+              <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/policy/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
+            </tr>
+            <tr v-for="a in applications" :key="`app-${String(a.id)}`">
+              <td>{{ props.t.affiliate }}</td><td>{{ a.requested_code || a.uid }}</td>
+              <td><span class="vx-status warn">{{ a.status }}</span></td>
+              <td><button v-if="a.status === 'pending'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/affiliate/${a.id}/review`, true)">{{ props.t.confirm }}</button></td>
+            </tr>
+            <tr v-for="p in payouts" :key="`pay-${String(p.id)}`">
+              <td>{{ props.t.commission }}</td><td>{{ p.asset_id }} {{ p.amount_atomic }}</td>
+              <td><span class="vx-status warn">{{ p.status }}</span></td>
+              <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/payouts/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
+            </tr>
+            <tr v-if="!policies.length && !applications.length && !payouts.length"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+      </div>
       <div class="flex flex-wrap gap-2">
         <input v-model="payoutUid" class="rounded-[11px] border border-line px-2 py-1" placeholder="10-digit UID" inputmode="numeric" maxlength="10" />
         <input v-model="payoutAsset" class="rounded-[11px] border border-line px-2 py-1" aria-label="asset" />

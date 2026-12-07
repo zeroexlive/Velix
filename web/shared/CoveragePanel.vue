@@ -119,6 +119,13 @@ const rows = computed<Record<string, unknown>[]>(() => {
   return []
 })
 
+const breaches = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.breaches) ? (data.value.breaches as Record<string, unknown>[]) : [])
+const kvRows = computed(() =>
+  Object.entries(data.value ?? {}).map(([k, v]) => ({
+    k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
+  })))
+const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring']
 function rowLabel(row: Record<string, unknown>): string {
   return String(row.title ?? row.subject ?? row.id ?? row.symbol ?? JSON.stringify(row).slice(0, 80))
 }
@@ -241,6 +248,49 @@ onMounted(load)
     <p v-if="tab === 'verification'" class="mt-3 text-sm text-subdued">{{ props.t.kycUndecided }}</p>
     <p v-if="tab === 'attachments'" class="mt-3 text-sm text-subdued">{{ props.t.malwareScanUnavailable }}</p>
 
+    <div v-if="tableTabs.includes(tab)" class="vx-tablecard mt-4 text-sm">
+      <h3>{{ props.t[tabs.find((x) => x.id === tab)?.key ?? ''] ?? tab }}</h3>
+      <table v-if="tab === 'knowledge'">
+        <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.category }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <td>{{ row.title ?? '—' }}</td><td>{{ (row.data as Record<string, string> | undefined)?.category ?? row.locale ?? '—' }}</td>
+            <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
+            <td><span :class="row.status === 'published' ? 'vx-status ok' : 'vx-status warn'">{{ row.status ?? '—' }}</span></td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="tab === 'journals'">
+        <thead><tr><th>ID</th><th>{{ props.t.operation }}</th><th>{{ props.t.actor }}</th><th>{{ props.t.created }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td><td>{{ row.operation ?? '—' }}</td>
+            <td class="font-mono">{{ row.actor_id ?? '—' }}</td><td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="tab === 'sla'">
+        <thead><tr><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th><th>{{ props.t.overdue }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <td>{{ (row.data as Record<string, string> | undefined)?.priority ?? '—' }}</td>
+            <td><span class="vx-status ok">{{ row.status ?? '—' }}</span></td>
+            <td>{{ breaches.filter((b) => b.priority === (row.data as Record<string, string> | undefined)?.priority).length }}</td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <table v-else>
+        <tbody>
+          <tr v-for="r in kvRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
+          <tr v-if="kvRows.length === 0"><td class="text-subdued">{{ props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <p class="vx-rowcount"><span>{{ tab === 'monitoring' ? kvRows.length : rows.length }}</span><span>1 / 1</span></p>
+    </div>
+
     <div class="mt-4 grid gap-4 text-sm md:grid-cols-2">
       <div>
         <ul class="space-y-2">
@@ -333,7 +383,7 @@ onMounted(load)
       </div>
       <div>
         <pre v-if="detail" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(detail, null, 2) }}</pre>
-        <pre v-else-if="data" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data, null, 2) }}</pre>
+        <pre v-else-if="data && !tableTabs.includes(tab)" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data, null, 2) }}</pre>
       </div>
     </div>
   </section>
