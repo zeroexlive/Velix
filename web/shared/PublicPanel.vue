@@ -68,7 +68,7 @@ const favorites = ref<string[]>(JSON.parse(localStorage.getItem('velix-favorites
 
 const current = computed(() => sections.find((s) => s.slug === slug.value) ?? sections[0]!)
 const isForm = computed(() =>
-  ['official-verify', 'feedback', 'support-inquiry', 'listing'].includes(slug.value),
+  ['official-verify', 'feedback', 'support-inquiry', 'listing', 'affiliate'].includes(slug.value),
 )
 const rows = computed<Record<string, unknown>[]>(() => {
   if (!data.value) return []
@@ -104,7 +104,7 @@ const bannerArt = computed(() =>
   slug.value === 'fees' ? tradeArt
     : slug.value === 'reserves' ? securityArt
     : slug.value === 'events' ? walletArt
-    : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca',
+    : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca', 'announcements', 'affiliate',
       'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify'].includes(slug.value) ? identityArt : '',
 )
 
@@ -151,7 +151,7 @@ async function submitForm() {
         ? '/api/v1/public/feedback'
         : slug.value === 'listing'
           ? '/api/v1/public/listing-applications'
-          : '/api/v1/public/inquiries'
+          : '/api/v1/public/inquiries' // affiliate public interest also via inquiry intake
     const res = await api<Record<string, unknown>>(path, {
       method: 'POST',
       body: JSON.stringify({
@@ -311,6 +311,23 @@ onMounted(() => {
           <tr v-if="visibleRows.length === 0"><td colspan="3" class="text-subdued">{{ t.emptyPublished }}</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <div v-else-if="slug === 'announcements'" class="vx-tablecard mt-5">
+      <h3>{{ t.stayInformed }}</h3>
+      <div class="vx-filters"><label>{{ t.category }}<input v-model="category" :placeholder="t.category" /></label>
+      <label>{{ t.search }}<input v-model="query" :placeholder="t.search" /></label></div>
+      <table><thead><tr><th>{{ t.subject }}</th><th>{{ t.category }}</th><th>{{ t.updated }}</th><th>{{ t.status }}</th></tr></thead>
+      <tbody>
+        <tr v-for="(row, i) in visibleRows" :key="i">
+          <td><b>{{ row.title ?? row.slug ?? '—' }}</b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
+          <td>{{ row.category ?? '—' }}</td><td>{{ String(row.updated_at ?? row.published_at ?? '—').slice(0, 10) }}</td>
+          <td><span class="vx-status warn">{{ row.status ?? 'published' }}</span></td>
+        </tr>
+        <tr v-if="visibleRows.length === 0"><td colspan="4"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+      </tbody></table>
+      <h3>{{ t.announcementDetail }}</h3>
+      <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ visibleRows[0]?.body ?? t.emptyPublished }}</p>
     </div>
 
     <div v-else-if="['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers'].includes(slug)" class="vx-tablecard mt-5">

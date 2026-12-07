@@ -96,6 +96,14 @@ onMounted(load)
         </tbody>
       </table>
     </div>
+    <div v-for="sec in [props.t.copyPortfolio, props.t.copySetup, props.t.copyHistory, props.t.leadTraderProfile, props.t.copyDetail]" :key="sec" class="vx-tablecard">
+      <h3>{{ sec }}</h3>
+      <table><thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.status }}</th></tr></thead>
+      <tbody>
+        <tr v-for="sub in subs" :key="sec + sub.id"><td><b>{{ sub.symbol }}</b></td><td><span class="vx-status warn">{{ sub.state }}</span></td></tr>
+        <tr v-if="subs.length === 0"><td colspan="2" class="text-subdued">{{ enabled ? props.t.noResults : props.t.strategiesDisabled }}</td></tr>
+      </tbody></table>
+    </div>
     <div class="vx-banner">
       <div class="vx-banner-copy">
         <span class="vx-eyebrow">VELIX / STRATEGIES</span>

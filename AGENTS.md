@@ -948,3 +948,17 @@ split-form pattern, typed-CLOSE closure confirmation, recover/reset
 auth views split, MFA heading. Audited 57/151. 7 new i18n keys x9
 (317/locale, unreviewed). Honest draft/unavailable states; gates
 BLOCKED, pilot NO-GO. Not pushed.
+
+## Design fidelity batch 5 (local, not pushed)
+20 previews audited+fixed (adjustments, admin-copy, admin-dca,
+admin-deposits, admin-login, admin-orders, admin-strategy-runs,
+admin-trades, affiliate, announcement-detail, announcements,
+approval-detail, assets, blacklist, copy-detail, copy-history,
+copy-portfolio, copy-setup, copy-trader, cs-deposit): admin
+surveillance/assets/adjustments tabs + strategy table cards replacing
+JSON, public announcements table/detail + affiliate split form, copy
+sub-screen activity tables, blacklist table, CS deposit investigation.
+Audited 77/151. 17 new i18n keys x9 (334/locale, unreviewed).
+Verified: go vet, go test ./..., frontend build, smoke, screenshots
++ side-by-side in ~/workspace/your_files/velix-fidelity8/.
+Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.

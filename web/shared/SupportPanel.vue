@@ -8,13 +8,14 @@ import NavIcon from './NavIcon.vue'
 // CS has no financial mutation surface here (API denies it too).
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'queue' | 'lookup' | 'escalations' | 'macros'
+type Tab = 'queue' | 'lookup' | 'escalations' | 'macros' | 'deposit'
 const tab = ref<Tab>('queue')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'queue', key: 'ticketQueue' },
   { id: 'lookup', key: 'lookup' },
   { id: 'escalations', key: 'escalations' },
   { id: 'macros', key: 'macros' },
+  { id: 'deposit', key: 'depositInvestigation' },
 ]
 
 interface Ticket { id: string; subject: string; status: string; priority: string; escalated_to?: string; category?: string; assignee_uid?: string; owner_uid?: string; created_at?: string }
@@ -32,6 +33,16 @@ const noteBody = ref('')
 const lookupQuery = ref('')
 const lookupResult = ref('')
 const lookupRows = ref<{ k: string; v: string }[]>([])
+const depositId = ref('')
+const depositRows = ref<{ k: string; v: string }[]>([])
+async function investigateDeposit() {
+  error.value = ''
+  try {
+    const res = await api<Record<string, unknown>>(`/staff/v1/cs/deposits/${encodeURIComponent(depositId.value)}`)
+    const flat = (res.deposit as Record<string, unknown> | undefined) ?? res
+    depositRows.value = Object.entries(flat).map(([k, v]) => ({ k, v: typeof v === 'object' ? JSON.stringify(v) : String(v) }))
+  } catch (e) { fail(e) }
+}
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
@@ -192,6 +203,20 @@ onMounted(load)
             <tr v-if="escalations.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'deposit'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.depositInvestigation }}</h3>
+        <div class="vx-filters">
+          <label>ID<input v-model="depositId" placeholder="deposit_id" /></label>
+          <button class="vx-btn vx-btn-accent" @click="investigateDeposit">{{ props.t.search }}</button>
+        </div>
+        <table v-if="depositRows.length"><tbody>
+          <tr v-for="r in depositRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
+        </tbody></table>
+        <p v-else class="vx-directory-empty">{{ props.t.noResults }}</p>
       </div>
     </div>
 

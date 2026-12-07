@@ -129,7 +129,7 @@ const kvRows = computed(() =>
   Object.entries(data.value ?? {}).map(([k, v]) => ({
     k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
   })))
-const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring']
+const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring', 'blacklist']
 function rowLabel(row: Record<string, unknown>): string {
   return String(row.title ?? row.subject ?? row.id ?? row.symbol ?? JSON.stringify(row).slice(0, 80))
 }
@@ -284,6 +284,17 @@ onMounted(load)
             <td>{{ breaches.filter((b) => b.priority === (row.data as Record<string, string> | undefined)?.priority).length }}</td>
           </tr>
           <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="tab === 'blacklist'">
+        <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.message }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
+            <td>{{ row.subject ?? row.subject_type ?? '—' }}</td><td>{{ row.reason ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
       <table v-else>

@@ -229,3 +229,35 @@ draft/unavailable states throughout; no preview records imported.
 - reset: close — auth split, token + new-password confirm view.
 - mfa: close — two-factor verification heading/label on enrolment and
   login code field; recovery codes shown once after enrolment.
+
+## Per-screen audit batch 5 (20 screens)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity8/` (preview left, ours right).
+Audited so far: 57 + 20 below = 77 of 151 previews. Honest
+empty/disabled states throughout; no preview records imported.
+17 new i18n keys x9 locales (334/locale, unreviewed; fa translated,
+other locales English pending native review).
+
+- adjustments/approval-detail: close — table card + approval-detail/
+  guardrails split; no list endpoint, honest empty (maker-checker
+  actions API-only).
+- admin-copy/admin-dca/admin-strategy-runs: close — strategy tab now
+  copy/DCA/runs table cards from real overview counts (JSON dump
+  removed); strategies disabled by default.
+- admin-deposits/admin-orders/admin-trades: close — new surveillance
+  tabs, table card + guardrails, real staff APIs, empty honest.
+- admin-login: close — existing staff sign-in split (mandatory MFA);
+  no separate preview chrome reproduced.
+- affiliate: close — identity banner + enter-details/before-you-submit
+  split; public interest via inquiry intake, commission disabled.
+- announcements/announcement-detail: close — stay-informed banner,
+  category/search filters, table + detail card; empty published.
+- assets: close — assets & networks tab table from real registry;
+  USDT unverified/enable-refused, variants disabled.
+- blacklist: close — manual blacklist table card (subject/reason/
+  status) replacing list/JSON; maker-checker propose form kept.
+- copy-detail/copy-history/copy-portfolio/copy-setup/copy-trader:
+  close — activity-records table cards per sub-screen from real
+  subscriptions; disabled/empty honest, no illustrative profiles.
+- cs-deposit: close — deposit investigation tab, exact-ID lookup,
+  redacted KV result; CS financial mutations still denied.

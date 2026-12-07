@@ -8,7 +8,7 @@ import NavIcon from './NavIcon.vue'
 // that need step-up surface the API error instead of faking success.
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'overview' | 'users' | 'markets' | 'staff' | 'strategies' | 'gates' | 'audit' | 'content' | 'email'
+type Tab = 'overview' | 'users' | 'markets' | 'staff' | 'strategies' | 'gates' | 'audit' | 'content' | 'email' | 'orders' | 'trades' | 'deposits' | 'assets' | 'adjustments'
 const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'overview', key: 'operationsOverview' },
@@ -20,6 +20,11 @@ const tabs: { id: Tab; key: string }[] = [
   { id: 'audit', key: 'auditTrail' },
   { id: 'content', key: 'announcements' },
   { id: 'email', key: 'emailDelivery' },
+  { id: 'orders', key: 'orderSurveillance' },
+  { id: 'trades', key: 'tradeSurveillance' },
+  { id: 'deposits', key: 'depositOperations' },
+  { id: 'assets', key: 'assetsNetworks' },
+  { id: 'adjustments', key: 'adjustmentRequests' },
 ]
 
 const error = ref('')
@@ -32,6 +37,7 @@ const audit = ref<{ action: string; actor_uid: string; resource: string; created
 const strategyOverview = ref<Record<string, unknown> | null>(null)
 const announcements = ref<{ id: string; slug: string; status: string; titles?: Record<string, string>; updated_at?: string }[]>([])
 const emailHealth = ref<Record<string, unknown> | null>(null)
+const surveillance = ref<Record<string, Record<string, unknown>[]>>({ orders: [], trades: [], deposits: [], assets: [] })
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
 
 // Metric cards + activity bars (previews/admin-overview.png) from the
@@ -138,6 +144,17 @@ async function load() {
       gates.value = await api('/staff/v1/admin/launch-gates')
     } catch {
       gates.value = null
+    }
+    for (const [tabId, path, key] of [
+      ['orders', '/staff/v1/admin/orders', 'orders'],
+      ['trades', '/staff/v1/admin/trades', 'trades'],
+      ['deposits', '/staff/v1/admin/deposits', 'deposits'],
+      ['assets', '/staff/v1/admin/assets', 'network_assets'],
+    ] as const) {
+      try {
+        const res = await api<Record<string, unknown>>(path)
+        surveillance.value[tabId] = Array.isArray(res[key]) ? res[key] as Record<string, unknown>[] : []
+      } catch { surveillance.value[tabId] = [] }
     }
   } catch (e) {
     fail(e)
@@ -290,8 +307,56 @@ onMounted(load)
     </div>
 
     <div v-else-if="tab === 'strategies'" class="mt-4 text-sm">
-      <pre v-if="strategyOverview" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(strategyOverview, null, 2) }}</pre>
-      <p v-else class="text-subdued">{{ props.t.strategiesDisabled }}</p>
+      <div v-for="sec in [
+        { title: props.t.copyOperations, rows: [['copy_leaders_approved', strategyOverview?.copy_leaders_approved], ['copy_leaders_pending', strategyOverview?.copy_leaders_pending], ['copy_subscriptions_active', strategyOverview?.copy_subscriptions_active]] },
+        { title: props.t.dcaOperations, rows: [['dca_plans_active', strategyOverview?.dca_plans_active]] },
+        { title: props.t.strategyRuns, rows: [['copy_executions', strategyOverview?.copy_executions], ['dca_runs', strategyOverview?.dca_runs]] },
+      ]" :key="sec.title" class="vx-tablecard">
+        <h3>{{ sec.title }}</h3>
+        <table><tbody>
+          <tr v-for="r in sec.rows" :key="String(r[0])"><td>{{ r[0] }}</td><td><span class="vx-status warn">{{ r[1] ?? 0 }}</span></td></tr>
+        </tbody></table>
+        <p class="vx-rowcount"><span>{{ sec.rows.length }}</span><span>1 / 1</span></p>
+      </div>
+      <p v-if="!strategyOverview" class="text-subdued">{{ props.t.strategiesDisabled }}</p>
+      <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+        <p class="text-subdued">{{ props.t.strategiesDisabled }} · {{ props.t.gatesBlocked }}</p></div>
+    </div>
+
+    <div v-else-if="['orders', 'trades', 'deposits', 'assets'].includes(tab)" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ tab === 'orders' ? props.t.orderSurveillance : tab === 'trades' ? props.t.tradeSurveillance : tab === 'deposits' ? props.t.depositOperations : props.t.assetsNetworks }}</h3>
+        <table>
+          <thead><tr><th>ID</th><th>{{ props.t.pair }} / {{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(r, i) in (surveillance[tab] ?? [])" :key="String(r.id ?? i)">
+              <td class="font-mono">{{ String(r.id ?? r.asset_id ?? '—').slice(0, 12) }}</td>
+              <td>{{ r.symbol ?? r.asset_id ?? r.network ?? '—' }}</td>
+              <td class="font-mono">{{ r.amount_atomic ?? r.quantity_atomic ?? r.price_atomic ?? '—' }}</td>
+              <td><span :class="pill(String(r.status ?? r.deposit_status ?? 'disabled'))">{{ r.status ?? r.deposit_status ?? '—' }}</span></td>
+            </tr>
+            <tr v-if="(surveillance[tab] ?? []).length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ (surveillance[tab] ?? []).length }}</span><span>1 / 1</span></p>
+      </div>
+      <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+        <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
+    </div>
+
+    <div v-else-if="tab === 'adjustments'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.adjustmentRequests }}</h3>
+        <table><thead><tr><th>ID</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody><tr><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr></tbody></table>
+        <p class="vx-rowcount"><span>0</span><span>1 / 1</span></p>
+      </div>
+      <div class="vx-split2">
+        <div class="vx-formcard"><h3>{{ props.t.approvalDetail }}</h3>
+          <p class="text-subdued">{{ props.t.noResults }}</p></div>
+        <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+          <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
+      </div>
     </div>
 
     <div v-else-if="tab === 'gates'" class="mt-4 text-sm">
