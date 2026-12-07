@@ -57,7 +57,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.APIKey != "" {
-		req.Header.Set("X-API-Key", c.APIKey)
+		req.Header.Set("X-Velix-Api-Key", c.APIKey)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -155,5 +155,21 @@ func (c *Client) CancelOrder(ctx context.Context, symbol, orderID string) (map[s
 func (c *Client) CopyLeaders(ctx context.Context) (map[string]any, error) {
 	var out map[string]any
 	err := c.do(ctx, http.MethodGet, "/api/v1/public/copy/leaders", nil, &out)
+	return out, err
+}
+
+// ReferralDashboard returns the caller's referral code/link, masked
+// referrals and real commission accrued/paid (read scope).
+func (c *Client) ReferralDashboard(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodGet, "/api/v1/referral/dashboard", nil, &out)
+	return out, err
+}
+
+// VerifyReferral reports whether uid is the caller's referral. The
+// response is uniform for non-referrals and nonexistent UIDs.
+func (c *Client) VerifyReferral(ctx context.Context, uid string) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodGet, "/api/v1/referral/verify?uid="+uid, nil, &out)
 	return out, err
 }

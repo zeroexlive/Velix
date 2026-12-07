@@ -1,0 +1,273 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api, ApiFailure } from './api'
+
+// Referral/affiliate panel: trader dashboard (code/link copy, masked
+// referrals, real commission records, verify-by-UID, affiliate apply),
+// admin growth (policy/affiliate/payout review, accrual run, abuse
+// flags), support redacted counts. Commission defaults disabled/rate 0.
+const props = defineProps<{ t: Record<string, string>; workspace: 'trader' | 'admin' | 'support' }>()
+
+const error = ref('')
+const notice = ref('')
+const data = ref<Record<string, unknown> | null>(null)
+const verifyUid = ref('')
+const verifyResult = ref<Record<string, unknown> | null>(null)
+const requestedCode = ref('')
+const rateBps = ref('0')
+const payoutUid = ref('')
+const payoutAsset = ref('USDT')
+const payoutAmount = ref('')
+
+const endpoint = computed(() =>
+  props.workspace === 'trader'
+    ? '/api/v1/referral/dashboard'
+    : props.workspace === 'admin'
+      ? '/staff/v1/admin/growth'
+      : '/staff/v1/cs/referral/counts',
+)
+
+function fail(e: unknown) {
+  error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+}
+
+async function load() {
+  error.value = ''
+  try {
+    data.value = await api<Record<string, unknown>>(endpoint.value)
+  } catch (e) {
+    data.value = null
+    fail(e)
+  }
+}
+
+async function act(fn: () => Promise<void>) {
+  error.value = ''
+  notice.value = ''
+  try {
+    await fn()
+    notice.value = props.t.confirm ?? ''
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+const referrals = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.referrals) ? (data.value.referrals as Record<string, unknown>[]) : [],
+)
+const applications = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.affiliate_applications)
+    ? (data.value.affiliate_applications as Record<string, unknown>[])
+    : [],
+)
+const policies = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.policies) ? (data.value.policies as Record<string, unknown>[]) : [],
+)
+const payouts = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.payouts) ? (data.value.payouts as Record<string, unknown>[]) : [],
+)
+const commissionEnabled = computed(
+  () =>
+    (data.value?.commission as Record<string, unknown> | undefined)?.policy_enabled === true ||
+    (data.value?.effective_policy as Record<string, unknown> | undefined)?.enabled === true,
+)
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notice.value = props.t.copyCode ?? ''
+  } catch {
+    notice.value = text
+  }
+}
+
+const verify = () =>
+  act(async () => {
+    verifyResult.value = await api<Record<string, unknown>>(
+      `/api/v1/referral/verify?uid=${encodeURIComponent(verifyUid.value)}`,
+    )
+  })
+
+const applyAffiliate = () =>
+  act(async () => {
+    await api('/api/v1/referral/affiliate/apply', {
+      method: 'POST',
+      body: JSON.stringify({ requested_code: requestedCode.value }),
+    })
+    requestedCode.value = ''
+  })
+
+const proposePolicy = () =>
+  act(async () => {
+    await api('/staff/v1/admin/growth/policy', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: Number(rateBps.value) > 0, rate_bps: Number(rateBps.value) }),
+    })
+  })
+
+const review = (path: string, approve: boolean) =>
+  act(async () => {
+    await api(path, { method: 'POST', body: JSON.stringify({ approve }) })
+  })
+
+const accrue = () =>
+  act(async () => {
+    verifyResult.value = await api<Record<string, unknown>>('/staff/v1/admin/growth/accrue', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  })
+
+const proposePayout = () =>
+  act(async () => {
+    await api('/staff/v1/admin/growth/payouts', {
+      method: 'POST',
+      body: JSON.stringify({
+        referrer_uid: payoutUid.value,
+        asset_id: payoutAsset.value,
+        amount_atomic: payoutAmount.value,
+      }),
+    })
+    payoutAmount.value = ''
+  })
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="mb-10 rounded-[24px] border border-line bg-white p-5" data-testid="referral-panel">
+    <h2 class="text-lg font-bold">
+      {{ props.workspace === 'admin' ? props.t.growth : props.t.referral }}
+    </h2>
+    <p v-if="!commissionEnabled" class="mt-2 text-sm text-subdued">{{ props.t.commissionDisabled }}</p>
+    <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
+    <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
+    <button class="mt-3 rounded-full border border-line px-3 py-1 text-sm" @click="load">
+      {{ props.t.refresh }}
+    </button>
+
+    <div v-if="props.workspace === 'trader' && data" class="mt-4 space-y-3 text-sm">
+      <p>
+        {{ props.t.referralCode }}: <strong>{{ data.code }}</strong> · {{ props.t.affiliate }}:
+        {{ data.tier }} / {{ data.affiliate_status }}
+        <button class="ms-2 rounded-full border border-line px-2 py-0.5" @click="copyText(String(data.code))">
+          {{ props.t.copyCode }}
+        </button>
+      </p>
+      <p>
+        {{ props.t.referralLink }}: <code>{{ data.link_path }}</code>
+        <button
+          class="ms-2 rounded-full border border-line px-2 py-0.5"
+          @click="copyText(String(data.link_path))"
+        >
+          {{ props.t.copyCode }}
+        </button>
+      </p>
+      <p>
+        {{ props.t.referredUsers }}: {{ data.referred_count }} · {{ props.t.activeReferrals }}:
+        {{ data.active_count }}
+      </p>
+      <ul class="space-y-1">
+        <li v-for="(row, i) in referrals" :key="i">
+          {{ row.uid_masked }} · {{ row.status }} · {{ String(row.joined_at).slice(0, 10) }}
+        </li>
+      </ul>
+      <p v-if="referrals.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+      <pre class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data.commission, null, 2) }}</pre>
+      <div class="flex flex-wrap gap-2">
+        <input
+          v-model="verifyUid"
+          class="rounded-[11px] border border-line px-2 py-1"
+          placeholder="uid"
+          :aria-label="props.t.verifyReferral"
+        />
+        <button class="rounded-full border border-line px-3 py-1" @click="verify">
+          {{ props.t.verifyReferral }}
+        </button>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <input
+          v-model="requestedCode"
+          class="rounded-[11px] border border-line px-2 py-1"
+          :placeholder="props.t.referralCode"
+        />
+        <button class="rounded-full border border-line px-3 py-1" @click="applyAffiliate">
+          {{ props.t.applyAffiliate }}
+        </button>
+      </div>
+    </div>
+
+    <div v-else-if="props.workspace === 'admin' && data" class="mt-4 space-y-3 text-sm">
+      <pre class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data.stats, null, 2) }}</pre>
+      <div class="flex flex-wrap gap-2">
+        <input
+          v-model="rateBps"
+          class="rounded-[11px] border border-line px-2 py-1"
+          aria-label="rate_bps"
+          placeholder="rate_bps"
+        />
+        <button class="rounded-full border border-line px-3 py-1" @click="proposePolicy">
+          {{ props.t.commission }}
+        </button>
+        <button class="rounded-full border border-line px-3 py-1" @click="accrue">
+          {{ props.t.refresh }}
+        </button>
+      </div>
+      <ul class="space-y-1">
+        <li v-for="p in policies" :key="String(p.id)">
+          v{{ p.version }} · {{ p.status }} · {{ p.rate_bps }}bps
+          <button
+            v-if="p.status === 'proposed'"
+            class="ms-2 rounded-full border border-line px-2 py-0.5"
+            @click="review(`/staff/v1/admin/growth/policy/${p.id}/review`, true)"
+          >
+            {{ props.t.confirm }}
+          </button>
+        </li>
+        <li v-for="a in applications" :key="String(a.id)">
+          {{ props.t.affiliate }} · {{ a.requested_code || a.uid }} · {{ a.status }}
+          <button
+            v-if="a.status === 'pending'"
+            class="ms-2 rounded-full border border-line px-2 py-0.5"
+            @click="review(`/staff/v1/admin/growth/affiliate/${a.id}/review`, true)"
+          >
+            {{ props.t.confirm }}
+          </button>
+        </li>
+        <li v-for="p in payouts" :key="String(p.id)">
+          {{ props.t.commission }} · {{ p.asset_id }} {{ p.amount_atomic }} · {{ p.status }}
+          <button
+            v-if="p.status === 'proposed'"
+            class="ms-2 rounded-full border border-line px-2 py-0.5"
+            @click="review(`/staff/v1/admin/growth/payouts/${p.id}/review`, true)"
+          >
+            {{ props.t.confirm }}
+          </button>
+        </li>
+      </ul>
+      <div class="flex flex-wrap gap-2">
+        <input v-model="payoutUid" class="rounded-[11px] border border-line px-2 py-1" placeholder="referrer_uid" />
+        <input v-model="payoutAsset" class="rounded-[11px] border border-line px-2 py-1" aria-label="asset" />
+        <input
+          v-model="payoutAmount"
+          class="rounded-[11px] border border-line px-2 py-1"
+          placeholder="amount_atomic"
+        />
+        <button class="rounded-full border border-line px-3 py-1" @click="proposePayout">
+          {{ props.t.commission }}
+        </button>
+      </div>
+      <pre class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data.abuse_events, null, 2) }}</pre>
+    </div>
+
+    <div v-else-if="data" class="mt-4 text-sm">
+      <pre class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data, null, 2) }}</pre>
+    </div>
+    <p v-else class="mt-3 text-sm text-subdued">{{ props.t.signInRequired }}</p>
+
+    <pre v-if="verifyResult" class="mt-3 overflow-auto whitespace-pre-wrap text-sm">{{
+      JSON.stringify(verifyResult, null, 2)
+    }}</pre>
+  </section>
+</template>

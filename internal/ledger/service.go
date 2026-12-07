@@ -328,6 +328,31 @@ func (s *Service) Transfer(ctx context.Context, actor identity.Principal, fromUI
 	})
 }
 
+// ReferralPayout pays accrued referral commission from fee income to
+// the referrer's available balance: Dr fee income / Cr user available.
+// Service-principal only; the referral service enforces maker-checker
+// and accrued-commission coverage before calling. Fee income is
+// nonnegative, so a payout can never exceed fees actually collected.
+func (s *Service) ReferralPayout(ctx context.Context, actor identity.Principal, uid, assetID string, amount Amount, key string) (Journal, bool, error) {
+	if err := requireService(actor); err != nil {
+		return Journal{}, false, err
+	}
+	if err := validateUID(uid); err != nil {
+		return Journal{}, false, err
+	}
+	if amount.Sign() <= 0 {
+		return Journal{}, false, fmt.Errorf("%w: payout amount must be positive", ErrValidation)
+	}
+	return s.post(ctx, postRequest{
+		operation: "referral_payout", key: key, actorID: actor.ID,
+		hash: payloadHash("referral_payout", uid, assetID, amount.String()),
+		lines: []Line{
+			{Account: FeeIncome(assetID), Side: Debit, Amount: amount},
+			{Account: UserAvailable(uid, assetID), Side: Credit, Amount: amount},
+		},
+	})
+}
+
 // PlaceHold reserves available balance into the user's hold account.
 func (s *Service) PlaceHold(ctx context.Context, actor identity.Principal, uid, assetID string, amount Amount, purpose, key string) (Hold, bool, error) {
 	if err := requireService(actor); err != nil {

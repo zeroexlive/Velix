@@ -73,12 +73,14 @@ cs-overview, lookup, cs-user, cs-deposit, cs-withdrawal, cs-order,
 cs-queue, cs-ticket, cs-new, escalations, macros, cs-strategy
 (redacted counts-only read), knowledge, sla, cs-profile.
 
-Coverage after tranche 1 (see `docs/coverage-tranche1.md`):
-admin 32/35 implemented, 2 partial (verification-queue records-only
-KYC undecided, gas unknown without deployed custody), 1 pending
-(admin-growth, growth/legal decision); CS 16/16 implemented
-(knowledge, sla, cs-profile added; CS still denied every
-admin/financial mutation); trader 36/40, 1 partial, 3 pending.
+Coverage after referral/affiliate (see `docs/referral.md`):
+admin 33/35 implemented (admin-growth: policy/affiliate/payout
+maker-checker, accrual from actual fee entries, abuse flags), 2
+partial (verification-queue records-only KYC undecided, gas unknown
+without deployed custody), 0 pending; CS 16/16 implemented
+(knowledge, sla, cs-profile; CS still denied every admin/financial
+mutation, referral counts redacted only); trader 38/40, 1 partial,
+1 pending.
 
 ## Next
 

@@ -242,9 +242,10 @@ func (s *Server) clearSessionCookies(w http.ResponseWriter, realm identity.Realm
 }
 
 type registerReq struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Locale   string `json:"locale"`
+	Email        string `json:"email"`
+	Password     string `json:"password"`
+	Locale       string `json:"locale"`
+	ReferralCode string `json:"referral_code"`
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -256,14 +257,68 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if locale == "" {
 		locale = s.cfg.DefaultLocale
 	}
+	// Referral attribution is validated before account creation so an
+	// invalid/ineligible code can be corrected and retried; attribution
+	// itself is immutable once recorded at signup.
+	referralCode := strings.TrimSpace(req.ReferralCode)
+	referrerEligible := true
+	if referralCode != "" && s.referral != nil {
+		owner, err := s.referral.LookupCode(r.Context(), referralCode)
+		if err != nil {
+			s.referral.LogAbuse(r.Context(), "invalid_code", "", "", referralCode,
+				"code not found at signup")
+			writeError(w, idFrom(r), http.StatusBadRequest, "referral_code_invalid",
+				"referral code not found")
+			return
+		}
+		if acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, owner.UID); err != nil ||
+			acc.Status == "restricted" || acc.Status == "closed" {
+			referrerEligible = false
+		}
+		if s.coverage != nil {
+			blockedUser, _ := s.coverage.Blacklisted(r.Context(), "user", owner.UID)
+			if blockedUser {
+				referrerEligible = false
+			}
+			if acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, owner.UID); err == nil {
+				blockedEmail, _ := s.coverage.Blacklisted(r.Context(), "email", acc.Email)
+				if blockedEmail {
+					referrerEligible = false
+				}
+			}
+		}
+		if !referrerEligible {
+			s.referral.LogAbuse(r.Context(), "referrer_ineligible", "", owner.UID,
+				referralCode, "referrer frozen or blacklisted at signup")
+			writeError(w, idFrom(r), http.StatusBadRequest, "referral_code_invalid",
+				"referral code not eligible")
+			return
+		}
+	}
 	res, err := s.auth.Register(r.Context(), req.Email, req.Password, locale)
 	if err != nil {
 		s.authError(w, r, err)
 		return
 	}
+	attributed := false
+	if referralCode != "" && s.referral != nil {
+		// A blacklisted referee email gets no attribution (abuse-logged);
+		// registration itself proceeds and login stays blacklist-blocked.
+		refereeBlocked := false
+		if s.coverage != nil {
+			refereeBlocked, _ = s.coverage.Blacklisted(r.Context(), "email", res.Account.Email)
+		}
+		if refereeBlocked {
+			s.referral.LogAbuse(r.Context(), "referee_blacklisted", res.Account.UID, "",
+				referralCode, "referee email blacklisted at signup")
+		} else if _, err := s.referral.Attribute(r.Context(), res.Account.UID,
+			referralCode, referrerEligible); err == nil {
+			attributed = true
+		}
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"account": accountView(res.Account), "email_delivery": res.EmailDelivery,
-		"next": "verify_email",
+		"next": "verify_email", "referral_attributed": attributed,
 	})
 }
 

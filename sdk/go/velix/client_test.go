@@ -13,13 +13,16 @@ import (
 func TestClientContract(t *testing.T) {
 	var sawKey, sawTrigger string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawKey = r.Header.Get("X-API-Key")
+		sawKey = r.Header.Get("X-Velix-Api-Key")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/public/status":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"trade_ready": false,
 				"components":  map[string]string{"matching": "disabled", "strategies": "disabled"}})
+		case r.URL.Path == "/api/v1/referral/verify":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"is_referral": true, "uid_masked": "vx_abc***wxyz", "status": "referral"})
 		case r.URL.Path == "/api/v1/orders" && r.Method == http.MethodPost:
 			var body PlaceOrderRequest
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -52,6 +55,10 @@ func TestClientContract(t *testing.T) {
 	}
 	if order["order"].(map[string]any)["status"] != "pending_trigger" {
 		t.Fatalf("order %v", order)
+	}
+	verify, err := client.VerifyReferral(context.Background(), "vx_referee1")
+	if err != nil || verify["is_referral"] != true {
+		t.Fatalf("verify referral %v %v", verify, err)
 	}
 	_, err = client.Ticker(context.Background(), "ETHUSDT")
 	apiErr, ok := err.(*APIError)

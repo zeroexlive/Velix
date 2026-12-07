@@ -211,17 +211,14 @@ func (s *Server) handlePublicIncidents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePublicCoverage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"trader": map[string]any{"implemented": 36, "partial": 1, "pending": 3, "total": 40},
-		"admin":  map[string]any{"implemented": 32, "partial": 2, "pending": 1, "total": 35},
+		"trader": map[string]any{"implemented": 38, "partial": 1, "pending": 1, "total": 40},
+		"admin":  map[string]any{"implemented": 33, "partial": 2, "pending": 0, "total": 35},
 		"cs":     map[string]any{"implemented": 16, "partial": 0, "pending": 0, "total": 16},
 		"remaining": map[string]string{
-			"trader.verification":       "records only; KYC provider/legal decision undecided",
-			"trader.reserve-inclusion":  "requires custody reserve evidence (external)",
-			"trader.referral-dashboard": "requires growth/legal/economic decision",
-			"trader.rewards":            "requires growth/legal/economic decision",
-			"admin.verification-queue":  "records only; KYC provider/legal decision undecided",
-			"admin.gas":                 "Custodium gas status unknown without deployed custody",
-			"admin.admin-growth":        "requires growth/legal/economic decision",
+			"trader.verification":      "records only; KYC provider/legal decision undecided",
+			"trader.reserve-inclusion": "requires custody reserve evidence (external)",
+			"admin.verification-queue": "records only; KYC provider/legal decision undecided",
+			"admin.gas":                "Custodium gas status unknown without deployed custody",
 		},
 		"launch_gates": "blocked", "pilot_decision": "no_go", "trade_ready": false,
 	})

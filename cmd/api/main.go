@@ -20,6 +20,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/web"
+	"github.com/zeroexlive/Velix/internal/referral"
 	"github.com/zeroexlive/Velix/internal/strategy"
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
@@ -44,6 +45,7 @@ func main() {
 	var stratStore strategy.Store
 	var gateStore launchgate.Store
 	var covStore coverage.Store
+	var refStore referral.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -64,6 +66,7 @@ func main() {
 		stratStore = strategy.NewPostgresStore(store.Pool)
 		gateStore = launchgate.NewPostgresStore(store.Pool)
 		covStore = coverage.NewPostgresStore(store.Pool)
+		refStore = referral.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -78,6 +81,7 @@ func main() {
 		stratStore = strategy.NewMemoryStore()
 		gateStore = launchgate.NewMemoryStore()
 		covStore = coverage.NewMemoryStore()
+		refStore = referral.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -108,9 +112,10 @@ func main() {
 	strat := strategy.NewService(stratStore, trd, led, cfg.StrategiesEnabled)
 	// Phase 9: launch gates start BLOCKED with zero external evidence;
 	// production stays refused in config regardless of evidence records.
-	webSrv := web.NewWithCoverage(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+	webSrv := web.NewWithReferral(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
 		account.NewService(acctStore), support.NewService(supStore), strat,
-		launchgate.NewService(gateStore), coverage.NewService(covStore))
+		launchgate.NewService(gateStore), coverage.NewService(covStore),
+		referral.NewService(refStore, led))
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),

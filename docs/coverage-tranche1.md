@@ -35,8 +35,9 @@ Still partial: `verification` — case records/status/restrictions
 only; KYC provider/legal decision undecided, no identity approval.
 
 Still pending: `reserve-inclusion` (requires Custodium reserve
-evidence, external), `referral-dashboard` and `rewards` (require a
-growth/legal/economic decision). Never faked.
+evidence, external). `referral-dashboard` and `rewards` were later
+implemented with commission policy default disabled/rate 0 (see
+`docs/referral.md`).
 
 ## Admin reclassified
 
@@ -54,7 +55,7 @@ internal transfers, ticket attachments, attachment max bytes).
 Still partial: `verification-queue` (records only, KYC undecided),
 `gas` (Custodium gas status unknown without deployed custody).
 
-Still pending: `admin-growth` (growth/legal/economic decision).
+`admin-growth` was later implemented (see `docs/referral.md`).
 
 ## CS reclassified
 

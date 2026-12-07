@@ -10,6 +10,7 @@ import FinancePanel from './FinancePanel.vue'
 import AdminPanel from './AdminPanel.vue'
 import SupportPanel from './SupportPanel.vue'
 import CoveragePanel from './CoveragePanel.vue'
+import ReferralPanel from './ReferralPanel.vue'
 
 // Shell: navigation chrome, locale/RTL switching, auth, trader spot +
 // withdrawal panels and the admin finance panel, wired to real APIs.
@@ -81,12 +82,15 @@ watchEffect(() => {
     </main>
     <TraderPanel v-if="props.workspace === 'trader'" :t="t" />
     <CoveragePanel v-if="props.workspace === 'trader'" :t="t" workspace="trader" />
+    <ReferralPanel v-if="props.workspace === 'trader'" :t="t" workspace="trader" />
     <template v-if="props.workspace === 'admin'">
       <AdminPanel :t="t" class="mb-6" />
       <FinancePanel :t="t" class="mb-6" />
       <CoveragePanel :t="t" workspace="admin" />
+      <ReferralPanel :t="t" workspace="admin" />
     </template>
     <SupportPanel v-if="props.workspace === 'support'" :t="t" class="mb-6" />
     <CoveragePanel v-if="props.workspace === 'support'" :t="t" workspace="support" />
+    <ReferralPanel v-if="props.workspace === 'support'" :t="t" workspace="support" />
   </div>
 </template>

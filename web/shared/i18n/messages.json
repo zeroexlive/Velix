@@ -167,7 +167,19 @@
   "accountClosure": "Close account",
   "attachments": "Attachments",
   "malwareScanUnavailable": "Malware scanning unavailable: attachments are quarantined",
-  "kycUndecided": "KYC undecided: verification records only"
+  "kycUndecided": "KYC undecided: verification records only",
+  "referral": "Referral",
+  "referralCode": "Referral code",
+  "referralLink": "Referral link",
+  "referredUsers": "Referred users",
+  "activeReferrals": "Active referrals",
+  "commission": "Commission",
+  "commissionDisabled": "Commission policy is disabled (rate 0) until approved",
+  "verifyReferral": "Verify referral by UID",
+  "affiliate": "Affiliate",
+  "applyAffiliate": "Apply as affiliate",
+  "growth": "Growth",
+  "copyCode": "Copy"
  },
  "fa": {
   "language": "زبان",
@@ -337,7 +349,19 @@
   "accountClosure": "بستن حساب",
   "attachments": "پیوست‌ها",
   "malwareScanUnavailable": "اسکن بدافزار در دسترس نیست: پیوست‌ها قرنطینه‌اند",
-  "kycUndecided": "KYC نامشخص: فقط سوابق احراز هویت"
+  "kycUndecided": "KYC نامشخص: فقط سوابق احراز هویت",
+  "referral": "معرفی",
+  "referralCode": "کد معرفی",
+  "referralLink": "پیوند معرفی",
+  "referredUsers": "کاربران معرفی‌شده",
+  "activeReferrals": "معرفی‌های فعال",
+  "commission": "کارمزد معرفی",
+  "commissionDisabled": "سیاست کارمزد تا زمان تأیید غیرفعال است (نرخ ۰)",
+  "verifyReferral": "بررسی معرفی با UID",
+  "affiliate": "همکار فروش",
+  "applyAffiliate": "درخواست همکاری فروش",
+  "growth": "رشد",
+  "copyCode": "کپی"
  },
  "zh-CN": {
   "language": "语言",
@@ -507,7 +531,19 @@
   "accountClosure": "关闭账户",
   "attachments": "附件",
   "malwareScanUnavailable": "恶意软件扫描不可用：附件已隔离",
-  "kycUndecided": "KYC 未定：仅验证记录"
+  "kycUndecided": "KYC 未定：仅验证记录",
+  "referral": "推荐",
+  "referralCode": "推荐码",
+  "referralLink": "推荐链接",
+  "referredUsers": "被推荐用户",
+  "activeReferrals": "活跃推荐",
+  "commission": "佣金",
+  "commissionDisabled": "佣金政策在批准前处于禁用状态（费率 0）",
+  "verifyReferral": "通过 UID 验证推荐",
+  "affiliate": "联盟",
+  "applyAffiliate": "申请成为联盟",
+  "growth": "增长",
+  "copyCode": "复制"
  },
  "ar": {
   "language": "اللغة",
@@ -677,7 +713,19 @@
   "accountClosure": "إغلاق الحساب",
   "attachments": "المرفقات",
   "malwareScanUnavailable": "فحص البرامج الضارة غير متاح: المرفقات معزولة",
-  "kycUndecided": "KYC غير محسوم: سجلات التحقق فقط"
+  "kycUndecided": "KYC غير محسوم: سجلات التحقق فقط",
+  "referral": "الإحالة",
+  "referralCode": "رمز الإحالة",
+  "referralLink": "رابط الإحالة",
+  "referredUsers": "المستخدمون المُحالون",
+  "activeReferrals": "الإحالات النشطة",
+  "commission": "العمولة",
+  "commissionDisabled": "سياسة العمولة معطلة (المعدل 0) حتى الاعتماد",
+  "verifyReferral": "التحقق من الإحالة عبر UID",
+  "affiliate": "الشريك",
+  "applyAffiliate": "التقدم كشريك",
+  "growth": "النمو",
+  "copyCode": "نسخ"
  },
  "tr": {
   "language": "Dil",
@@ -847,7 +895,19 @@
   "accountClosure": "Hesabı kapat",
   "attachments": "Ekler",
   "malwareScanUnavailable": "Kötü amaçlı yazılım taraması yok: ekler karantinada",
-  "kycUndecided": "KYC kararsız: yalnızca doğrulama kayıtları"
+  "kycUndecided": "KYC kararsız: yalnızca doğrulama kayıtları",
+  "referral": "Referans",
+  "referralCode": "Referans kodu",
+  "referralLink": "Referans bağlantısı",
+  "referredUsers": "Davet edilen kullanıcılar",
+  "activeReferrals": "Aktif referanslar",
+  "commission": "Komisyon",
+  "commissionDisabled": "Komisyon politikası onaylanana kadar devre dışı (oran 0)",
+  "verifyReferral": "UID ile referansı doğrula",
+  "affiliate": "Ortaklık",
+  "applyAffiliate": "Ortaklık başvurusu",
+  "growth": "Büyüme",
+  "copyCode": "Kopyala"
  },
  "ru": {
   "language": "Язык",
@@ -1017,7 +1077,19 @@
   "accountClosure": "Закрыть аккаунт",
   "attachments": "Вложения",
   "malwareScanUnavailable": "Проверка на вредоносное ПО недоступна: вложения на карантине",
-  "kycUndecided": "KYC не решён: только записи проверки"
+  "kycUndecided": "KYC не решён: только записи проверки",
+  "referral": "Рефералы",
+  "referralCode": "Реферальный код",
+  "referralLink": "Реферальная ссылка",
+  "referredUsers": "Приглашённые пользователи",
+  "activeReferrals": "Активные рефералы",
+  "commission": "Комиссия",
+  "commissionDisabled": "Политика комиссии отключена (ставка 0) до утверждения",
+  "verifyReferral": "Проверить реферала по UID",
+  "affiliate": "Партнёр",
+  "applyAffiliate": "Стать партнёром",
+  "growth": "Рост",
+  "copyCode": "Копировать"
  },
  "de": {
   "language": "Sprache",
@@ -1187,7 +1259,19 @@
   "accountClosure": "Konto schließen",
   "attachments": "Anhänge",
   "malwareScanUnavailable": "Malware-Scan nicht verfügbar: Anhänge sind quarantänisiert",
-  "kycUndecided": "KYC unentschieden: nur Verifizierungsdatensätze"
+  "kycUndecided": "KYC unentschieden: nur Verifizierungsdatensätze",
+  "referral": "Empfehlung",
+  "referralCode": "Empfehlungscode",
+  "referralLink": "Empfehlungslink",
+  "referredUsers": "Geworbene Nutzer",
+  "activeReferrals": "Aktive Empfehlungen",
+  "commission": "Provision",
+  "commissionDisabled": "Provisionsrichtlinie ist bis zur Genehmigung deaktiviert (Satz 0)",
+  "verifyReferral": "Empfehlung per UID prüfen",
+  "affiliate": "Affiliate",
+  "applyAffiliate": "Als Affiliate bewerben",
+  "growth": "Wachstum",
+  "copyCode": "Kopieren"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1357,7 +1441,19 @@
   "accountClosure": "Đóng tài khoản",
   "attachments": "Tệp đính kèm",
   "malwareScanUnavailable": "Quét phần mềm độc hại không khả dụng: tệp đính kèm bị cách ly",
-  "kycUndecided": "KYC chưa quyết định: chỉ hồ sơ xác minh"
+  "kycUndecided": "KYC chưa quyết định: chỉ hồ sơ xác minh",
+  "referral": "Giới thiệu",
+  "referralCode": "Mã giới thiệu",
+  "referralLink": "Liên kết giới thiệu",
+  "referredUsers": "Người dùng được giới thiệu",
+  "activeReferrals": "Giới thiệu đang hoạt động",
+  "commission": "Hoa hồng",
+  "commissionDisabled": "Chính sách hoa hồng bị tắt (tỷ lệ 0) cho đến khi được phê duyệt",
+  "verifyReferral": "Xác minh giới thiệu bằng UID",
+  "affiliate": "Đối tác",
+  "applyAffiliate": "Đăng ký đối tác",
+  "growth": "Tăng trưởng",
+  "copyCode": "Sao chép"
  },
  "ja": {
   "language": "言語",
@@ -1527,6 +1623,18 @@
   "accountClosure": "口座を閉じる",
   "attachments": "添付ファイル",
   "malwareScanUnavailable": "マルウェアスキャン不可：添付ファイルは隔離中",
-  "kycUndecided": "KYC未定：確認記録のみ"
+  "kycUndecided": "KYC未定：確認記録のみ",
+  "referral": "紹介",
+  "referralCode": "紹介コード",
+  "referralLink": "紹介リンク",
+  "referredUsers": "紹介ユーザー",
+  "activeReferrals": "アクティブな紹介",
+  "commission": "手数料報酬",
+  "commissionDisabled": "手数料ポリシーは承認まで無効です（料率0）",
+  "verifyReferral": "UIDで紹介を確認",
+  "affiliate": "アフィリエイト",
+  "applyAffiliate": "アフィリエイト申請",
+  "growth": "グロース",
+  "copyCode": "コピー"
  }
 }

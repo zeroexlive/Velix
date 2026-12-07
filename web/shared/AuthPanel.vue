@@ -21,6 +21,7 @@ const error = ref('')
 const notice = ref('')
 const busy = ref(false)
 const email = ref('')
+const referralCode = ref(new URLSearchParams(location.search).get('ref') ?? '')
 const password = ref('')
 const mfaCode = ref('')
 const token = ref('')
@@ -85,7 +86,7 @@ const register = () =>
   submit(async () => {
     const res = await api<{ email_delivery: string }>('/api/v1/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email: email.value, password: password.value, locale: props.locale }),
+      body: JSON.stringify({ email: email.value, password: password.value, locale: props.locale, referral_code: referralCode.value }),
     })
     password.value = ''
     notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
@@ -241,6 +242,10 @@ onMounted(loadMe)
       <label v-if="view === 'login' || view === 'register'" class="block text-sm">
         {{ t.password }}
         <input v-model="password" type="password" required minlength="12" :autocomplete="view === 'register' ? 'new-password' : 'current-password'" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <label v-if="view === 'register'" class="block text-sm">
+        {{ t.referralCode }}
+        <input v-model="referralCode" autocomplete="off" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
       <label v-if="view === 'login'" class="block text-sm">
         {{ t.mfaCode }}

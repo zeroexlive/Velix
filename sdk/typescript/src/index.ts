@@ -44,7 +44,7 @@ export class VelixClient {
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (this.apiKey) headers["X-API-Key"] = this.apiKey;
+    if (this.apiKey) headers["X-Velix-Api-Key"] = this.apiKey;
     const resp = await fetch(this.baseUrl + path, {
       method,
       headers,
@@ -88,5 +88,11 @@ export class VelixClient {
   }
   copyLeaders(): Promise<Record<string, unknown>> {
     return this.request("GET", "/api/v1/public/copy/leaders");
+  }
+  referralDashboard(): Promise<Record<string, unknown>> {
+    return this.request("GET", "/api/v1/referral/dashboard");
+  }
+  verifyReferral(uid: string): Promise<Record<string, unknown>> {
+    return this.request("GET", `/api/v1/referral/verify?uid=${encodeURIComponent(uid)}`);
   }
 }

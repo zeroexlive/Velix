@@ -58,17 +58,19 @@ record. Read/unread + mark-all-read. Email channel reports
 After coverage tranche 1 (see `docs/coverage-tranche1.md`):
 implemented 36, partial 1, pending 3.
 
-Implemented (36): the Phase 8 list (26) plus open-orders,
+Implemented (38): the Phase 8 list (26) plus open-orders,
 order-detail, deposit-detail, withdrawal-detail, copy-detail,
 lead-dashboard, dca-detail, help (published knowledge base),
-transfers (sandbox-only internal transfer by UID) and
-account-closure (eligibility blockers, records retained). Ticket
-attachments are quarantined (malware scanning unavailable).
+transfers (sandbox-only internal transfer by UID),
+account-closure (eligibility blockers, records retained),
+referral-dashboard (code/link, masked referrals, verify-by-UID API)
+and rewards (commission accrued/paid from actual fees, policy default
+disabled rate 0; see `docs/referral.md`). Ticket attachments are
+quarantined (malware scanning unavailable).
 
 Partial (1): verification — case records only, KYC undecided.
 
-Pending (3): reserve-inclusion (external Custodium reserve
-evidence), referral-dashboard, rewards (growth/legal decision).
+Pending (1): reserve-inclusion (external Custodium reserve evidence).
 
 Trader UI: navigation tabs plus the Coverage panel across the
 implemented surfaces, wired to the real APIs, honest

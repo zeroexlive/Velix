@@ -32,7 +32,7 @@ func TestCoverageTrancheDenyAndFlows(t *testing.T) {
 	base := &client{t: t, h: h}
 	code, body, _ := base.do("GET", "/api/v1/public/coverage", nil, false)
 	if code != 200 || body["launch_gates"] != "blocked" ||
-		body["trader"].(map[string]any)["implemented"].(float64) != 36 {
+		body["trader"].(map[string]any)["implemented"].(float64) != 38 {
 		t.Fatalf("coverage %d %v", code, body)
 	}
 	if code, body, _ := base.do("GET", "/api/v1/public/help", nil, false); code != 200 ||

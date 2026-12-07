@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Coverage tranche 1)
-  version: 1.1.0-sandbox
+  title: Velix API (Referral/affiliate)
+  version: 1.2.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -14,7 +14,7 @@ info:
     notes never customer-visible, announcements; CS denied financial
     mutations; Phase 8 advanced orders triggered by local last trade
     only, MM controls, gated copy/DCA disabled by default, SDK/ops
-    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile); readiness trade_ready=false). Errors use
+    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -453,3 +453,27 @@ paths:
     post: { summary: Propose enforceable policy, maker-checker, step-up (policy.propose), responses: { '201': { description: Policy } } }
   /staff/v1/admin/policies/{id}/review:
     post: { summary: Review policy (policy.approve, step-up), responses: { '200': { description: Policy } } }
+  /api/v1/referral/dashboard:
+    get: { summary: Own referral code/link, masked referrals, real commission accrued/paid, policy default disabled (session or read API key), responses: { '200': { description: Dashboard } } }
+  /api/v1/referral/verify:
+    get: { summary: Verify whether uid query is own referral, uniform non-referral response, rate-limited, audit-logged (session or read API key), responses: { '200': { description: Verification }, '429': { description: Rate limited } } }
+  /api/v1/referral/affiliate/apply:
+    post: { summary: Apply for affiliate tier with optional custom code, maker-checker review, responses: { '201': { description: Application } } }
+  /staff/v1/admin/growth:
+    get: { summary: Growth stats, policies, affiliate applications, payouts, abuse events (admin.growth.read), responses: { '200': { description: Growth } } }
+  /staff/v1/admin/growth/verify:
+    get: { summary: Admin verify any referrer/referee pair, audit-logged (admin.growth.read), responses: { '200': { description: Verification } } }
+  /staff/v1/admin/growth/policy:
+    post: { summary: Propose versioned commission policy, default disabled rate 0, step-up (admin.growth.policy.propose), responses: { '201': { description: Policy } } }
+  /staff/v1/admin/growth/policy/{id}/review:
+    post: { summary: Review commission policy, maker cannot approve own, step-up (admin.growth.policy.approve), responses: { '200': { description: Policy } } }
+  /staff/v1/admin/growth/affiliate/{id}/review:
+    post: { summary: Review affiliate application and custom code, step-up (admin.growth.affiliate.review), responses: { '200': { description: Application } } }
+  /staff/v1/admin/growth/accrue:
+    post: { summary: Accrue commission from settled trades verified against fee ledger entries, idempotent, step-up (finance.payout.review), responses: { '200': { description: Accrual summary } } }
+  /staff/v1/admin/growth/payouts:
+    post: { summary: Propose commission payout from accrued records, step-up (finance.payout.review), responses: { '201': { description: Payout } } }
+  /staff/v1/admin/growth/payouts/{id}/review:
+    post: { summary: Approve payout from fee income via ledger, maker cannot approve own, step-up (finance.payout.approve), responses: { '200': { description: Payout } } }
+  /staff/v1/cs/referral/counts:
+    get: { summary: CS redacted referral counts only, no UIDs or amounts (support.referral.read), responses: { '200': { description: Counts } } }

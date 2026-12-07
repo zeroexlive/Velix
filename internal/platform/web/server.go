@@ -27,6 +27,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
+	"github.com/zeroexlive/Velix/internal/referral"
 	"github.com/zeroexlive/Velix/internal/routes"
 	"github.com/zeroexlive/Velix/internal/strategy"
 	"github.com/zeroexlive/Velix/internal/support"
@@ -35,27 +36,29 @@ import (
 )
 
 type Server struct {
-	cfg               config.Config
-	log               *slog.Logger
-	mux               *http.ServeMux
-	auth              *auth.Service
-	ledger            *ledger.Service
-	deposits          *deposits.Service
-	trading           *trading.Service
-	reference         *trading.ReferenceClient
-	withdrawals       *withdrawals.Service
-	account           *account.Service
-	support           *support.Service
-	strategy          *strategy.Service
-	launchgate        *launchgate.Service
-	coverage          *coverage.Service
-	mmOrderLimiter    *auth.Limiter
-	wsMu              sync.Mutex
-	wsClients         map[*wsClient]bool
-	orderLimiter      *auth.Limiter
-	withdrawalLimiter *auth.Limiter
-	storeKind         string // "postgres" | "memory_dev_only"
-	metrics           *metrics
+	cfg                   config.Config
+	log                   *slog.Logger
+	mux                   *http.ServeMux
+	auth                  *auth.Service
+	ledger                *ledger.Service
+	deposits              *deposits.Service
+	trading               *trading.Service
+	reference             *trading.ReferenceClient
+	withdrawals           *withdrawals.Service
+	account               *account.Service
+	support               *support.Service
+	strategy              *strategy.Service
+	launchgate            *launchgate.Service
+	coverage              *coverage.Service
+	referral              *referral.Service
+	referralVerifyLimiter *auth.Limiter
+	mmOrderLimiter        *auth.Limiter
+	wsMu                  sync.Mutex
+	wsClients             map[*wsClient]bool
+	orderLimiter          *auth.Limiter
+	withdrawalLimiter     *auth.Limiter
+	storeKind             string // "postgres" | "memory_dev_only"
+	metrics               *metrics
 }
 
 // New builds a server with an in-memory auth store (sandbox dev/tests).
@@ -82,6 +85,15 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 	}
 	return NewWithTrading(cfg, log, svc, storeKind, led, dep,
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
+}
+
+// NewWithReferral is the referral/affiliate constructor.
+func NewWithReferral(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service, sup *support.Service, strat *strategy.Service, gates *launchgate.Service, cov *coverage.Service, refSvc *referral.Service) *Server {
+	s := NewWithCoverage(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct, sup, strat, gates, cov)
+	if refSvc != nil {
+		s.referral = refSvc
+	}
+	return s
 }
 
 // NewWithCoverage is the coverage-tranche constructor.
@@ -145,16 +157,18 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		cfg.CustodiumWebhookKey, string(cfg.Env))
 	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep,
 		trading: trd, reference: ref, withdrawals: wd,
-		account:           account.NewService(account.NewMemoryStore()),
-		support:           support.NewService(support.NewMemoryStore()),
-		strategy:          strategy.NewService(strategy.NewMemoryStore(), trd, led, cfg.StrategiesEnabled),
-		launchgate:        launchgate.NewService(launchgate.NewMemoryStore()),
-		coverage:          coverage.NewService(coverage.NewMemoryStore()),
-		mmOrderLimiter:    auth.NewLimiter(600, time.Minute, nil),
-		wsClients:         map[*wsClient]bool{},
-		orderLimiter:      auth.NewLimiter(60, time.Minute, nil),
-		withdrawalLimiter: auth.NewLimiter(10, time.Minute, nil),
-		storeKind:         storeKind, metrics: newMetrics()}
+		account:               account.NewService(account.NewMemoryStore()),
+		support:               support.NewService(support.NewMemoryStore()),
+		strategy:              strategy.NewService(strategy.NewMemoryStore(), trd, led, cfg.StrategiesEnabled),
+		launchgate:            launchgate.NewService(launchgate.NewMemoryStore()),
+		coverage:              coverage.NewService(coverage.NewMemoryStore()),
+		referral:              referral.NewService(referral.NewMemoryStore(), led),
+		referralVerifyLimiter: auth.NewLimiter(30, time.Minute, nil),
+		mmOrderLimiter:        auth.NewLimiter(600, time.Minute, nil),
+		wsClients:             map[*wsClient]bool{},
+		orderLimiter:          auth.NewLimiter(60, time.Minute, nil),
+		withdrawalLimiter:     auth.NewLimiter(10, time.Minute, nil),
+		storeKind:             storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
@@ -171,6 +185,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerStrategyRoutes()
 	s.registerLaunchGateRoutes()
 	s.registerCoverageRoutes()
+	s.registerReferralRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
@@ -367,7 +382,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"notifications": "in_app", "support": "tickets",
 			"admin": "console", "strategies": strategiesState,
 			"advanced_orders": "sandbox", "sdk": "in_repo",
-			"launch_gates": "blocked", "pilot_decision": "no_go", "coverage": "sandbox_records",
+			"launch_gates": "blocked", "pilot_decision": "no_go", "coverage": "sandbox_records", "referral": "sandbox_default_off",
 		},
 	})
 }

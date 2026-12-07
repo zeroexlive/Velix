@@ -624,3 +624,56 @@ External/legal decisions only for remaining coverage (KYC, reserve
 evidence, growth/rewards, Custodium gas) plus Phase 9 external
 gates. Push of coverage tranche 1 awaits Lucas (`trade.webp` +
 `ci.yml` remain local-only).
+
+Update: coverage tranche 1 was pushed 2026-12-07 as 39 text files to
+remote `main` `178ea4f4` (`trade.webp` + `ci.yml` remain local-only).
+
+## Referral/affiliate — 2026-12-07 (local only, not pushed)
+Delivered (Lucas: "Referral and affiliate, referral dashboard, api to
+verify referrals by uid"; see `docs/referral.md`): `internal/referral`
+(unique codes + `/register?ref=` link, immutable signup attribution via
+register `referral_code`, self/cycle/duplicate/invalid/frozen/
+blacklisted refused + abuse-event log, affiliate apply/review
+maker-checker with custom code, versioned commission policy
+maker-checker DEFAULT disabled rate 0 — no seeded economics, accrual
+only from actual fee-income ledger lines of settled trades, idempotent
+per fee entry, self-trade + referrer-counterparty wash exclusion,
+per-referee/daily caps, attribution window snapshot, reversal handling
+accrued->reversed / paid->reversal_due, payout maker-checker from fee
+income via balanced ledger journal), migration `0012_referral.sql` +
+PG/memory stores, trader Referral panel (code/link copy, masked
+referrals, active = status active + settled local trade, commission
+accrued/paid, verify-by-UID form, affiliate apply), admin Growth panel
+(policy/affiliate/payout review, accrual run, abuse flags), CS
+redacted counts only (denied every growth mutation), verify-by-UID API
+(session or read-scoped API key, uniform non-referral response,
+30/min rate limit, audit-logged; admin verify any pair), OpenAPI
+v1.2.0-sandbox (213 paths), Go/TS SDK verify+dashboard (also fixed SDK
+API-key header to `X-Velix-Api-Key`), 12 new strings x 9 locales
+(unreviewed). Coverage: trader 38/40 (referral-dashboard + rewards),
+admin 33/35 (admin-growth), CS 16/16.
+
+Verified: `go vet ./...`, `go test ./...` pass (all packages);
+`go test -race ./internal/referral/` pass; referral unit tests
+(attribution immutable/self/cycle/abuse, affiliate custom code,
+policy default-off + maker-checker, accrual exact/idempotent/
+fee-verified/wash exclusion, payout ledger + split + reversal, trial
+balance) and HTTP deny matrix (anon 401, invalid code 400 pre-create,
+attributed signup, masked dashboard, uniform verify, read API key
+verify, CS counts + growth denies, affiliate review, policy
+maker-checker, accrue honest zero, payout-above-accrued 409);
+frontend `npm run build` pass; TS SDK `tsc --noEmit` pass; OpenAPI
+YAML parses; built API smoke readyz referral=sandbox_default_off
+launch_gates=blocked pilot_decision=no_go trade_ready=false, coverage
+38/33/16, anon dashboard 401, production refused exit 2. Screenshots
+via vanilla Chrome Headless Shell outside repo in
+`~/workspace/your_files/velix-referral/` (trader/admin/support 1440,
+trader mobile 390, referral crop), visually inspected: Referral/Growth
+panels with commission-disabled notice, honest sign-in states.
+
+Failed / unrun (honest): live PostgreSQL NOT run (no PG/Docker on
+cell; PG referral store compile-reviewed). GitHub CI not run.
+Authenticated referral panels verified by API tests, not screenshot.
+Commission economics unset by design (disabled/0 until Lucas approves
+a policy). Email unavailable, USDT unverified, gates BLOCKED / pilot
+NO-GO. Nothing pushed for this tranche.

@@ -29,6 +29,7 @@ const (
 	PermSupportKnowledgeRead   Permission = "support.knowledge.read"
 	PermSupportKnowledgeManage Permission = "support.knowledge.manage"
 	PermSupportSLAManage       Permission = "support.sla.manage"
+	PermSupportReferralRead    Permission = "support.referral.read" // redacted counts only
 	// Admin granular.
 	PermAdminUserRead          Permission = "admin.user.read"
 	PermFinanceRead            Permission = "finance.read"
@@ -61,6 +62,10 @@ const (
 	PermMonitoringRead         Permission = "admin.monitoring.read"
 	PermWebhooksRead           Permission = "admin.webhooks.read"
 	PermCustodyRead            Permission = "admin.custody.read"
+	PermGrowthRead             Permission = "admin.growth.read"
+	PermGrowthPolicyPropose    Permission = "admin.growth.policy.propose"
+	PermGrowthPolicyApprove    Permission = "admin.growth.policy.approve"
+	PermGrowthAffiliateReview  Permission = "admin.growth.affiliate.review"
 	PermAuditRead              Permission = "audit.read"
 	PermAuditExport            Permission = "audit.export"
 	// Never granted to any human role.
@@ -101,30 +106,30 @@ var roles = map[string]roleDef{
 	RoleCustomer: def(identity.RealmCustomer,
 		PermCustomerTradeOwn, PermCustomerWalletOwn, PermCustomerTicketOwn, PermCustomerProfileOwn),
 	RoleCSAgent: def(identity.RealmStaff,
-		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest, PermSupportKnowledgeRead),
+		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest, PermSupportKnowledgeRead, PermSupportReferralRead),
 	RoleCSLead: def(identity.RealmStaff,
 		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest,
-		PermSupportMacroManage, PermSupportKnowledgeRead, PermSupportKnowledgeManage, PermSupportSLAManage),
+		PermSupportMacroManage, PermSupportKnowledgeRead, PermSupportKnowledgeManage, PermSupportSLAManage, PermSupportReferralRead),
 	RoleCSSupervisor: def(identity.RealmStaff,
-		PermSupportCaseRead, PermSupportKnowledgeRead), // read-only supervisor
+		PermSupportCaseRead, PermSupportKnowledgeRead, PermSupportReferralRead), // read-only supervisor
 	RolePlatformOwner: def(identity.RealmStaff,
 		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead, PermContentManage,
-		PermLaunchGateRead, PermLaunchGateApprove, PermIncidentManage, PermMonitoringRead, PermCustodyRead, PermVerificationRead),
+		PermLaunchGateRead, PermLaunchGateApprove, PermIncidentManage, PermMonitoringRead, PermCustodyRead, PermVerificationRead, PermGrowthRead, PermGrowthPolicyPropose, PermGrowthPolicyApprove, PermGrowthAffiliateReview),
 	RoleAdminOperations: def(identity.RealmStaff,
 		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose, PermContentManage,
-		PermStrategyManage, PermLaunchGateRead, PermLaunchGatePropose, PermIncidentManage, PermBlacklistPropose, PermVerificationRead, PermVerificationReview, PermMonitoringRead, PermWebhooksRead, PermCustodyRead),
+		PermStrategyManage, PermLaunchGateRead, PermLaunchGatePropose, PermIncidentManage, PermBlacklistPropose, PermVerificationRead, PermVerificationReview, PermMonitoringRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyPropose, PermGrowthAffiliateReview),
 	RoleFinanceOperator: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead, PermWebhooksRead, PermCustodyRead),
+		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyPropose),
 	RoleFinanceApprover: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermTreasuryRead, PermAuditRead, PermWebhooksRead, PermCustodyRead),
+		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermTreasuryRead, PermAuditRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyApprove),
 	RoleSecurityAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
 		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead,
-		PermStrategyHalt, PermLaunchGateRead, PermLaunchGatePropose, PermLaunchGateApprove, PermIncidentManage, PermBlacklistPropose, PermBlacklistApprove, PermVerificationRead, PermVerificationReview, PermMonitoringRead, PermWebhooksRead, PermCustodyRead),
+		PermStrategyHalt, PermLaunchGateRead, PermLaunchGatePropose, PermLaunchGateApprove, PermIncidentManage, PermBlacklistPropose, PermBlacklistApprove, PermVerificationRead, PermVerificationReview, PermMonitoringRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyApprove),
 	RoleListingAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermMarketList, PermMarketMakerManage),
 	RoleAuditor: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport, PermLaunchGateRead, PermMonitoringRead, PermWebhooksRead, PermCustodyRead, PermVerificationRead),
+		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport, PermLaunchGateRead, PermMonitoringRead, PermWebhooksRead, PermCustodyRead, PermVerificationRead, PermGrowthRead),
 }
 
 // Authorize is default-deny: unknown role, realm mismatch, invalid
