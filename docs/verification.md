@@ -164,6 +164,104 @@ varies run to run. See `velix-v12-home.png`,
 `velix-v12-markets.png`, `velix-v12-faq.png`,
 `velix-v12-network-status.png` (all 1440×900).
 
+## V13 — PostgreSQL defects fixed (2026-12-08, branch `v13-postgres-fixes`)
+
+Both defects found in V12 are fixed here, on main `abeeeae`. Nothing
+else changed in product behaviour: no custody, matching, ledger,
+RBAC, launch-gate, or UI change.
+
+### Defect 1 — fresh-database migrations at 0016: FIXED
+
+Reproduced first, exactly as in V12, on a fresh database
+(`velix_v13_fresh`): `go run ./cmd/migrate` stopped at
+`0016_email_outbox.sql: ERROR: relation "email_outbox" already
+exists (SQLSTATE 42P07)`.
+
+Fix: `migrations/0016_email_outbox.sql` was edited in place to
+rename the Phase 1 table to `auth_email_intent` — only when it has
+the Phase 1 `realm` column, so a table that already has the tranche
+shape is never renamed — including renaming its PK constraint to
+`auth_email_intent_pkey`, and only then create the tranche
+`email_outbox`. Phase 1 rows are preserved by the rename.
+`internal/auth/postgres.go` `CreateOutbox` now writes to
+`auth_email_intent`; `internal/email/store.go` keeps the tranche
+`email_outbox`. New migration `0021_email_outbox_reconcile.sql`
+is an idempotent guard creating `auth_email_intent` if it does not
+exist (covers a database that reached the tranche state by hand,
+e.g. the V12 test-DB workaround).
+
+In-place-edit justification (recorded in the migration header):
+the runner refuses changed files on databases that already applied
+them (checksum mismatch, by design). No production/deployed
+database exists for Velix — sandbox-only, CI never ran, all 8
+launch gates BLOCKED — the only databases that ever applied 0016
+are disposable local test databases, which must be dropped and
+recreated fresh after this edit. No deployed data is migrated or
+lost.
+
+Verified: fresh database `velix_v13_fresh` — `go run ./cmd/migrate`
+applied 21/21 migrations; a second run reported "no pending
+migrations". The pre-existing test database `velix_test` was
+dropped and recreated fresh for the same reason (it held the old
+0016 checksum); the full suite then ran against it (below).
+
+### Defect 2 — withdrawals PostgreSQL read (29 vs 23): FIXED
+
+Reproduced first, exactly as in V12: `TestPostgresWithdrawalRoundTrip`
+failed with `number of field descriptions must equal number of
+destinations, got 29 and 23`.
+
+Fix: `internal/withdrawals/postgres.go` `scanWithdrawal` now reads
+all 29 columns in `wdCols` order, adding the 6 fee columns from
+migration 0015 (`FeePolicyID`, `FeePolicyVersion`,
+`EstimatedFeeAtomic`, `ActualFeeAtomic`, `FeeVarianceAtomic`,
+`FeeReconStatus`). `internal/withdrawals/postgres_test.go`
+strengthened: the round-trip test now sets those fee fields and
+asserts they come back.
+
+### Verification — V13 (PostgreSQL 16.16, same cell setup as V12)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Fresh migrate | `go run ./cmd/migrate` on fresh DB `velix_v13_fresh` | 21/21 applied; 2nd run "no pending migrations" |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go tests, no PG | `go test -count=1 ./...` | pass, 23 packages ok, 144 `func Test…` |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=… go test -count=1 ./...` (PG 16, `velix_test` recreated fresh) | **pass, 144/144** (V12: 143/144) |
+| PG tests, targeted | `go test -count=1 -v -run 'TestPostgresWithdrawalRoundTrip\|TestPostgresStoreIntegration'` | both PASS (`TestPostgresWithdrawalRoundTrip` 0.13s, `TestPostgresStoreIntegration` 0.47s) |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Frontend build | `cd web && npm run build` (Node v24.22.1 / npm 10.9.4) | pass, exit 0; built in 7.41s, 3 entries |
+| API smoke | `go run ./cmd/api` + `curl /healthz`, `/readyz` | `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked, `no_go` |
+
+Environment note: the full no-PG run first hit a disk-full link
+failure (`/tmp` tmpfs 512M, 89% used — Chrome Headless Shell +
+its 133M zip). Freed by deleting the already-extracted `chs.zip`
+and stale V12 tall-capture intermediates from `/tmp`, and
+`TMPDIR` pointed at `~/workspace/.tmp-go` for the test runs.
+`/tmp` is 60% used after that; the cell's overlay disk is fine
+(7% used). No code change was needed for this.
+
+### Screenshots — V13 (no regression)
+
+Re-captured from the running app on this branch (same method as
+V10/V12: vanilla Chrome Headless Shell 161 in `/tmp/chs/`, Go API
+on 127.0.0.1:8080 + Vite dev on localhost:5173 — note Vite binds
+`[::1]`, so the shell used `http://localhost:5173/trader/`), saved
+outside the repo in `~/workspace/your_files/velix-v13-screenshots/`:
+`velix-v13-home.png`, `velix-v13-markets.png`,
+`velix-v13-faq.png`, `velix-v13-network-status.png` (all
+1440×900; the last three are 1440×900 crops from taller
+full-page captures — the app is one long single page, panels
+below the fold — same as V10/V12). Verified by eye against the
+V12 shots: same hero, same markets tabs with ETH/SOL rows all
+"—" and status disabled, same 7 FAQ questions, same
+network-status table (BNB/USDT, disabled / withdrawal
+unavailable). No UI code changed in V13, so no visual change is
+expected; the header "Sign in" wrap quirk is pre-existing in V12
+too. Pixel-diff numbers between V12 and V13 files are large only
+because the crop offsets cut from the tall captures differ —
+content matches.
+
 ## Brand art — decision recorded
 
 A fresh clone **cannot build the frontend** without 8 `.webp` files in

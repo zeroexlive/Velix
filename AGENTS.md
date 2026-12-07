@@ -1169,3 +1169,38 @@ PostgreSQL 17, GitHub CI (workflow file refused on push, not in
 main), live Custodium/Ourbit/SMTP, 9-locale E2E, native review.
 Gates BLOCKED, pilot NO-GO. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V13 — PostgreSQL defects fixed (local branch v13-postgres-fixes, not pushed)
+Both V12 defects fixed on main `abeeeae`. Defect 1: fresh migrate
+failed at 0016 (42P07, `email_outbox` created twice). Fix:
+`migrations/0016_email_outbox.sql` edited in place — renames the
+Phase 1 table to `auth_email_intent` (only when it has the `realm`
+column; PK constraint renamed too), then creates the tranche
+`email_outbox`; `internal/auth/postgres.go` `CreateOutbox` now
+writes `auth_email_intent`; new idempotent migration
+`0021_email_outbox_reconcile.sql` guards the intent table.
+In-place-edit justification: no production/deployed DB exists
+(sandbox-only, CI never ran, gates BLOCKED); only disposable local
+test DBs ever applied 0016, and they must be dropped/recreated
+fresh (runner enforces checksums). Defect 2: withdrawals PG read
+failed 29-vs-23. Fix: `internal/withdrawals/postgres.go`
+`scanWithdrawal` reads all 29 columns in `wdCols` order, adding
+the 6 fee columns from migration 0015; round-trip test now sets
+and asserts those fee fields. Verified: fresh DB migrate 21/21
+then "no pending migrations"; `go vet` pass; `gofmt` clean;
+`go test -count=1 ./...` pass without PG (144) and with live PG 16
+**144/144** (V12: 143/144); targeted
+`TestPostgresWithdrawalRoundTrip` + `TestPostgresStoreIntegration`
+both PASS; `govulncheck` "No vulnerabilities found"; `npm run
+build` pass. Screenshots re-captured on this branch (vanilla
+Chrome Headless Shell 161, /tmp/chs) in
+`~/workspace/your_files/velix-v13-screenshots/` — no visual
+regression vs V12 (no UI code changed). Environment note: the
+full test run first failed to link — `/tmp` tmpfs 512M was 89%
+full (Chrome Headless Shell + its zip); freed by deleting the
+extracted `chs.zip` + stale V12 intermediates and pointing
+`TMPDIR` at `~/workspace/.tmp-go`. Unrun: live PostgreSQL 17,
+GitHub CI (workflow file refused on push, not in main), live
+Custodium/Ourbit/SMTP, 9-locale E2E, native review. Gates BLOCKED,
+pilot NO-GO. Not pushed; push/merge awaits user approval (one
+commit, push, merge).

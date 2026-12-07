@@ -28,11 +28,16 @@ const wdCols = `id, owner_uid, network, asset_id, destination_address, memo,
 
 func scanWithdrawal(row pgx.Row) (Withdrawal, error) {
 	var w Withdrawal
+	// V13: wdCols selects 29 columns; the scan previously read only 23,
+	// dropping the 6 fee columns added by migration 0015, so every PG
+	// read failed with "got 29 and 23". Read all 29, in wdCols order.
 	err := row.Scan(&w.ID, &w.OwnerUID, &w.Network, &w.AssetID,
 		&w.DestinationAddress, &w.Memo, &w.GrossAtomic, &w.FeeAtomic,
 		&w.NetAtomic, &w.Status, &w.HoldID, &w.JournalID, &w.CustodyID,
 		&w.CustodyStatus, &w.ChainTxHash, &w.IdempotencyKey, &w.PayloadHash,
 		&w.ReviewedBy, &w.ApprovedBy, &w.Reason, &w.DispatchAttempts,
+		&w.FeePolicyID, &w.FeePolicyVersion, &w.EstimatedFeeAtomic,
+		&w.ActualFeeAtomic, &w.FeeVarianceAtomic, &w.FeeReconStatus,
 		&w.CreatedAt, &w.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, ErrNotFound

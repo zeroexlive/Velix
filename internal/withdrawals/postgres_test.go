@@ -31,6 +31,12 @@ func TestPostgresWithdrawalRoundTrip(t *testing.T) {
 		GrossAtomic: "1000", FeeAtomic: "10", NetAtomic: "990",
 		Status: withdrawals.StatusHeld, IdempotencyKey: "pg-test-key-1",
 		PayloadHash: "hash", CreatedAt: now, UpdatedAt: now,
+		// V13: fee columns added by migration 0015 must round-trip too;
+		// the scan previously read only 23 of 29 columns and every PG
+		// read failed with "got 29 and 23".
+		FeePolicyID: "fee-pol-1", FeePolicyVersion: 2,
+		EstimatedFeeAtomic: "10", ActualFeeAtomic: "9",
+		FeeVarianceAtomic: "-1", FeeReconStatus: "variance",
 	}
 	_, _ = pool.Exec(ctx, `DELETE FROM withdrawals WHERE id=$1`, w.ID)
 	if err := store.CreateWithdrawal(ctx, w); err != nil {
@@ -39,6 +45,11 @@ func TestPostgresWithdrawalRoundTrip(t *testing.T) {
 	got, err := store.WithdrawalByIdempotencyKey(ctx, w.OwnerUID, w.IdempotencyKey)
 	if err != nil || got.GrossAtomic != "1000" {
 		t.Fatalf("round trip %+v %v", got, err)
+	}
+	if got.FeePolicyID != "fee-pol-1" || got.FeePolicyVersion != 2 ||
+		got.EstimatedFeeAtomic != "10" || got.ActualFeeAtomic != "9" ||
+		got.FeeVarianceAtomic != "-1" || got.FeeReconStatus != "variance" {
+		t.Fatalf("fee columns did not round-trip: %+v", got)
 	}
 	got.Status = withdrawals.StatusCancelled
 	got.UpdatedAt = now.Add(time.Minute)

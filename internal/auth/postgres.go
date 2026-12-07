@@ -384,7 +384,10 @@ func (s *PostgresStore) ConsumeRecoveryCode(ctx context.Context, realm identity.
 }
 
 func (s *PostgresStore) CreateOutbox(ctx context.Context, o OutboxIntent) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO email_outbox (realm, subject_uid, purpose, status, created_at)
+	// V13: the Phase 1 intent table was renamed to auth_email_intent by
+	// migration 0016; email_outbox is the durable tranche outbox owned
+	// by internal/email. Writing here would fail (wrong columns).
+	_, err := s.Pool.Exec(ctx, `INSERT INTO auth_email_intent (realm, subject_uid, purpose, status, created_at)
 		VALUES ($1,$2,$3,'unavailable',$4)`, o.Realm, o.UID, o.Purpose, o.CreatedAt)
 	return err
 }
