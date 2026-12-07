@@ -67,8 +67,10 @@ const channelType = ref('domain')
 const identifier = ref('')
 const query = ref('')
 const category = ref('')
-const marketTab = ref<'spot' | 'favorites' | 'usdt'>('spot')
-const favorites = ref<string[]>(JSON.parse(localStorage.getItem('velix-favorites') || '[]'))
+// V10 markets tabs: hot/new/gainers/losers/volume, ranked by local data
+// only. Values stay dash until local trades exist (see API ranking note).
+const marketTab = ref('hot')
+const marketTabs = ['hot', 'new', 'gainers', 'losers', 'volume'] as const
 
 const current = computed(() => sections.find((s) => s.slug === slug.value) ?? sections[0]!)
 const isForm = computed(() =>
@@ -76,7 +78,7 @@ const isForm = computed(() =>
 )
 const rows = computed<Record<string, unknown>[]>(() => {
   if (!data.value) return []
-  for (const key of ['markets', 'announcements', 'articles', 'faq', 'events', 'jobs',
+  for (const key of ['tab_rows', 'markets', 'announcements', 'articles', 'faq', 'seeded_faq', 'events', 'jobs',
     'channels', 'downloads', 'leaders', 'networks', 'assets', 'trading_fees']) {
     const v = data.value[key]
     if (Array.isArray(v)) return v as Record<string, unknown>[]
@@ -96,10 +98,6 @@ const visibleRows = computed(() =>
     const text = JSON.stringify(row).toLowerCase()
     if (query.value && !text.includes(query.value.toLowerCase())) return false
     if (category.value && !text.includes(category.value.toLowerCase())) return false
-    if (slug.value === 'markets' && marketTab.value === 'favorites')
-      return favorites.value.includes(String(row.symbol ?? ''))
-    if (slug.value === 'markets' && marketTab.value === 'usdt')
-      return String(row.symbol ?? '').endsWith('USDT')
     return true
   }),
 )
@@ -119,7 +117,38 @@ function pathFor(s: string): string {
   if (s === 'announcements') return `/api/v1/public/announcements?locale=${props.locale}`
   if (s === 'help-public' || s === 'help' || s === 'help-article') return `/api/v1/public/help?locale=${props.locale}`
   if (s === 'faq') return `/api/v1/public/faq?locale=${props.locale}`
+  if (s === 'markets') return `/api/v1/public/markets?tab=${marketTab.value}`
   return current.value.path ?? ''
+}
+
+async function setMarketTab(tab: string) {
+  marketTab.value = tab
+  await load()
+}
+
+async function refreshNetworkStatus() {
+  await load()
+  notice.value = props.t.refreshNetworkStatus ?? ''
+}
+
+function contactRecruiting() {
+  notice.value = props.t.recruitingUnavailable ?? ''
+}
+
+async function openDemoTerminal() {
+  document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth' })
+}
+
+async function resetDemoBalance() {
+  error.value = ''
+  notice.value = ''
+  if (!window.confirm(props.t.demoResetConfirm)) return
+  try {
+    await api('/api/v1/demo/reset', { method: 'POST', body: JSON.stringify({ confirm: true }) })
+    notice.value = props.t.resetDemoBalance ?? ''
+  } catch (e) {
+    error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+  }
 }
 
 async function load() {
@@ -162,6 +191,7 @@ async function submitForm() {
     const res = await api<Record<string, unknown>>(path, {
       method: 'POST',
       body: JSON.stringify({
+        category: category.value,
         subject: subject.value,
         message: message.value,
         contact_email: contactEmail.value,
@@ -235,15 +265,21 @@ onMounted(() => {
     </div>
     <div v-if="['network-status', 'status', 'reserve-inclusion', 'referral', 'strategy-risk', 'trust-center'].includes(slug)" class="vx-tablecard mt-5">
       <h3>{{ slug === 'status' ? t.operationalTransparency : t[current.key] }}</h3>
+      <div class="flex flex-wrap gap-3" v-if="slug === 'network-status'">
+        <button type="button" class="vx-btn" @click="refreshNetworkStatus">{{ t.refreshNetworkStatus }}</button>
+        <button type="button" class="vx-btn" @click="go('status')">{{ t.viewSystemStatus }}</button>
+      </div>
       <table v-if="slug === 'network-status'">
-        <thead><tr><th>{{ t.asset }}</th><th>{{ t.networkStatus }}</th><th>{{ t.deposit }}</th><th>{{ t.withdraw }}</th></tr></thead>
+        <thead><tr><th>{{ t.asset }}</th><th>{{ t.networkStatus }}</th><th>{{ t.deposit }}</th><th>{{ t.withdraw }}</th><th>{{ t.confirmations }}</th><th>{{ t.updated }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in visibleRows" :key="i">
             <td><b>{{ row.asset_id ?? '—' }}</b></td><td>{{ row.network ?? '—' }}</td>
             <td><span class="vx-status warn">{{ row.deposit_status ?? 'unknown' }}</span></td>
             <td><span class="vx-status warn">{{ row.withdrawal_status ?? 'unknown' }}</span></td>
+            <td>{{ row.confirmations_required ?? '—' }}</td>
+            <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
           </tr>
-          <tr v-if="visibleRows.length === 0"><td colspan="4"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="6"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
         </tbody>
       </table>
       <table v-else-if="slug === 'status'">
@@ -257,6 +293,25 @@ onMounted(() => {
       <template v-else>
         <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.emptyPublished }}</p>
         <p class="vx-rowcount"><span>0</span><span>1 / 1</span></p>
+      </template>
+    </div>
+    <!-- V10 page actions from the new-page contracts. -->
+    <div v-if="['demo-trading', 'buy-crypto', 'careers', 'community'].includes(slug)" class="mt-5 flex flex-wrap gap-3">
+      <template v-if="slug === 'demo-trading'">
+        <button type="button" class="vx-btn vx-btn-accent" @click="openDemoTerminal">{{ t.openDemoTerminal }}</button>
+        <button type="button" class="vx-btn" @click="resetDemoBalance">{{ t.resetDemoBalance }}</button>
+      </template>
+      <template v-else-if="slug === 'buy-crypto'">
+        <a class="vx-btn vx-btn-accent" href="#trade">{{ t.viewDepositGuide }}</a>
+        <button type="button" class="vx-btn" @click="go('markets')">{{ t.exploreSpotMarkets }}</button>
+      </template>
+      <template v-else-if="slug === 'careers'">
+        <button type="button" class="vx-btn" @click="go('careers')">{{ t.careers }}</button>
+        <button type="button" class="vx-btn" @click="contactRecruiting">{{ t.contactRecruiting }}</button>
+      </template>
+      <template v-else-if="slug === 'community'">
+        <button type="button" class="vx-btn" @click="go('official-verify')">{{ t.verifyChannelAction }}</button>
+        <button type="button" class="vx-btn" @click="go('announcements')">{{ t.viewAnnouncements }}</button>
       </template>
     </div>
     <div v-if="['developer', 'event-detail'].includes(slug)" class="vx-tablecard mt-5">
@@ -282,12 +337,19 @@ onMounted(() => {
       <span class="vx-eyebrow">MARKET DIRECTORY</span>
       <div class="vx-pagehead" style="margin-top: 8px"><h2 style="font-size: 38px">{{ t.allSpotMarkets }}</h2></div>
       <div class="vx-tablecard">
-        <div class="vx-subtabs">
-          <button type="button" :class="{ active: marketTab === 'spot' }" @click="marketTab = 'spot'"><NavIcon name="trade" />Spot</button>
-          <button type="button" :class="{ active: marketTab === 'favorites' }" @click="marketTab = 'favorites'"><NavIcon name="favorites" />{{ t.favorites }}</button>
-          <button type="button" :class="{ active: marketTab === 'usdt' }" @click="marketTab = 'usdt'"><NavIcon name="coins" />USDT</button>
+        <div class="vx-subtabs" role="tablist" aria-label="markets">
+          <button
+            v-for="tab in marketTabs"
+            :key="tab"
+            type="button"
+            role="tab"
+            :aria-selected="marketTab === tab"
+            :class="{ active: marketTab === tab }"
+            @click="setMarketTab(tab)"
+          >{{ t['marketTab' + tab[0]!.toUpperCase() + tab.slice(1)] ?? tab }}</button>
           <input v-model="query" :placeholder="t.search" :aria-label="t.search" />
         </div>
+        <p class="text-sm text-subdued">{{ t.marketsRankingNote }} {{ t.sparklineUnavailable }}</p>
         <table>
           <thead><tr>
             <th>{{ t.pair }}</th><th>{{ t.localLastTrade }}</th><th>{{ t.change24h }}</th>
@@ -418,8 +480,13 @@ onMounted(() => {
       </template>
       <template v-else>
         <input
+          v-model="category"
+          class="rounded-[11px] border border-line px-3 py-2"
+          :placeholder="t.category"
+        />
+        <input
           v-model="subject"
-          required
+          :required="slug !== 'feedback'"
           class="rounded-[11px] border border-line px-3 py-2"
           :placeholder="t.subject"
         />

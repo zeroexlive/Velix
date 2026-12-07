@@ -44,9 +44,24 @@ func (s *Server) registerTradingRoutes() {
 }
 
 func (s *Server) handleMarkets(w http.ResponseWriter, r *http.Request) {
+	// V10 markets tabs: hot/new/gainers/losers/volume, ranked by local
+	// data only. Ranking metrics are null until local trades exist;
+	// no Ourbit ticker/24hr, depth or trades are used for any tab.
+	tab := r.URL.Query().Get("tab")
+	if tab == "" {
+		tab = "hot"
+	}
+	ranking, ok := marketTabs[tab]
+	if !ok {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+			"tab must be hot, new, gainers, losers or volume")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"markets": s.trading.Markets(), "trade_ready": false,
-		"note": "markets disabled by default; enabled_sandbox only by explicit sandbox config; local book/trades only",
+		"markets": s.trading.Markets(), "tab": tab, "tab_rows": s.marketTabRows(tab),
+		"ranking": ranking, "ranking_data_available": false,
+		"trade_ready": false,
+		"note":        "markets disabled by default; enabled_sandbox only by explicit sandbox config; local book/trades only",
 	})
 }
 

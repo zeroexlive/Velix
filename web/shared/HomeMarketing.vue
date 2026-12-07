@@ -5,42 +5,69 @@ import tradeArt from './assets/trade.webp'
 import walletArt from './assets/wallet.webp'
 import securityArt from './assets/security.webp'
 import identityArt from './assets/identity.webp'
+import { FOOTER_GROUPS } from './publicNav'
 
-// Home marketing sequence per home-full/mobile-home previews:
-// announcements strip, markets, trust cards, community, access,
-// FAQ, CTA and footer. Real published/local data only: prices,
-// change and volume stay dash without local trades, FAQ/events/
-// channels show honest empty states, no testimonials or user counts.
+// Home marketing sequence per PUBLIC-SITE-V10.md: announcement strip,
+// markets (V10 tabs), trust cards, community, app, FAQ, CTA, footer.
+// Real published/local data only: prices, change and volume stay dash
+// without local trades, FAQ/events/channels show honest empty states,
+// no testimonials, user counts, audit badges or reserve claims.
+// Homepage data comes from GET /api/v1/public/home (one aggregate) plus
+// the markets tab endpoint; the seeded FAQ is the pack's static English
+// copy, flagged as such, never presented as CMS content.
 const props = defineProps<{ t: Record<string, string>; locale: string }>()
 
 const announcements = ref<Record<string, unknown>[]>([])
 const markets = ref<Record<string, unknown>[]>([])
 const faq = ref<Record<string, unknown>[]>([])
+const seededFaq = ref<Record<string, unknown>[]>([])
 const events = ref<Record<string, unknown>[]>([])
 const channels = ref<Record<string, unknown>[]>([])
+const marketTab = ref('hot')
+const rankingNote = ref('')
+const marketError = ref('')
 
-async function load() {
-  const get = async (path: string, key: string) => {
-    try {
-      const res = await api<Record<string, unknown>>(path)
-      return Array.isArray(res[key]) ? (res[key] as Record<string, unknown>[]) : []
-    } catch { return [] }
+const TABS = ['hot', 'new', 'gainers', 'losers', 'volume'] as const
+
+async function loadHome() {
+  try {
+    const res = await api<Record<string, unknown>>(`/api/v1/public/home?locale=${props.locale}`)
+    announcements.value = Array.isArray(res.announcements) ? (res.announcements as Record<string, unknown>[]) : []
+    markets.value = Array.isArray(res.markets) ? (res.markets as Record<string, unknown>[]) : []
+    seededFaq.value = Array.isArray(res.seeded_faq) ? (res.seeded_faq as Record<string, unknown>[]) : []
+    events.value = Array.isArray(res.events) ? (res.events as Record<string, unknown>[]) : []
+    channels.value = Array.isArray(res.channels) ? (res.channels as Record<string, unknown>[]) : []
+  } catch {
+    announcements.value = []
+    markets.value = []
+    seededFaq.value = []
+    events.value = []
+    channels.value = []
   }
-  announcements.value = await get(`/api/v1/public/announcements?locale=${props.locale}`, 'announcements')
-  markets.value = await get('/api/v1/public/markets', 'markets')
-  faq.value = await get(`/api/v1/public/faq?locale=${props.locale}`, 'faq')
-  events.value = await get('/api/v1/public/events', 'events')
-  channels.value = await get('/api/v1/public/community', 'channels')
+  try {
+    const res = await api<Record<string, unknown>>(`/api/v1/public/faq?locale=${props.locale}`)
+    faq.value = Array.isArray(res.faq) ? (res.faq as Record<string, unknown>[]) : []
+  } catch {
+    faq.value = []
+  }
 }
-onMounted(load)
 
-const footerCols: { title: string; links: [string, string][] }[] = [
-  { title: 'company', links: [['about', 'about'], ['announcements', 'announcements'], ['careers', 'careers'], ['terms', 'legal'], ['privacy', 'legal'], ['risk-disclosure', 'legal']] },
-  { title: 'products', links: [['buy-crypto', 'buyCrypto'], ['markets', 'markets'], ['demo-trading', 'demoTrading'], ['copy-trading', 'copyTrading'], ['dca', 'dca'], ['referral', 'referral']] },
-  { title: 'services', links: [['download', 'downloadApp'], ['fees', 'fees'], ['affiliate', 'affiliate'], ['developer', 'developer'], ['listing', 'listing']] },
-  { title: 'events', links: [['events', 'events'], ['community', 'community']] },
-  { title: 'trustSupport', links: [['help-public', 'helpCenter'], ['faq', 'faq'], ['support-inquiry', 'inquiry'], ['feedback', 'feedback'], ['official-verify', 'officialVerify'], ['network-status', 'networkStatus'], ['status', 'systemStatus'], ['trust-center', 'trustCenter'], ['reserves', 'reserves']] },
-]
+async function loadTab(tab: string) {
+  marketTab.value = tab
+  marketError.value = ''
+  try {
+    const res = await api<Record<string, unknown>>(`/api/v1/public/markets?tab=${tab}`)
+    rankingNote.value = String(res.ranking ?? '')
+    markets.value = Array.isArray(res.tab_rows) ? (res.tab_rows as Record<string, unknown>[]) : []
+  } catch {
+    marketError.value = props.t.emptyPublished ?? ''
+  }
+}
+
+onMounted(async () => {
+  await loadHome()
+  await loadTab('hot')
+})
 </script>
 
 <template>
@@ -55,6 +82,19 @@ const footerCols: { title: string; links: [string, string][] }[] = [
       <span class="vx-eyebrow">01 / {{ props.t.markets }}</span>
       <h2>{{ props.t.homeMarketsTitle }}</h2>
       <p>{{ props.t.referenceOnly }} · {{ props.t.foundationNotice }}</p>
+      <div class="vx-subtabs" role="tablist" aria-label="markets">
+        <button
+          v-for="tab in TABS"
+          :key="tab"
+          type="button"
+          role="tab"
+          :aria-selected="marketTab === tab"
+          :class="{ active: marketTab === tab }"
+          @click="loadTab(tab)"
+        >{{ props.t['marketTab' + tab[0]!.toUpperCase() + tab.slice(1)] ?? tab }}</button>
+      </div>
+      <p class="text-sm text-subdued">{{ rankingNote || props.t.marketsRankingNote }}</p>
+      <p v-if="marketError" class="text-sm text-red-700" role="alert">{{ marketError }}</p>
       <div class="vx-tablecard">
         <table>
           <thead><tr>
@@ -72,6 +112,7 @@ const footerCols: { title: string; links: [string, string][] }[] = [
             <tr v-if="markets.length === 0"><td colspan="6" class="text-subdued">{{ props.t.emptyPublished }}</td></tr>
           </tbody>
         </table>
+        <p class="text-sm text-subdued">{{ props.t.sparklineUnavailable }}</p>
       </div>
       <a class="vx-btn" href="#/markets">{{ props.t.viewAll }} · {{ props.t.markets }} ↗</a>
     </section>
@@ -135,12 +176,13 @@ const footerCols: { title: string; links: [string, string][] }[] = [
     <section class="vx-home-section" aria-label="faq">
       <span class="vx-eyebrow">05 / {{ props.t.helpCenter }}</span>
       <h2>{{ props.t.homeFaqTitle }}</h2>
+      <p class="text-sm text-subdued">{{ props.t.homeFaqSeedNote }}</p>
       <div class="vx-faq">
-        <details v-for="(row, i) in faq" :key="i">
-          <summary>{{ row.title ?? row.id }}</summary>
-          <p>{{ row.body ?? '' }}</p>
+        <details v-for="(row, i) in (faq.length ? faq : seededFaq)" :key="i">
+          <summary>{{ row.title ?? row.question ?? row.id }}</summary>
+          <p>{{ row.body ?? row.answer ?? '' }}</p>
         </details>
-        <p v-if="faq.length === 0" class="text-subdued">{{ props.t.emptyPublished }}</p>
+        <p v-if="faq.length === 0 && seededFaq.length === 0" class="text-subdued">{{ props.t.emptyPublished }}</p>
       </div>
       <a class="vx-btn" href="#/help-public">{{ props.t.viewAll }} · {{ props.t.helpCenter }} ↗</a>
     </section>
@@ -156,10 +198,10 @@ const footerCols: { title: string; links: [string, string][] }[] = [
 
     <footer class="vx-footer">
       <div class="vx-footer-grid">
-        <nav v-for="col in footerCols" :key="col.title" :aria-label="props.t[col.title]">
-          <h4>{{ props.t[col.title] }}</h4>
-          <a v-for="[slug, key] in col.links" :key="slug" :href="`#/${slug}`">
-            {{ props.t[key] ?? slug }}{{ key === 'legal' ? ` (${slug})` : '' }}
+        <nav v-for="group in FOOTER_GROUPS" :key="group.titleKey" :aria-label="props.t[group.titleKey]">
+          <h4>{{ props.t[group.titleKey] }}</h4>
+          <a v-for="link in group.links" :key="link.route" :href="link.href">
+            {{ props.t[link.key] ?? link.route }}{{ link.key === 'legal' ? ` (${link.route.replace(/^\//, '')})` : '' }}
           </a>
         </nav>
         <div>

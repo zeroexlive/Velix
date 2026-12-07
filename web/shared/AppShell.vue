@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watchEffect } from 'vue'
+import { computed, onMounted, ref, watchEffect } from 'vue'
 import { LOCALES, lookupLocale } from './i18n/registry'
 import messages from './i18n/messages.json'
 import logoUrl from './assets/velix-logo.svg'
@@ -24,6 +24,8 @@ import UserDashboard from './UserDashboard.vue'
 import NavIcon from './NavIcon.vue'
 import ActionPanel from './ActionPanel.vue'
 import HomeMarketing from './HomeMarketing.vue'
+import { NAV_MENU, NAV_PRIMARY, HERO_CTAS, PRODUCT_SHORTCUTS } from './publicNav'
+import { api } from './api'
 
 // Shell layout per pack previews: customer = editorial top nav + hero
 // (home.webp) + shortcut cards + auth split (login.webp, identity art);
@@ -48,6 +50,30 @@ const storedTheme =
   (typeof localStorage !== 'undefined' ? localStorage.getItem('velix-theme') : null)
 const theme = ref<'light' | 'dark'>(storedTheme === 'dark' ? 'dark' : 'light')
 const menuOpen = ref(new URLSearchParams(location.search).get('menu') === '1')
+
+// V10: referral shortcut/nav is gated by program config. The public fees
+// endpoint reports referral_commission.enabled (default off); until the
+// fetch confirms it is enabled, the referral shortcut stays hidden.
+// The referral panel itself remains reachable by its own anchor.
+const referralEnabled = ref(false)
+async function loadReferralConfig() {
+  try {
+    const res = await api<{ referral_commission?: { enabled?: boolean } }>('/api/v1/public/fees')
+    referralEnabled.value = res.referral_commission?.enabled === true
+  } catch {
+    referralEnabled.value = false
+  }
+}
+const visibleShortcuts = computed(() =>
+  PRODUCT_SHORTCUTS.filter((s) => s.key !== 'referral' || referralEnabled.value),
+)
+const visibleNavMenu = computed(() =>
+  NAV_MENU.map((g) => ({
+    ...g,
+    links: g.links.filter((l) => l.key !== 'referral' || referralEnabled.value),
+  })).filter((g) => g.links.length > 0),
+)
+onMounted(loadReferralConfig)
 watchEffect(() => {
   document.documentElement.dataset.theme = theme.value
   try {
@@ -74,12 +100,23 @@ watchEffect(() => {
     <header class="vx-nav">
       <a class="vx-logo" href="#top"><img :src="logoUrl" alt="Velix" /></a>
       <nav class="vx-links" :aria-label="t.markets">
-        <a href="#public"><NavIcon name="buyCrypto" />{{ t.buyCrypto }}</a>
-        <a href="#public"><NavIcon name="markets" />{{ t.markets }}</a>
-        <a href="#trade"><NavIcon name="trade" />{{ t.trade }}</a>
-        <a href="#trade"><NavIcon name="strategies" />{{ t.strategies }}</a>
-        <a href="#public"><NavIcon name="events" />{{ t.events }}</a>
-        <a href="#referral"><NavIcon name="referral" />{{ t.referral }}</a>
+        <a v-for="link in NAV_PRIMARY" :key="link.route" :href="link.href">
+          <NavIcon :name="link.key" />{{ t[link.key] ?? link.route }}
+        </a>
+        <!-- V10 grouped menus: native <details> is keyboard accessible;
+             each link resolves to a real shell section, never '#'. -->
+        <details
+          v-for="group in visibleNavMenu.slice(2)"
+          :key="group.titleKey"
+          class="vx-nav-menu"
+        >
+          <summary>{{ t[group.titleKey + 'Menu'] ?? t[group.titleKey] ?? group.titleKey }}</summary>
+          <div class="vx-nav-menu-items">
+            <a v-for="link in group.links" :key="link.route" :href="link.href">
+              {{ t[link.key] ?? link.route }}<small>{{ link.route }}</small>
+            </a>
+          </div>
+        </details>
         <a href="#dashboard"><NavIcon name="userDashboard" />{{ t.userDashboard }}</a>
       </nav>
       <div class="vx-nav-right">
@@ -105,12 +142,15 @@ watchEffect(() => {
       </div>
     </header>
     <nav v-if="menuOpen" class="vx-mobile-menu" :aria-label="t.menu">
-      <a href="#public" @click="menuOpen = false"><NavIcon name="buyCrypto" />{{ t.buyCrypto }}</a>
-      <a href="#public" @click="menuOpen = false"><NavIcon name="markets" />{{ t.markets }}</a>
-      <a href="#trade" @click="menuOpen = false"><NavIcon name="trade" />{{ t.trade }}</a>
-      <a href="#trade" @click="menuOpen = false"><NavIcon name="strategies" />{{ t.strategies }}</a>
-      <a href="#public" @click="menuOpen = false"><NavIcon name="events" />{{ t.events }}</a>
-      <a href="#referral" @click="menuOpen = false"><NavIcon name="referral" />{{ t.referral }}</a>
+      <template v-for="group in visibleNavMenu" :key="group.titleKey">
+        <span class="vx-mobile-menu-group">{{ t[group.titleKey + 'Menu'] ?? t[group.titleKey] ?? group.titleKey }}</span>
+        <a
+          v-for="link in group.links"
+          :key="link.route"
+          :href="link.href"
+          @click="menuOpen = false"
+        ><NavIcon :name="link.key" />{{ t[link.key] ?? link.route }}</a>
+      </template>
       <a href="#auth" @click="menuOpen = false"><NavIcon name="signIn" />{{ t.signIn }}</a>
     </nav>
 
@@ -121,8 +161,10 @@ watchEffect(() => {
           <h1>{{ t.heroTitleA }} <em>{{ t.heroTitleB }}</em></h1>
           <p>{{ t.heroSub }}</p>
           <div class="flex flex-wrap gap-3">
-            <a href="#auth" class="vx-btn vx-btn-accent">{{ t.createAccount }}</a>
-            <a href="#public" class="vx-btn">{{ t.exploreMarkets }}</a>
+            <!-- V10 hero CTAs: Create account -> /register (shell auth
+                 section), Explore markets -> /markets (public panel). -->
+            <a :href="HERO_CTAS.createAccount.href" class="vx-btn vx-btn-accent">{{ t.createAccount }}</a>
+            <a :href="HERO_CTAS.exploreMarkets.href" class="vx-btn">{{ t.exploreMarkets }}</a>
           </div>
           <div class="vx-hero-foot"><span></span>{{ t.foundationNotice }}</div>
         </div>
@@ -133,21 +175,19 @@ watchEffect(() => {
       </section>
 
       <div class="vx-shortcuts">
-        <a class="vx-shortcut" href="#trade">
-          <span><b>{{ t.trade }}</b><small>{{ t.spotTitle }}</small></span>
-          <img :src="tradeSmall" alt="" />
-        </a>
-        <a class="vx-shortcut" href="#trade">
-          <span><b>{{ t.copyTrading }}</b><small>{{ t.strategyRisk }}</small></span>
-          <img :src="securitySmall" alt="" />
-        </a>
-        <a class="vx-shortcut" href="#trade">
-          <span><b>{{ t.dca }}</b><small>{{ t.dcaPlans }}</small></span>
-          <img :src="walletSmall" alt="" />
-        </a>
-        <a class="vx-shortcut" href="#referral">
-          <span><b>{{ t.referral }}</b><small>{{ t.affiliate }}</small></span>
-          <img :src="identitySmall" alt="" />
+        <!-- V10 product shortcuts from the nav registry. Referral is
+             gated by program config (hidden while commission is off). -->
+        <a
+          v-for="link in visibleShortcuts"
+          :key="link.route"
+          class="vx-shortcut"
+          :href="link.href"
+        >
+          <span><b>{{ t[link.key] ?? link.route }}</b><small>{{ link.route }}</small></span>
+          <img
+            :src="link.key === 'copyTrading' ? securitySmall : link.key === 'dca' ? walletSmall : link.key === 'referral' ? identitySmall : tradeSmall"
+            alt=""
+          />
         </a>
       </div>
       <p class="mb-6 text-sm text-subdued">{{ t.riskWarning }}</p>

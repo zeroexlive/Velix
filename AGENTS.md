@@ -1076,3 +1076,34 @@ has no gas balance/threshold field or endpoint (documented in
 docs/custodium-contract.md); gas_station_status stays unknown.
 OpenAPI v1.10.0-sandbox, 10 new i18n keys x9 (419/locale,
 unreviewed; fa translated).
+
+## V10 public site (local branch v10-public-site, not pushed)
+Implements pack PUBLIC-SITE-V10.md on HEAD 1448e2f. Gap found first:
+the 9 routes + all V10 public APIs already existed (public-site +
+demo tranches, public 35/5/0); missing was the V10 contract fidelity
+(nav menus, markets tabs, seeded FAQ, page actions, footer registry).
+Delivered: GET /api/v1/public/home aggregate; seeded FAQ (7 pack
+Q&As, en only, fallback flagged) on /api/v1/public/faq; markets
+?tab=hot|new|gainers|losers|volume with null ranking metrics (local
+data only, no Ourbit ticker/depth/trades); feedback subject optional
+(V10 fields category/message/contact); web/shared/publicNav.ts nav/
+footer registry; grouped keyboard-accessible header menus; hero
+CTAs to /register + /markets; registry product shortcuts with
+referral gated by commission config (default off); footer rebuilt
+(Spot trading in Products, Referral in Services); HomeMarketing
+from /home + tabs + seeded FAQ; PublicPanel V10 tabs, category on
+intake, demo/buy-crypto/careers/network-status/community actions;
+25 new i18n keys x9 (444/locale, non-en = English fallback,
+unreviewed); OpenAPI v1.11.0-sandbox (256 paths);
+docs/public-site-v10.md. No custody/matching/ledger/RBAC/gate change.
+Verified: go vet pass; go test ./... pass (23 pkgs, 144 tests incl.
+new TestPublicSiteV10); gofmt clean except pre-existing
+email_handlers.go; npm ci + npm run build pass (vue-tsc+Vite, 3
+entries; first build failed 4 strict-index errors, fixed); built API
+smoke (home/faq/tabs/feedback/inquiry, readyz blocked/no_go/
+trade_ready=false); OpenAPI parses. Unrun: live PostgreSQL, GitHub
+CI, live Custodium/Ourbit, browser screenshots, 9-locale E2E,
+native-speaker review. Frontend build needed pack .webp art copied
+in locally (untracked, removed before commit); clean clone still
+cannot build frontend until art is present (pre-existing). Gates
+BLOCKED, pilot NO-GO. Not pushed; push awaits user approval.

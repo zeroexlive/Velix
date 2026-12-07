@@ -217,6 +217,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerCoverageRoutes()
 	s.registerReferralRoutes()
 	s.registerPublicRoutes()
+	s.registerPublicSiteV10Routes()
 	s.registerDemoRoutes()
 	s.registerEmailRoutes()
 	s.registerWSRoutes()
