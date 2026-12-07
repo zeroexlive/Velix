@@ -442,14 +442,18 @@ the previews and is intentional.
 Remaining deviations (not pixel-exact):
 - Licensed display font not bundled (no licensed font supplied);
   pack Inter/system stack used.
-- Home/home-full/mobile-home: functional stacked panels, not the
-  preview's single full-page marketing sequence with footer.
+- Home/home-full/mobile-home: marketing sequence + footer added in
+  the GUI-parity tranche (announcements/markets/trust/community/
+  access/FAQ/CTA/footer, real data only, dashes/empty states);
+  functional panels still follow below, so it is not only the
+  preview's single marketing page.
 - Authenticated populated panels (donut, admin/CS tables, strategy,
   referral) are API-shaped and API-tested; screenshot sessions were
   unauthenticated, so populated states are not screenshot-verified.
-- Several create/review/approve actions remain API-only in the GUI
-  (staff invite/role edit, content publish, withdrawal review,
-  webhook retry/quarantine, escalate/resolve, report export).
+- Create/review/approve actions that were API-only are wired in
+  the GUI-parity tranche (see docs/gui-parity.md: 69 actions +
+  step-up + report CSV export). Webhook retry/quarantine still has
+  no API endpoint, so no GUI control exists for it.
 - Missing columns/sources recorded per screen above (e.g. journals
   debit/credit, SLA median, gas native balances/thresholds, fee
   version/effective dates, deposit confirmations, sessions

@@ -22,6 +22,8 @@ import PublicPanel from './PublicPanel.vue'
 import DemoPanel from './DemoPanel.vue'
 import UserDashboard from './UserDashboard.vue'
 import NavIcon from './NavIcon.vue'
+import ActionPanel from './ActionPanel.vue'
+import HomeMarketing from './HomeMarketing.vue'
 
 // Shell layout per pack previews: customer = editorial top nav + hero
 // (home.webp) + shortcut cards + auth split (login.webp, identity art);
@@ -149,6 +151,7 @@ watchEffect(() => {
         </a>
       </div>
       <p class="mb-6 text-sm text-subdued">{{ t.riskWarning }}</p>
+      <HomeMarketing :t="t" :locale="localeId" />
 
       <div id="auth" class="vx-authwrap">
         <div class="vx-authart">
@@ -179,6 +182,7 @@ watchEffect(() => {
       <div id="trade"><TraderPanel :t="t" /></div>
       <CoveragePanel :t="t" workspace="trader" />
       <div id="referral"><ReferralPanel :t="t" workspace="trader" /></div>
+      <ActionPanel :t="t" workspace="trader" />
     </main>
   </div>
 
@@ -234,6 +238,7 @@ watchEffect(() => {
         <SupportPanel v-else :t="t" class="mb-6 mt-6" />
         <div id="coverage"><CoveragePanel :t="t" :workspace="props.workspace" /></div>
         <div id="growth"><ReferralPanel :t="t" :workspace="props.workspace" /></div>
+        <ActionPanel :t="t" :workspace="props.workspace" />
       </main>
     </div>
   </div>

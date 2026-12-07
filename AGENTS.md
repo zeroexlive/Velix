@@ -1015,3 +1015,21 @@ refused exit 2, screenshots + side-by-side (mobile 390 + dark) in
 PG/CI/Custodium/SMTP; populated tables API-tested, screenshot
 sessions unauthenticated. Gates BLOCKED, pilot NO-GO. Not pushed
 (batch 7 also unpushed).
+
+## GUI-parity tranche — 2026-12-07 (local, not pushed)
+Inventory: all 124 OpenAPI mutations + Go-only mutations vs frontend
+call sites (docs/gui-parity.md). Closed 69 API-only actions in
+web/shared/ActionPanel.vue (trader 19, admin 41, CS 9) + step-up
+control both realms + admin report CSV export; maker-checker,
+step-up, CS denials, disabled states server-enforced unchanged,
+errors shown verbatim. Home marketing sequence + footer
+(web/shared/HomeMarketing.vue) with real published/local data only
+(dashes/empty states, no preview prices/testimonials). Licensed
+font: no font file/@font-face in pack or repo, deviation stands.
+23 new strings x9 locales (401 keys/locale, fa translated, others
+English pending review). Verified: go vet, go test ./..., frontend
+build, smoke /readyz blocked/no_go/trade_ready=false, production
+refused, screenshots home desktop/mobile + admin actions
+(unauthenticated session; populated authenticated states API-tested
+only). Unrun: live PostgreSQL/CI/Custodium/SMTP/funded testnet.
+Coverage unchanged 122/131, gates 0/8, pilot NO-GO.
