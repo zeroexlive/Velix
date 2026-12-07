@@ -465,14 +465,22 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             </tbody>
           </table>
         </div>
-        <h3 class="mt-4 font-semibold">{{ props.t.statement }}</h3>
-        <p v-if="statement.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
-        <ul v-else>
-          <li v-for="e in statement" :key="e.journal_id + e.asset_id + e.delta_atomic">
-            {{ e.created_at }} · {{ e.operation }} · {{ e.asset_id }} · {{ e.delta_atomic }}
-          </li>
-        </ul>
-        <a class="mt-2 inline-block underline" href="/api/v1/account/statement.csv">{{ props.t.downloadCsv }}</a>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.statementsExports }}</h3>
+          <div class="vx-filters">
+            <a class="vx-btn vx-btn-dark" href="/api/v1/account/statement.csv">{{ props.t.downloadCsv }}</a>
+          </div>
+          <table>
+            <thead><tr><th>{{ props.t.updated }}</th><th>{{ props.t.operation }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th></tr></thead>
+            <tbody>
+              <tr v-for="e in statement" :key="e.journal_id + e.asset_id + e.delta_atomic">
+                <td>{{ e.created_at.slice(0, 10) }}</td><td>{{ e.operation }}</td>
+                <td><b>{{ e.asset_id }}</b></td><td>{{ e.delta_atomic }}</td>
+              </tr>
+              <tr v-if="statement.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div v-else-if="tab === 'deposits'" class="mt-4 text-sm">

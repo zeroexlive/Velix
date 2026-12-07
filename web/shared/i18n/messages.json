@@ -309,7 +309,14 @@
   "debit": "Debit",
   "credit": "Credit",
   "created": "Created",
-  "viewDetail": "View detail"
+  "viewDetail": "View detail",
+  "beforeYouSubmit": "Before you submit",
+  "enterDetails": "Enter details",
+  "information": "Information",
+  "rewards": "My rewards",
+  "recoverAccount": "Recover account",
+  "twoFactorVerification": "Two-factor verification",
+  "statementsExports": "Statements & exports"
  },
  "fa": {
   "language": "زبان",
@@ -621,7 +628,14 @@
   "debit": "بدهکار",
   "credit": "بستانکار",
   "created": "ایجاد شده",
-  "viewDetail": "مشاهده جزئیات"
+  "viewDetail": "مشاهده جزئیات",
+  "beforeYouSubmit": "پیش از ارسال",
+  "enterDetails": "جزئیات را وارد کنید",
+  "information": "اطلاعات",
+  "rewards": "پاداش‌های من",
+  "recoverAccount": "بازیابی حساب",
+  "twoFactorVerification": "تأیید دو مرحله‌ای",
+  "statementsExports": "صورت‌حساب‌ها و خروجی‌ها"
  },
  "zh-CN": {
   "language": "语言",
@@ -933,7 +947,14 @@
   "debit": "借方",
   "credit": "贷方",
   "created": "创建时间",
-  "viewDetail": "查看详情"
+  "viewDetail": "查看详情",
+  "beforeYouSubmit": "提交前",
+  "enterDetails": "输入详情",
+  "information": "信息",
+  "rewards": "我的奖励",
+  "recoverAccount": "恢复账户",
+  "twoFactorVerification": "双重验证",
+  "statementsExports": "对账单与导出"
  },
  "ar": {
   "language": "اللغة",
@@ -1245,7 +1266,14 @@
   "debit": "مدين",
   "credit": "دائن",
   "created": "تم الإنشاء",
-  "viewDetail": "عرض التفاصيل"
+  "viewDetail": "عرض التفاصيل",
+  "beforeYouSubmit": "قبل الإرسال",
+  "enterDetails": "أدخل التفاصيل",
+  "information": "معلومات",
+  "rewards": "مكافآتي",
+  "recoverAccount": "استرداد الحساب",
+  "twoFactorVerification": "التحقق بخطوتين",
+  "statementsExports": "الكشوف والتصدير"
  },
  "tr": {
   "language": "Dil",
@@ -1557,7 +1585,14 @@
   "debit": "Borç",
   "credit": "Alacak",
   "created": "Oluşturuldu",
-  "viewDetail": "Detayı görüntüle"
+  "viewDetail": "Detayı görüntüle",
+  "beforeYouSubmit": "Göndermeden önce",
+  "enterDetails": "Ayrıntıları girin",
+  "information": "Bilgi",
+  "rewards": "Ödüllerim",
+  "recoverAccount": "Hesabı kurtar",
+  "twoFactorVerification": "İki faktörlü doğrulama",
+  "statementsExports": "Ekstreler ve dışa aktarma"
  },
  "ru": {
   "language": "Язык",
@@ -1869,7 +1904,14 @@
   "debit": "Дебет",
   "credit": "Кредит",
   "created": "Создано",
-  "viewDetail": "Подробнее"
+  "viewDetail": "Подробнее",
+  "beforeYouSubmit": "Перед отправкой",
+  "enterDetails": "Введите данные",
+  "information": "Информация",
+  "rewards": "Мои награды",
+  "recoverAccount": "Восстановить аккаунт",
+  "twoFactorVerification": "Двухфакторная проверка",
+  "statementsExports": "Выписки и экспорт"
  },
  "de": {
   "language": "Sprache",
@@ -2181,7 +2223,14 @@
   "debit": "Soll",
   "credit": "Haben",
   "created": "Erstellt",
-  "viewDetail": "Details ansehen"
+  "viewDetail": "Details ansehen",
+  "beforeYouSubmit": "Vor dem Absenden",
+  "enterDetails": "Details eingeben",
+  "information": "Informationen",
+  "rewards": "Meine Belohnungen",
+  "recoverAccount": "Konto wiederherstellen",
+  "twoFactorVerification": "Zwei-Faktor-Verifizierung",
+  "statementsExports": "Auszüge & Exporte"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -2493,7 +2542,14 @@
   "debit": "Ghi nợ",
   "credit": "Ghi có",
   "created": "Đã tạo",
-  "viewDetail": "Xem chi tiết"
+  "viewDetail": "Xem chi tiết",
+  "beforeYouSubmit": "Trước khi gửi",
+  "enterDetails": "Nhập chi tiết",
+  "information": "Thông tin",
+  "rewards": "Phần thưởng của tôi",
+  "recoverAccount": "Khôi phục tài khoản",
+  "twoFactorVerification": "Xác minh hai yếu tố",
+  "statementsExports": "Sao kê & xuất dữ liệu"
  },
  "ja": {
   "language": "言語",
@@ -2805,6 +2861,13 @@
   "debit": "借方",
   "credit": "貸方",
   "created": "作成日時",
-  "viewDetail": "詳細を見る"
+  "viewDetail": "詳細を見る",
+  "beforeYouSubmit": "送信前に",
+  "enterDetails": "詳細を入力",
+  "information": "情報",
+  "rewards": "マイリワード",
+  "recoverAccount": "アカウントを復旧",
+  "twoFactorVerification": "二要素認証",
+  "statementsExports": "明細とエクスポート"
  }
 }

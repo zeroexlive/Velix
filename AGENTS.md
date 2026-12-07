@@ -939,3 +939,12 @@ exit 2, screenshots + side-by-side in
 session, honest sign-in/no-results). Unrun: live PG/CI/Custodium/
 SMTP; populated staff tables API-tested, not screenshot-verified.
 Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Design fidelity batch 4 (local, not pushed)
+15 previews audited+fixed (terms/privacy/risk-disclosure/reserves/
+events/careers/listing/official-verify/verification/account-closure/
+statements/rewards/recover/reset/mfa): banner + information/directory/
+split-form pattern, typed-CLOSE closure confirmation, recover/reset
+auth views split, MFA heading. Audited 57/151. 7 new i18n keys x9
+(317/locale, unreviewed). Honest draft/unavailable states; gates
+BLOCKED, pilot NO-GO. Not pushed.

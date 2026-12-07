@@ -198,3 +198,34 @@ no preview records imported.
 - sla: close — table priority/status/overdue-breach count from real
   tickets + operator policies; no policy = honest empty, median
   response not computed.
+
+## Per-screen audit batch 4 (15 screens)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity7/` (preview left, ours right).
+Audited so far: 42 + 15 below = 57 of 151 previews. Honest
+draft/unavailable states throughout; no preview records imported.
+7 new i18n keys x9 locales (317/locale, unreviewed).
+
+- terms/privacy/risk-disclosure: close — identity banner + information
+  card with draft notice; legal text draft-only, not approved.
+- reserves: close — security banner + directory table; evidence
+  unavailable, no reserve figures shown.
+- events: close — wallet banner + directory table; nothing published.
+- careers: close — identity banner + directory table; no jobs published.
+- listing: close — identity banner + enter-details/before-you-submit
+  split form; submission does not guarantee listing.
+- official-verify: close — identity banner + split verify form;
+  exact-match only, registry may be empty.
+- verification: close — identity banner + records table; KYC
+  undecided, records-only, no false approval.
+- account-closure: close — identity banner + split form requiring
+  typed CLOSE confirmation + before-you-submit card.
+- statements: close — statements & exports table card + CSV download
+  from own journal lines; empty when no entries.
+- rewards: close — wallet banner + directory table from real referral
+  records; commission policy disabled by default, no fake rewards.
+- recover: close — auth split, recover-account request view separate
+  from reset; email delivery state shown honestly.
+- reset: close — auth split, token + new-password confirm view.
+- mfa: close — two-factor verification heading/label on enrolment and
+  login code field; recovery codes shown once after enrolment.

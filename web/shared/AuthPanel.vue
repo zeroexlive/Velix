@@ -13,7 +13,7 @@ const props = defineProps<{
 const staff = props.workspace !== 'trader'
 const base = staff ? '/staff/v1/auth' : '/api/v1/auth'
 
-type View = 'loading' | 'login' | 'register' | 'verify' | 'reset' | 'invite' | 'account'
+type View = 'loading' | 'login' | 'register' | 'verify' | 'recover' | 'reset' | 'invite' | 'account'
 const view = ref<View>('loading')
 const account = ref<AccountView | null>(null)
 const sessions = ref<SessionView[]>([])
@@ -197,6 +197,7 @@ onMounted(loadMe)
       <p v-if="mfaEnrolmentRequired" class="mt-3 rounded-[11px] bg-accent px-3 py-2 text-sm font-semibold">
         {{ t.mfaRequired }}
       </p>
+      <h3 class="mt-6 font-semibold">{{ t.twoFactorVerification }}</h3>
       <div v-if="!account.mfa_enabled" class="mt-4 space-y-3">
         <button class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy" @click="enrolMfa">
           {{ t.enrolMfa }}
@@ -236,13 +237,13 @@ onMounted(loadMe)
       </div>
     </template>
 
-    <form v-else class="space-y-3" @submit.prevent="view === 'login' ? login() : view === 'register' ? register() : view === 'verify' ? verify() : view === 'invite' ? acceptInvite() : confirmReset()">
+    <form v-else class="space-y-3" @submit.prevent="view === 'login' ? login() : view === 'register' ? register() : view === 'verify' ? verify() : view === 'invite' ? acceptInvite() : view === 'recover' ? requestReset() : confirmReset()">
       <span class="vx-eyebrow">VELIX / ACCOUNT</span>
       <h2>
-        {{ staff ? t.staffSignIn : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'reset' ? t.resetPassword : t.signIn }}
+        {{ staff ? t.staffSignIn : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'recover' ? t.recoverAccount : view === 'reset' ? t.resetPassword : t.signIn }}
       </h2>
       <p class="text-sm text-subdued">{{ t.foundationNotice }}</p>
-      <label v-if="view === 'login' || view === 'register' || view === 'reset'" class="block text-sm">
+      <label v-if="view === 'login' || view === 'register' || view === 'recover'" class="block text-sm">
         {{ t.email }}
         <input v-model="email" type="email" required autocomplete="email" :placeholder="t.email" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
@@ -262,7 +263,7 @@ onMounted(loadMe)
         <input v-model="referralCode" autocomplete="off" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
       <label v-if="view === 'login'" class="block text-sm">
-        {{ t.mfaCode }}
+        {{ t.twoFactorVerification }} · {{ t.mfaCode }}
         <input v-model="mfaCode" autocomplete="one-time-code" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
       <label v-if="view === 'verify' || view === 'reset' || view === 'invite'" class="block text-sm">
@@ -281,10 +282,10 @@ onMounted(loadMe)
         <button v-if="view === 'register'" type="button" class="vx-authalt" @click="view = 'login'">{{ t.signIn }}</button>
         <button v-else-if="view !== 'login'" type="button" class="underline" @click="view = 'login'">{{ t.signIn }}</button>
         <button v-if="!staff && view === 'login'" type="button" class="underline" @click="view = 'verify'">{{ t.verifyEmail }}</button>
-        <button v-if="view === 'login'" type="button" class="vx-authalt" @click="view = 'reset'">{{ t.forgotPassword }}</button>
+        <button v-if="view === 'login'" type="button" class="vx-authalt" @click="view = 'recover'">{{ t.forgotPassword }}</button>
         <button v-if="staff && view === 'login'" type="button" class="underline" @click="view = 'invite'">{{ t.acceptInvite }}</button>
         <button v-if="view === 'verify'" type="button" class="underline" :disabled="busy" @click="resend">{{ t.resendVerification }}</button>
-        <button v-if="view === 'reset'" type="button" class="underline" :disabled="busy" @click="requestReset">{{ t.resetPassword }}</button>
+        <button v-if="view === 'recover'" type="button" class="underline" @click="view = 'reset'">{{ t.resetPassword }}</button>
       </div>
     </form>
 

@@ -4,6 +4,8 @@ import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
 import identityArt from './assets/identity.webp'
 import tradeArt from './assets/trade.webp'
+import securityArt from './assets/security.webp'
+import walletArt from './assets/wallet.webp'
 
 // Public-site panel: hash-routed public concepts (#/markets, #/fees, …)
 // rendered from real public APIs only. Empty lists stay empty, legal is
@@ -99,7 +101,11 @@ const visibleRows = computed(() =>
 )
 // Banner per preview: about/help-public use identity art, fees trade art.
 const bannerArt = computed(() =>
-  slug.value === 'fees' ? tradeArt : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca'].includes(slug.value) ? identityArt : '',
+  slug.value === 'fees' ? tradeArt
+    : slug.value === 'reserves' ? securityArt
+    : slug.value === 'events' ? walletArt
+    : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca',
+      'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify'].includes(slug.value) ? identityArt : '',
 )
 
 function pathFor(s: string): string {
@@ -215,7 +221,12 @@ onMounted(() => {
     <p v-if="['terms', 'privacy', 'risk-disclosure'].includes(slug)" class="mt-3 text-sm text-subdued">
       {{ t.draftNotice }}
     </p>
-    <p v-if="summary && !bannerArt" class="mt-3 max-w-3xl text-sm text-subdued">{{ summary }}</p>
+    <div v-if="['terms', 'privacy', 'risk-disclosure'].includes(slug)" class="vx-tablecard mt-5">
+      <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.information }}</span>
+      <h3>{{ t[current.key] }} ({{ slug }})</h3>
+      <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.draftNotice }}</p>
+    </div>
+    <p v-else-if="summary && !bannerArt" class="mt-3 max-w-3xl text-sm text-subdued">{{ summary }}</p>
     <p v-if="error" class="mt-2 text-sm text-red-700" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-2 text-sm font-semibold" role="status">{{ notice }}</p>
 
@@ -302,7 +313,7 @@ onMounted(() => {
       </table>
     </div>
 
-    <div v-else-if="['demo-trading', 'download', 'community', 'buy-crypto'].includes(slug)" class="vx-tablecard mt-5">
+    <div v-else-if="['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers'].includes(slug)" class="vx-tablecard mt-5">
       <h3>{{ slug === 'community' ? t.community : slug === 'download' ? t.tradeOnTheGo : t[current.key] ?? current.slug }}</h3>
       <table>
         <thead><tr><th>{{ t.asset }}</th><th>{{ t.status }}</th><th>{{ t.updated }}</th></tr></thead>
@@ -329,9 +340,11 @@ onMounted(() => {
         <p v-if="row.body" class="mt-1 text-subdued">{{ row.body }}</p>
       </li>
     </ul>
-    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
+    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers', 'terms', 'privacy', 'risk-disclosure'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
 
-    <form v-if="isForm" class="mt-4 grid max-w-xl gap-3" @submit.prevent="submitForm">
+    <div v-if="isForm" class="vx-split2 mt-5">
+    <form class="vx-formcard grid gap-3" @submit.prevent="submitForm">
+      <h3>{{ t.enterDetails }}</h3>
       <template v-if="slug === 'official-verify'">
         <label class="grid gap-1 text-sm">
           {{ t.officialVerify }}
@@ -377,5 +390,11 @@ onMounted(() => {
         {{ t.submit }}
       </button>
     </form>
+    <div class="vx-formcard">
+      <h3>{{ t.beforeYouSubmit }}</h3>
+      <p class="text-sm text-subdued">{{ t.foundationNotice }}</p>
+      <p class="mt-2 text-sm text-subdued">{{ t.draftNotice }}</p>
+    </div>
+    </div>
   </section>
 </template>

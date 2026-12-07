@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
 import walletArt from './assets/wallet.webp'
+import identityArt from './assets/identity.webp'
 
 // Coverage tranche 1 panel: dedicated detail views, help/KB, incidents,
 // blacklist, verification records, transfers, closure, attachments,
@@ -18,6 +19,7 @@ const tabsByWorkspace: Record<string, { id: string; key: string }[]> = {
     { id: 'transfers', key: 'transfers' },
     { id: 'verification', key: 'verification' },
     { id: 'closure', key: 'accountClosure' },
+    { id: 'rewards', key: 'rewards' },
     { id: 'attachments', key: 'attachments' },
   ],
   admin: [
@@ -54,6 +56,7 @@ const toUid = ref('')
 const amount = ref('')
 const asset = ref('USDT')
 const ticketId = ref('')
+const closureConfirm = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 
 function fail(e: unknown) {
@@ -66,6 +69,7 @@ const endpoints: Record<string, string> = {
   'trader:transfers': '/api/v1/account/transfers',
   'trader:verification': '/api/v1/account/verification',
   'trader:closure': '/api/v1/account/closure',
+  'trader:rewards': '/api/v1/referral/dashboard',
   'admin:knowledge': '/staff/v1/admin/content/knowledge',
   'admin:incidents': '/staff/v1/admin/incidents',
   'admin:blacklist': '/staff/v1/admin/blacklist',
@@ -112,7 +116,7 @@ async function showDetail(path: string) {
 
 const rows = computed<Record<string, unknown>[]>(() => {
   if (!data.value) return []
-  for (const key of ['orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received']) {
+  for (const key of ['orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received', 'referrals']) {
     const v = data.value[key]
     if (Array.isArray(v)) return v as Record<string, unknown>[]
   }
@@ -336,6 +340,54 @@ onMounted(load)
           <input v-model="reason" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
           <button class="rounded-full border border-line px-3 py-1" @click="proposeBlacklist">{{ props.t.blacklist }}</button>
         </div>
+        <div v-if="tab === 'verification' && props.workspace === 'trader'" class="mt-4">
+          <div class="vx-banner">
+            <div class="vx-banner-copy">
+              <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+              <h3>{{ props.t.verification }}<em>.</em></h3>
+              <p>{{ props.t.kycUndecided }}</p>
+            </div>
+            <div class="vx-banner-art"><img :src="identityArt" alt="" /></div>
+          </div>
+          <div class="vx-tablecard">
+            <h3>{{ props.t.verification }}</h3>
+            <table>
+              <thead><tr><th>ID</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+              <tbody>
+                <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+                  <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
+                  <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+                  <td>{{ String(row.updated_at ?? row.created_at ?? '—').slice(0, 10) }}</td>
+                </tr>
+                <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div v-if="tab === 'rewards'" class="mt-4">
+          <div class="vx-banner">
+            <div class="vx-banner-copy">
+              <span class="vx-eyebrow">VELIX / WALLET</span>
+              <h3>{{ props.t.rewards }}<em>.</em></h3>
+              <p>{{ props.t.commissionDisabled }}</p>
+            </div>
+            <div class="vx-banner-art"><img :src="walletArt" alt="" /></div>
+          </div>
+          <div class="vx-tablecard">
+            <h3>{{ props.t.rewards }}</h3>
+            <table>
+              <thead><tr><th>ID</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+              <tbody>
+                <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+                  <td class="font-mono">{{ String(row.masked_uid ?? row.id ?? '—') }}</td>
+                  <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+                  <td>{{ String(row.updated_at ?? row.created_at ?? '—').slice(0, 10) }}</td>
+                </tr>
+                <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
         <div v-if="tab === 'transfers'" class="mt-4">
           <div class="vx-banner">
             <div class="vx-banner-copy">
@@ -369,9 +421,29 @@ onMounted(load)
           </div>
         </div>
         <div v-if="tab === 'closure'" class="mt-4">
-          <button class="rounded-full border border-line px-3 py-1" @click="closeAccount">
-            {{ props.t.accountClosure }}
-          </button>
+          <div class="vx-banner">
+            <div class="vx-banner-copy">
+              <span class="vx-eyebrow">VELIX / ACCOUNT</span>
+              <h3>{{ props.t.accountClosure }}<em>.</em></h3>
+              <p>{{ props.t.foundationNotice }}</p>
+            </div>
+            <div class="vx-banner-art"><img :src="identityArt" alt="" /></div>
+          </div>
+          <div class="vx-split2">
+            <div class="vx-formcard">
+              <h3>{{ props.t.enterDetails }}</h3>
+              <label class="grid gap-1 text-sm">{{ props.t.confirm }}
+                <input v-model="closureConfirm" class="rounded-[11px] border border-line px-3 py-2" placeholder="CLOSE" autocomplete="off" />
+              </label>
+              <button class="vx-btn vx-btn-dark mt-3" :disabled="closureConfirm !== 'CLOSE'" @click="closeAccount">
+                {{ props.t.accountClosure }}
+              </button>
+            </div>
+            <div class="vx-formcard">
+              <h3>{{ props.t.beforeYouSubmit }}</h3>
+              <p class="text-sm text-subdued">{{ props.t.foundationNotice }}</p>
+            </div>
+          </div>
         </div>
         <div v-if="tab === 'attachments'" class="mt-4 space-y-2">
           <input v-model="ticketId" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="ticket_id" />
