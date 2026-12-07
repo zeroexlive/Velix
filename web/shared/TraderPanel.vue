@@ -56,6 +56,7 @@ const unread = ref(0)
 const orders = ref<Order[]>([])
 const trades = ref<Trade[]>([])
 const deposits = ref<Deposit[]>([])
+const selectedDeposit = ref<Deposit | null>(null)
 const networks = ref<Network[]>([])
 const depositAddresses = ref<{ network: string; asset_id: string; address?: string; status: string }[]>([])
 const apiKeys = ref<ApiKey[]>([])
@@ -525,17 +526,34 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         <div class="vx-tablecard">
           <h3>{{ props.t.depositHistory }}</h3>
           <table>
-            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="d in deposits" :key="d.id">
                 <td><b>{{ d.asset_id }}</b></td><td>{{ d.network }}</td>
                 <td>{{ d.canonical_amount_atomic }}</td>
                 <td><span class="vx-status warn">{{ d.status }}</span></td>
                 <td>{{ d.created_at.slice(0, 10) }}</td>
+                <td><button type="button" class="vx-pillbtn" @click="selectedDeposit = d">{{ props.t.viewDetail }}</button></td>
               </tr>
-              <tr v-if="deposits.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noDeposits }}</td></tr>
+              <tr v-if="deposits.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noDeposits }}</td></tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="selectedDeposit" class="vx-split2">
+          <div class="vx-formcard">
+            <h3>{{ props.t.depositDetail }}</h3>
+            <div class="vx-kv">
+              <div><small>ID</small><b class="font-mono">{{ selectedDeposit.id }}</b></div>
+              <div><small>{{ props.t.asset }}</small><b>{{ selectedDeposit.asset_id }} · {{ selectedDeposit.network }}</b></div>
+              <div><small>{{ props.t.amount }}</small><b>{{ selectedDeposit.canonical_amount_atomic }}</b></div>
+              <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ selectedDeposit.status }}</span></b></div>
+              <div><small>{{ props.t.created }}</small><b>{{ selectedDeposit.created_at.slice(0, 16).replace('T', ' ') }}</b></div>
+            </div>
+          </div>
+          <div class="vx-formcard">
+            <h3>{{ props.t.restrictedEvidence }}</h3>
+            <p class="text-subdued">{{ props.t.foundationNotice }}</p>
+          </div>
         </div>
       </div>
 

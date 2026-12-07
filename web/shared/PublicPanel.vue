@@ -45,6 +45,9 @@ const sections: { slug: string; key: string; path?: string }[] = [
   { slug: 'official-verify', key: 'officialVerify' },
   { slug: 'feedback', key: 'feedback' },
   { slug: 'support-inquiry', key: 'inquiry' },
+  { slug: 'event-detail', key: 'campaignDetail', path: '/api/v1/public/events' },
+  { slug: 'help', key: 'helpCenter' },
+  { slug: 'help-article', key: 'helpArticle' },
 ]
 
 function slugFromHash(): string {
@@ -105,12 +108,12 @@ const bannerArt = computed(() =>
     : slug.value === 'reserves' ? securityArt
     : slug.value === 'events' ? walletArt
     : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca', 'announcements', 'affiliate',
-      'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify'].includes(slug.value) ? identityArt : '',
+      'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify', 'developer', 'event-detail', 'faq', 'feedback', 'help', 'help-article'].includes(slug.value) ? identityArt : '',
 )
 
 function pathFor(s: string): string {
   if (s === 'announcements') return `/api/v1/public/announcements?locale=${props.locale}`
-  if (s === 'help-public') return `/api/v1/public/help?locale=${props.locale}`
+  if (s === 'help-public' || s === 'help' || s === 'help-article') return `/api/v1/public/help?locale=${props.locale}`
   if (s === 'faq') return `/api/v1/public/faq?locale=${props.locale}`
   return current.value.path ?? ''
 }
@@ -226,6 +229,11 @@ onMounted(() => {
       <h3>{{ t[current.key] }} ({{ slug }})</h3>
       <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.draftNotice }}</p>
     </div>
+    <div v-if="['developer', 'event-detail'].includes(slug)" class="vx-tablecard mt-5">
+      <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.information }}</span>
+      <h3>{{ t[current.key] }}</h3>
+      <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.emptyPublished }}</p>
+    </div>
     <p v-else-if="summary && !bannerArt" class="mt-3 max-w-3xl text-sm text-subdued">{{ summary }}</p>
     <p v-if="error" class="mt-2 text-sm text-red-700" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-2 text-sm font-semibold" role="status">{{ notice }}</p>
@@ -294,8 +302,8 @@ onMounted(() => {
     </div>
 
     <!-- Help preview: directory search/category + article table. -->
-    <div v-else-if="slug === 'help-public' || slug === 'faq'" class="vx-tablecard mt-5">
-      <h3>{{ t.helpCenter }}</h3>
+    <div v-else-if="['help-public', 'faq', 'help', 'help-article'].includes(slug)" class="vx-tablecard mt-5">
+      <h3>{{ slug === 'faq' ? t.faq : slug === 'help-article' ? t.helpArticle : t.helpCenter }}</h3>
       <div class="vx-filters">
         <label style="flex: 1">{{ t.search }}<input v-model="query" :placeholder="t.search" /></label>
         <label style="flex: 1">{{ t.category }}<input v-model="category" :placeholder="t.category" /></label>
@@ -357,7 +365,7 @@ onMounted(() => {
         <p v-if="row.body" class="mt-1 text-subdued">{{ row.body }}</p>
       </li>
     </ul>
-    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers', 'terms', 'privacy', 'risk-disclosure'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
+    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers', 'terms', 'privacy', 'risk-disclosure', 'developer', 'event-detail'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
 
     <div v-if="isForm" class="vx-split2 mt-5">
     <form class="vx-formcard grid gap-3" @submit.prevent="submitForm">

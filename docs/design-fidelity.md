@@ -261,3 +261,56 @@ other locales English pending native review).
   subscriptions; disabled/empty honest, no illustrative profiles.
 - cs-deposit: close — deposit investigation tab, exact-ID lookup,
   redacted KV result; CS financial mutations still denied.
+
+## Per-screen audit batch 6 (25 screens)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity9/` (preview left, ours right;
+staff screenshot session unauthenticated, honest sign-in/no-results,
+populated tables API-tested). Audited so far: 77 + 25 below = 102 of
+151 previews. Honest empty/disabled/draft states throughout; no
+preview records imported. 16 new i18n keys x9 locales (350/locale,
+unreviewed; fa translated, other locales English pending review).
+
+- cs-login: close — existing staff sign-in split, mandatory MFA;
+  no separate preview chrome reproduced.
+- cs-overview: close — new Support workspace tab: metric cards from
+  real CS overview counts, queue table, priority-queue counts;
+  ticket-volume chart absent (no time-series source claimed).
+- cs-new: close — create-support-case split form (UID/category/
+  subject/body/priority) wired to POST /staff/v1/cs/tickets +
+  before-you-submit guardrails card.
+- cs-order/cs-user/cs-withdrawal/cs-strategy: close — investigation
+  tabs, exact-ID/UID lookup against redacted CS endpoints,
+  restricted-evidence KV result; CS financial mutations still denied.
+- cs-profile: close — support-profile tab from real CS profile API
+  (account/active sessions KV); preference editing API-only.
+- custody-health: close — Custodium integration table card
+  (network/asset/status) + guardrails/health line; unknown never green.
+- gas: deviation — gas-station tab reuses custody-health networks +
+  gas_station_status unknown; no native balances/thresholds exist
+  without deployed Custodium, none faked.
+- fee-tiers: close — fee-schedules table (pair/maker/taker/status)
+  from real market fee policy; version/effective-date columns absent
+  (no versioned schedule published).
+- dca-create/dca-detail/dca-history/dca-plans: close — activity
+  table cards per sub-screen from real plans; strategies disabled by
+  default, ETH/SOL only, no BTC card.
+- deposit-detail: close — record-summary KV + restricted-evidence
+  card from selected real deposit; event timeline absent.
+- deposit-history: close — history table with view-detail action;
+  confirmations column absent (not in payload).
+- developer: close — identity banner + information card; API keys
+  remain in trader panel, no fake docs links.
+- escalations: close — escalation table already in CS panel
+  (subject/status/assignee); team filter absent.
+- event-detail: close — campaign-detail banner + information card
+  from real events API; empty when nothing published.
+- faq: close — identity banner + search/category article table;
+  empty published, no seeded questions.
+- feedback: close — identity banner + enter-details/before-you-submit
+  split form with consent-gated intake.
+- help/help-article: close — help-center banner + directory/article
+  table from published help records; empty honest.
+- home-full: deviation — hero/shortcuts/auth/public sections exist
+  as stacked panels, not the preview's single full-page marketing
+  sequence (markets/community/FAQ sections are panels below).

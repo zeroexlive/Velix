@@ -962,3 +962,19 @@ Audited 77/151. 17 new i18n keys x9 (334/locale, unreviewed).
 Verified: go vet, go test ./..., frontend build, smoke, screenshots
 + side-by-side in ~/workspace/your_files/velix-fidelity8/.
 Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Design fidelity batch 6 (local, not pushed)
+25 more previews audited+fixed (102/151): CS overview/new-case/
+order/user/withdrawal/strategy investigation/profile tabs wired to
+real redacted CS APIs, custody-integration/gas-station/fee-schedules
+admin table cards (gas unknown without deployed Custodium, not
+faked), DCA create/detail/history/plans activity cards, deposit
+detail card + history view-detail, public developer/event-detail/
+faq/feedback/help/help-article sections with identity banners.
+16 new i18n keys x9 locales (350/locale, unreviewed). Verified:
+go vet, go test ./... all packages, frontend build (vue-tsc+Vite),
+smoke /readyz blocked/no_go/trade_ready=false + production refused
+exit 2, screenshots + side-by-side in
+~/workspace/your_files/velix-fidelity9/ (staff session
+unauthenticated, honest sign-in/empty). Unrun: live
+PostgreSQL/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.

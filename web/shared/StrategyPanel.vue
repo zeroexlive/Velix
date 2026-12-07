@@ -122,6 +122,20 @@ onMounted(load)
         <span class="vx-status warn">{{ enabled ? props.t.dcaPlans : props.t.strategiesDisabled }}</span>
       </div>
     </div>
+    <div v-for="sec in [props.t.createDcaPlan, props.t.dcaDetail, props.t.dcaHistory, props.t.recurringPlans]" :key="sec" class="vx-tablecard">
+      <h3>{{ sec }}</h3>
+      <table>
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="plan in plans" :key="sec + plan.id">
+            <td><b>{{ plan.symbol }}</b> · {{ plan.interval }}</td>
+            <td>{{ plan.next_slot_utc.slice(0, 16).replace('T', ' ') }}</td>
+            <td><span class="vx-status warn">{{ plan.state }}</span></td>
+          </tr>
+          <tr v-if="plans.length === 0"><td colspan="3" class="text-subdued">{{ enabled ? props.t.noDcaPlans : props.t.strategiesDisabled }}</td></tr>
+        </tbody>
+      </table>
+    </div>
     <div class="vx-tablecard">
       <h3>{{ props.t.dcaPlans }}</h3>
       <table>

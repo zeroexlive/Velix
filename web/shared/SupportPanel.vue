@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
 
@@ -8,14 +8,21 @@ import NavIcon from './NavIcon.vue'
 // CS has no financial mutation surface here (API denies it too).
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'queue' | 'lookup' | 'escalations' | 'macros' | 'deposit'
-const tab = ref<Tab>('queue')
+type Tab = 'overview' | 'queue' | 'new' | 'lookup' | 'order' | 'user' | 'withdrawal' | 'strategy' | 'escalations' | 'macros' | 'deposit' | 'profile'
+const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
+  { id: 'overview', key: 'supportWorkspace' },
   { id: 'queue', key: 'ticketQueue' },
+  { id: 'new', key: 'createSupportCase' },
+  { id: 'order', key: 'orderInvestigation' },
+  { id: 'user', key: 'customerOverview' },
+  { id: 'withdrawal', key: 'withdrawalInvestigation' },
+  { id: 'strategy', key: 'strategyInvestigation' },
   { id: 'lookup', key: 'lookup' },
   { id: 'escalations', key: 'escalations' },
   { id: 'macros', key: 'macros' },
   { id: 'deposit', key: 'depositInvestigation' },
+  { id: 'profile', key: 'csProfile' },
 ]
 
 interface Ticket { id: string; subject: string; status: string; priority: string; escalated_to?: string; category?: string; assignee_uid?: string; owner_uid?: string; created_at?: string }
@@ -35,6 +42,43 @@ const lookupResult = ref('')
 const lookupRows = ref<{ k: string; v: string }[]>([])
 const depositId = ref('')
 const depositRows = ref<{ k: string; v: string }[]>([])
+const overview = ref<Record<string, unknown>>({})
+const profileRows = ref<{ k: string; v: string }[]>([])
+const invId = ref('')
+const invRows = ref<{ k: string; v: string }[]>([])
+const newCase = ref({ owner_uid: '', subject: '', category: '', priority: 'normal', body: '' })
+const invEndpoints: Partial<Record<Tab, (id: string) => string>> = {
+  order: (id) => `/staff/v1/cs/orders/${encodeURIComponent(id)}`,
+  user: (id) => `/staff/v1/cs/customers/${encodeURIComponent(id)}`,
+  withdrawal: (id) => `/staff/v1/cs/withdrawals/${encodeURIComponent(id)}`,
+  strategy: (id) => `/staff/v1/cs/strategies/${encodeURIComponent(id)}`,
+}
+async function investigate() {
+  const make = invEndpoints[tab.value]
+  if (!make || !invId.value) return
+  error.value = ''
+  try {
+    const res = await api<Record<string, unknown>>(make(invId.value))
+    invRows.value = Object.entries(res).map(([k, v]) => ({
+      k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
+    }))
+  } catch (e) { fail(e) }
+}
+async function createCase() {
+  error.value = ''
+  try {
+    await api('/staff/v1/cs/tickets', { method: 'POST', body: JSON.stringify(newCase.value) })
+    notice.value = props.t.confirm ?? ''
+    newCase.value = { owner_uid: '', subject: '', category: '', priority: 'normal', body: '' }
+    tab.value = 'queue'
+    await load()
+  } catch (e) { fail(e) }
+}
+const priorityCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const t of tickets.value) counts[t.priority] = (counts[t.priority] ?? 0) + 1
+  return Object.entries(counts).map(([priority, n]) => ({ priority, n }))
+})
 async function investigateDeposit() {
   error.value = ''
   try {
@@ -57,6 +101,11 @@ async function load() {
     escalations.value = esc.tickets
     const m = await api<{ macros: typeof macros.value }>('/staff/v1/cs/macros')
     macros.value = m.macros
+    overview.value = await api<Record<string, unknown>>('/staff/v1/cs/overview')
+    const prof = await api<Record<string, unknown>>('/staff/v1/cs/profile')
+    profileRows.value = Object.entries(prof).map(([k, v]) => ({
+      k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
+    }))
   } catch (e) {
     fail(e)
   }
@@ -131,7 +180,94 @@ onMounted(load)
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
 
-    <div v-if="tab === 'queue'" class="mt-4 text-sm">
+    <div v-if="tab === 'overview'" class="mt-4 text-sm">
+      <div class="vx-metrics">
+        <div v-for="(v, k) in overview" :key="k" class="vx-metric">
+          <small>{{ k }}</small><strong>{{ typeof v === 'object' ? '—' : v }}</strong>
+          <span class="sub">{{ props.t.supportWorkspace }}</span>
+        </div>
+        <div v-if="Object.keys(overview).length === 0" class="vx-metric">
+          <small>{{ props.t.ticketQueue }}</small><strong>—</strong>
+          <span class="sub">{{ props.t.signInRequired }}</span>
+        </div>
+      </div>
+      <div class="vx-split2">
+        <div class="vx-tablecard">
+          <h3>{{ props.t.ticketQueue }}</h3>
+          <table>
+            <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <tbody>
+              <tr v-for="ticket in tickets.slice(0, 5)" :key="ticket.id">
+                <td class="font-mono">{{ String(ticket.id).slice(0, 8) }}</td><td>{{ ticket.subject }}</td>
+                <td><span class="vx-status">{{ ticket.priority }}</span></td>
+                <td><span class="vx-status warn">{{ ticket.status }}</span></td>
+              </tr>
+              <tr v-if="tickets.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.priorityQueue }}</h3>
+          <table>
+            <thead><tr><th>{{ props.t.priority }}</th><th>{{ props.t.tickets }}</th></tr></thead>
+            <tbody>
+              <tr v-for="r in priorityCounts" :key="r.priority"><td>{{ r.priority }}</td><td>{{ r.n }}</td></tr>
+              <tr v-if="priorityCounts.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'new'" class="mt-4 text-sm">
+      <div class="vx-split2">
+        <form class="vx-formcard grid gap-3" @submit.prevent="createCase">
+          <h3>{{ props.t.createSupportCase }}</h3>
+          <label class="grid gap-1">UID<input v-model="newCase.owner_uid" required inputmode="numeric" maxlength="10" class="rounded-[11px] border border-line px-3 py-2" placeholder="10-digit UID" /></label>
+          <label class="grid gap-1">{{ props.t.category }}<input v-model="newCase.category" class="rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.category" /></label>
+          <label class="grid gap-1">{{ props.t.subject }}<input v-model="newCase.subject" required class="rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.subject" /></label>
+          <label class="grid gap-1">{{ props.t.message }}<textarea v-model="newCase.body" rows="4" class="rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.message" /></label>
+          <label class="grid gap-1">{{ props.t.priority }}
+            <select v-model="newCase.priority" class="rounded-[11px] border border-line bg-surface px-2 py-2">
+              <option value="low">low</option><option value="normal">normal</option>
+              <option value="high">high</option><option value="urgent">urgent</option>
+            </select>
+          </label>
+          <button type="submit" class="vx-btn vx-btn-accent w-fit">{{ props.t.createSupportCase }}</button>
+        </form>
+        <div class="vx-formcard">
+          <h3>{{ props.t.beforeYouSubmit }}</h3>
+          <p class="text-subdued">{{ props.t.csNotice }}</p>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="['order', 'user', 'withdrawal', 'strategy'].includes(tab)" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t[tabs.find((x) => x.id === tab)?.key ?? ''] }}</h3>
+        <div class="vx-filters">
+          <label>{{ tab === 'user' || tab === 'strategy' ? 'UID' : 'ID' }}<input v-model="invId" :placeholder="tab === 'user' || tab === 'strategy' ? '10-digit UID' : 'ID'" /></label>
+          <button class="vx-btn vx-btn-accent" @click="investigate">{{ props.t.search }}</button>
+        </div>
+        <p class="vx-eyebrow" style="margin:12px 18px 0">{{ props.t.restrictedEvidence }}</p>
+        <table v-if="invRows.length"><tbody>
+          <tr v-for="r in invRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
+        </tbody></table>
+        <p v-else class="vx-directory-empty">{{ props.t.noResults }}</p>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'profile'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.csProfile }}</h3>
+        <table v-if="profileRows.length"><tbody>
+          <tr v-for="r in profileRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
+        </tbody></table>
+        <p v-else class="vx-directory-empty">{{ props.t.signInRequired }}</p>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'queue'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.ticketQueue }}</h3>
         <table>

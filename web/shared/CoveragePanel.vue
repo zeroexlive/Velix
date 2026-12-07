@@ -31,7 +31,9 @@ const tabsByWorkspace: Record<string, { id: string; key: string }[]> = {
     { id: 'reports', key: 'reports' },
     { id: 'monitoring', key: 'monitoring' },
     { id: 'webhooks', key: 'webhooks' },
-    { id: 'custody', key: 'custodyHealth' },
+    { id: 'custody', key: 'custodyIntegration' },
+    { id: 'gas', key: 'gasStation' },
+    { id: 'fees', key: 'feeSchedules' },
     { id: 'policies', key: 'policies' },
   ],
   support: [
@@ -79,6 +81,8 @@ const endpoints: Record<string, string> = {
   'admin:monitoring': '/staff/v1/admin/monitoring',
   'admin:webhooks': '/staff/v1/admin/webhooks',
   'admin:custody': '/staff/v1/admin/custody-health',
+  'admin:gas': '/staff/v1/admin/custody-health',
+  'admin:fees': '/api/v1/public/fees',
   'admin:policies': '/staff/v1/admin/policies',
   'support:knowledge': '/staff/v1/cs/knowledge',
   'support:sla': '/staff/v1/cs/sla',
@@ -116,7 +120,7 @@ async function showDetail(path: string) {
 
 const rows = computed<Record<string, unknown>[]>(() => {
   if (!data.value) return []
-  for (const key of ['orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received', 'referrals']) {
+  for (const key of ['orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received', 'referrals', 'trading_fees', 'networks']) {
     const v = data.value[key]
     if (Array.isArray(v)) return v as Record<string, unknown>[]
   }
@@ -129,7 +133,7 @@ const kvRows = computed(() =>
   Object.entries(data.value ?? {}).map(([k, v]) => ({
     k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
   })))
-const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring', 'blacklist']
+const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring', 'blacklist', 'custody', 'gas', 'fees']
 function rowLabel(row: Record<string, unknown>): string {
   return String(row.title ?? row.subject ?? row.id ?? row.symbol ?? JSON.stringify(row).slice(0, 80))
 }
@@ -297,13 +301,38 @@ onMounted(load)
           <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
+      <table v-else-if="tab === 'fees'">
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.maker }}</th><th>{{ props.t.taker }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.symbol ?? i)">
+            <td><b>{{ row.symbol ?? '—' }}</b></td>
+            <td>{{ row.maker_fee_bps != null ? (Number(row.maker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
+            <td>{{ row.taker_fee_bps != null ? (Number(row.taker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
+            <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="tab === 'custody' || tab === 'gas'">
+        <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="i">
+            <td>{{ row.network ?? '—' }}</td><td>{{ row.asset_id ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ row.deposit_status ?? row.status ?? '—' }}</span></td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
       <table v-else>
         <tbody>
           <tr v-for="r in kvRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
           <tr v-if="kvRows.length === 0"><td class="text-subdued">{{ props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
-      <p class="vx-rowcount"><span>{{ tab === 'monitoring' ? kvRows.length : rows.length }}</span><span>1 / 1</span></p>
+      <p class="vx-rowcount"><span>{{ ['monitoring'].includes(tab) ? kvRows.length : rows.length }}</span><span>1 / 1</span></p>
+      <p v-if="['custody', 'gas', 'fees'].includes(tab)" class="text-subdued" style="margin:0 18px 16px">
+        {{ props.t.operationalGuardrails }} · {{ data?.gas_station_status ?? data?.health ?? props.t.noResults }}
+      </p>
     </div>
 
     <div class="mt-4 grid gap-4 text-sm md:grid-cols-2">
