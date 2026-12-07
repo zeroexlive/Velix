@@ -119,8 +119,30 @@ func TestCustodyConfigGates(t *testing.T) {
 
 func TestSandboxMarketsAndReferenceConfig(t *testing.T) {
 	cfg, err := Load(func(string) string { return "" })
-	if err != nil || len(cfg.SandboxMarkets) != 0 || cfg.OurbitReference {
-		t.Fatalf("defaults must disable markets/reference: %+v %v", cfg, err)
+	if err != nil || len(cfg.SandboxMarkets) != 0 || cfg.OurbitReference || cfg.StrategiesEnabled {
+		t.Fatalf("defaults must disable markets/reference/strategies: %+v %v", cfg, err)
+	}
+	cfg, err = Load(func(k string) string {
+		if k == "VELIX_STRATEGIES" {
+			return "true"
+		}
+		return ""
+	})
+	if err != nil || !cfg.StrategiesEnabled {
+		t.Fatalf("sandbox strategies: %+v %v", cfg, err)
+	}
+	if _, err := Load(func(k string) string {
+		switch k {
+		case "VELIX_ENV":
+			return "testnet"
+		case "VELIX_STRATEGIES":
+			return "true"
+		case "VELIX_DATABASE_URL":
+			return "postgres://localhost/velix"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("strategies outside sandbox must be refused")
 	}
 	cfg, err = Load(func(k string) string {
 		switch k {

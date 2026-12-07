@@ -30,7 +30,10 @@ type Service struct {
 	// by operator config. Empty = all markets disabled (default).
 	EnabledSandbox map[string]bool
 	Halted         map[string]bool
-	Now            func() time.Time
+	// FeeOverrides maps owner UID -> {makerBps, takerBps} (Phase 8 MM
+	// programme). Snapshotted onto each order at placement.
+	FeeOverrides map[string][2]int64
+	Now          func() time.Time
 
 	mu     sync.Mutex
 	states map[string]*engineState
@@ -167,18 +170,20 @@ func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, err
 }
 
 func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, cmd Command) error {
+	st.Seq = cmd.Seq
+	if err := s.processExpiries(ctx, st, cmd.CreatedAt); err != nil {
+		return err
+	}
 	switch cmd.Kind {
 	case "place":
 		order := *cmd.Order
-		// Ensure the hold exists (idempotent): recovery finds the original,
-		// fresh replay creates it from funded sandbox balances.
 		if order.Status != OrderRejected && order.HoldAmount.Sign() > 0 {
 			hold, _, err := s.ledger.PlaceHold(ctx, s.actor, order.OwnerUID,
 				order.HoldAsset, order.HoldAmount, "order:"+order.ID, holdKey(order.ID))
 			if err != nil {
 				return err
 			}
-			order.HoldID = hold.ID // fresh replay mints a new hold id
+			order.HoldID = hold.ID
 		}
 		if order.Status == OrderRejected {
 			st.Orders[order.ID] = &order
@@ -187,16 +192,39 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 			st.ClientHash[order.OwnerUID+"|"+order.ClientOrderID] = cmd.Hash
 			return nil
 		}
-		// Reset execution fields; matching recomputes them deterministically.
 		order.FilledLots = 0
 		order.FilledQuote = ledger.Zero()
 		order.HoldRemaining = order.HoldAmount
+		order.DisplayRemaining = order.DisplayLots
+		order.PrioritySeq = order.Seq
+		order.TriggeredAt = nil
+		st.ClientHash[order.OwnerUID+"|"+order.ClientOrderID] = cmd.Hash
+		if isConditional(&order) {
+			last, ok := lastTradeTicks(st)
+			if !ok || !triggerMet(&order, last) {
+				order.Status = OrderPendingTrigger
+				st.Orders[order.ID] = &order
+				st.OrderIDs = append(st.OrderIDs, order.ID)
+				st.ClientIndex[order.OwnerUID+"|"+order.ClientOrderID] = order.ID
+				return nil
+			}
+			triggered := cmd.CreatedAt
+			order.TriggeredAt = &triggered
+			if err := s.cancelSibling(ctx, st, &order, cmd.Seq, cmd.CreatedAt); err != nil {
+				return err
+			}
+		}
 		order.Status = OrderOpen
 		fills := applyPlace(m, st, &order, cmd.CreatedAt)
-		st.ClientHash[order.OwnerUID+"|"+order.ClientOrderID] = cmd.Hash
-		return s.settleFills(ctx, m, st, fills, &order)
+		if err := s.settleFills(ctx, m, st, fills, &order); err != nil {
+			return err
+		}
+		if err := s.afterFills(ctx, st, fills, cmd.Seq, cmd.CreatedAt); err != nil {
+			return err
+		}
+		return s.processTriggers(ctx, m, st, cmd.CreatedAt)
 	case "cancel":
-		order, ok := applyCancel(st, cmd.OrderID, cmd.Seq, cmd.CreatedAt)
+		order, ok := applyCancelAny(st, cmd.OrderID, cmd.Seq, cmd.CreatedAt)
 		if ok && order.HoldRemaining.Sign() > 0 {
 			if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, order.HoldID,
 				order.HoldRemaining, releaseKey(order.ID, cmd.Seq)); err != nil {
@@ -205,6 +233,8 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 			order.HoldRemaining = ledger.Zero()
 		}
 		return nil
+	case "cancel_all":
+		return s.applyCancelAll(ctx, st, cmd.OwnerUID, cmd.Seq, cmd.CreatedAt)
 	default:
 		return fmt.Errorf("%w: unknown command kind %q", ErrValidation, cmd.Kind)
 	}
@@ -257,6 +287,12 @@ type PlaceRequest struct {
 	QtyLots       int64 // 0 for market buy
 	QuoteBudget   ledger.Amount
 	ClientOrderID string
+	// Phase 8 advanced orders (zero = ordinary order).
+	TriggerTicks int64 // stop trigger on LOCAL last trade
+	TrailingBps  int64 // trailing stop distance from local extreme
+	OCOGroup     string
+	DisplayLots  int64 // iceberg displayed lots (post-only limit)
+	ExpiresAt    *time.Time
 }
 
 func (r PlaceRequest) hash(owner string) string {
@@ -313,6 +349,29 @@ func (s *Service) validatePlace(m Market, req PlaceRequest) error {
 	default:
 		return fmt.Errorf("%w: type limit|market", ErrValidation)
 	}
+	if req.TriggerTicks < 0 || req.TrailingBps < 0 || req.DisplayLots < 0 {
+		return fmt.Errorf("%w: advanced fields must be nonnegative", ErrValidation)
+	}
+	if req.TriggerTicks > 0 && req.TrailingBps > 0 {
+		return fmt.Errorf("%w: trigger_ticks and trailing_bps are mutually exclusive", ErrValidation)
+	}
+	if req.TrailingBps > 5000 {
+		return fmt.Errorf("%w: trailing_bps max 5000", ErrValidation)
+	}
+	if (req.TriggerTicks > 0 || req.TrailingBps > 0) && req.Type == Limit && req.TIF != GTC {
+		return fmt.Errorf("%w: stop-limit orders are GTC", ErrValidation)
+	}
+	if req.DisplayLots > 0 {
+		if req.Type != Limit || req.TIF != PostOnly || req.DisplayLots >= req.QtyLots {
+			return fmt.Errorf("%w: iceberg requires post-only limit with 0 < display < quantity", ErrValidation)
+		}
+		if req.TriggerTicks > 0 || req.TrailingBps > 0 {
+			return fmt.Errorf("%w: iceberg cannot be conditional", ErrValidation)
+		}
+	}
+	if len(req.OCOGroup) > 64 {
+		return fmt.Errorf("%w: oco_group max 64 chars", ErrValidation)
+	}
 	return nil
 }
 
@@ -359,6 +418,10 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	if err != nil {
 		return nil, false, err
 	}
+	now := s.Now()
+	if err := s.processExpiries(ctx, st, now); err != nil {
+		return nil, false, err
+	}
 	hash := req.hash(principal.ID)
 	clientKey := principal.ID + "|" + req.ClientOrderID
 	if existingID, ok := st.ClientIndex[clientKey]; ok {
@@ -373,7 +436,34 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	case MarketHalted:
 		return nil, false, ErrMarketHalted
 	}
-	now := s.Now()
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(now) {
+		return nil, false, fmt.Errorf("%w: expires_at must be in the future", ErrValidation)
+	}
+	if req.OCOGroup != "" {
+		siblings := 0
+		for _, id := range st.OrderIDs {
+			o := st.Orders[id]
+			if o != nil && o.OwnerUID == principal.ID && o.OCOGroup == req.OCOGroup &&
+				(o.Status.Resting() || o.Status == OrderPendingTrigger) {
+				siblings++
+			}
+		}
+		if siblings >= 1 {
+			// One existing leg + this order = the pair; a third is refused.
+			// (A pair is exactly two legs.)
+			if siblings >= 2 {
+				return nil, false, fmt.Errorf("%w: oco_group already has two active legs", ErrValidation)
+			}
+		}
+	}
+	lastTicks, hasLast := lastTradeTicks(st)
+	if req.TrailingBps > 0 && !hasLast {
+		return nil, false, fmt.Errorf("%w: trailing stop requires a local last trade", ErrValidation)
+	}
+	makerBps, takerBps := m.MakerFeeBps, m.TakerFeeBps
+	if override, ok := s.FeeOverrides[principal.ID]; ok {
+		makerBps, takerBps = override[0], override[1]
+	}
 	order := &Order{
 		ID: orderIDFor(principal.ID, req.ClientOrderID), ClientOrderID: req.ClientOrderID,
 		OwnerUID: principal.ID, Symbol: m.Symbol, Side: req.Side, Type: req.Type,
@@ -381,10 +471,24 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 		QuoteBudget: req.QuoteBudget, FilledQuote: ledger.Zero(),
 		Status: OrderOpen, Seq: st.Seq + 1, CreatedAt: now, UpdatedAt: now,
 		HoldAmount: ledger.Zero(), HoldRemaining: ledger.Zero(),
+		TriggerTicks: req.TriggerTicks, TrailingBps: req.TrailingBps,
+		OCOGroup: req.OCOGroup, DisplayLots: req.DisplayLots,
+		DisplayRemaining: req.DisplayLots, PrioritySeq: st.Seq + 1,
+		MakerFeeBps: makerBps, TakerFeeBps: takerBps, FeeSnapshot: true,
+		ExpiresAt: req.ExpiresAt,
 	}
-	// Prechecks that reject without reserving funds.
+	if req.TrailingBps > 0 {
+		order.PeakTicks = lastTicks
+	}
+	pending := isConditional(order) && (!hasLast || !triggerMet(order, lastTicks))
+	if isConditional(order) && !pending {
+		triggered := now
+		order.TriggeredAt = &triggered
+	}
+	// Prechecks that reject without reserving funds (immediate orders
+	// only; conditional orders re-check at trigger time).
 	reject := ""
-	if req.TIF == PostOnly {
+	if !pending && req.TIF == PostOnly {
 		opposite := Sell
 		if req.Side == Sell {
 			opposite = Buy
@@ -393,7 +497,7 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 			reject = "post_only_would_cross"
 		}
 	}
-	if reject == "" && req.TIF == FOK {
+	if reject == "" && !pending && req.TIF == FOK {
 		lots, spend := simulateEligible(m, st, order)
 		if req.Type == Market_ && req.Side == Buy {
 			remaining := req.QuoteBudget.Sub(spend)
@@ -443,8 +547,29 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	}
 	st.Seq = order.Seq
 	st.ClientHash[clientKey] = hash
+	if pending {
+		order.Status = OrderPendingTrigger
+		st.Orders[order.ID] = order
+		st.OrderIDs = append(st.OrderIDs, order.ID)
+		st.ClientIndex[clientKey] = order.ID
+		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+			return nil, false, err
+		}
+		return order, false, nil
+	}
+	if isConditional(order) {
+		if err := s.cancelSibling(ctx, st, order, order.Seq, now); err != nil {
+			return nil, false, err
+		}
+	}
 	fills := applyPlace(m, st, order, now)
 	if err := s.settleFills(ctx, m, st, fills, order); err != nil {
+		return nil, false, err
+	}
+	if err := s.afterFills(ctx, st, fills, order.Seq, now); err != nil {
+		return nil, false, err
+	}
+	if err := s.processTriggers(ctx, m, st, now); err != nil {
 		return nil, false, err
 	}
 	if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
@@ -468,14 +593,17 @@ func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal,
 	if err != nil {
 		return nil, err
 	}
+	now := s.Now()
+	if err := s.processExpiries(ctx, st, now); err != nil {
+		return nil, err
+	}
 	order, ok := st.Orders[orderID]
 	if !ok || order.OwnerUID != principal.ID {
 		return nil, ErrNotFound
 	}
-	if !order.Status.Resting() {
+	if !order.Status.Resting() && order.Status != OrderPendingTrigger {
 		return nil, ErrOrderState
 	}
-	now := s.Now()
 	cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "cancel",
 		OrderID: orderID, OwnerUID: principal.ID, CreatedAt: now}
 	cmd.Hash = commandHash(cmd)
@@ -483,7 +611,7 @@ func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal,
 		return nil, err
 	}
 	st.Seq = cmd.Seq
-	canceled, _ := applyCancel(st, orderID, cmd.Seq, now)
+	canceled, _ := applyCancelAny(st, orderID, cmd.Seq, now)
 	if canceled.HoldRemaining.Sign() > 0 {
 		if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, canceled.HoldID,
 			canceled.HoldRemaining, releaseKey(canceled.ID, cmd.Seq)); err != nil {
@@ -607,14 +735,14 @@ func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, e
 		levels := []DepthLevel{}
 		for _, o := range st.resting(side) {
 			if n := len(levels); n > 0 && levels[n-1].PriceTicks == o.PriceTicks {
-				levels[n-1].QtyLots += o.RemainingLots()
+				levels[n-1].QtyLots += displayLots(o)
 				levels[n-1].Orders++
 				levels[n-1].Quantity = m.QtyDecimal(levels[n-1].QtyLots)
 				continue
 			}
 			levels = append(levels, DepthLevel{PriceTicks: o.PriceTicks,
-				Price: m.PriceDecimal(o.PriceTicks), QtyLots: o.RemainingLots(),
-				Quantity: m.QtyDecimal(o.RemainingLots()), Orders: 1})
+				Price: m.PriceDecimal(o.PriceTicks), QtyLots: displayLots(o),
+				Quantity: m.QtyDecimal(displayLots(o)), Orders: 1})
 		}
 		if limit > 0 && len(levels) > limit {
 			levels = levels[:limit]

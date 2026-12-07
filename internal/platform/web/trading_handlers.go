@@ -198,6 +198,12 @@ type placeOrderBody struct {
 	Quantity      string `json:"quantity"`     // base decimal
 	QuoteBudget   string `json:"quote_budget"` // market buy, quote decimal
 	ClientOrderID string `json:"client_order_id"`
+	// Phase 8 advanced orders. Trigger uses local last trade only.
+	TriggerPrice    string `json:"trigger_price"`
+	TrailingBps     int64  `json:"trailing_bps"`
+	OCOGroup        string `json:"oco_group"`
+	DisplayQuantity string `json:"display_quantity"`
+	ExpiresAt       string `json:"expires_at"` // RFC3339
 }
 
 func (s *Server) parsePlace(body placeOrderBody) (trading.PlaceRequest, error) {
@@ -224,6 +230,29 @@ func (s *Server) parsePlace(body placeOrderBody) (trading.PlaceRequest, error) {
 		}
 		req.QtyLots = lots
 	}
+	if body.TriggerPrice != "" {
+		ticks, err := m.ParsePrice(body.TriggerPrice)
+		if err != nil {
+			return req, err
+		}
+		req.TriggerTicks = ticks
+	}
+	if body.DisplayQuantity != "" {
+		lots, err := m.ParseQty(body.DisplayQuantity)
+		if err != nil {
+			return req, err
+		}
+		req.DisplayLots = lots
+	}
+	req.TrailingBps = body.TrailingBps
+	req.OCOGroup = body.OCOGroup
+	if body.ExpiresAt != "" {
+		expires, err := time.Parse(time.RFC3339, body.ExpiresAt)
+		if err != nil {
+			return req, fmt.Errorf("expires_at must be RFC3339")
+		}
+		req.ExpiresAt = &expires
+	}
 	if body.QuoteBudget != "" {
 		budget, err := m.ParseQuoteBudget(body.QuoteBudget)
 		if err != nil {
@@ -249,12 +278,18 @@ func (s *Server) handlePlaceOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ac := authFrom(r)
-	if ok, _ := s.orderLimiter.Allow(ac.Account.UID); !ok {
-		writeError(w, idFrom(r), http.StatusTooManyRequests, "rate_limited", "too many orders")
-		return
-	}
 	var body placeOrderBody
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	// MM rate-limit tier: active programme accounts get the higher tier.
+	limiter := s.orderLimiter
+	if program, ok := s.strategy.MMProgramFor(r.Context(), ac.Account.UID, body.Symbol); ok &&
+		program.RateLimitPerMin > 60 {
+		limiter = s.mmOrderLimiter
+	}
+	if ok, _ := limiter.Allow(ac.Account.UID); !ok {
+		writeError(w, idFrom(r), http.StatusTooManyRequests, "rate_limited", "too many orders")
 		return
 	}
 	req, err := s.parsePlace(body)
@@ -262,12 +297,21 @@ func (s *Server) handlePlaceOrder(w http.ResponseWriter, r *http.Request) {
 		s.tradingError(w, r, err)
 		return
 	}
+	if m, err := s.trading.Market(req.Symbol); err == nil && req.PriceTicks > 0 && req.QtyLots > 0 {
+		if err := s.strategy.CheckMMOrder(r.Context(), ac.Account.UID, req.Symbol,
+			m.Notional(req.QtyLots, req.PriceTicks)); err != nil {
+			s.strategyError(w, r, err)
+			return
+		}
+	}
 	order, replayed, err := s.trading.PlaceOrder(r.Context(), ac.Account.Principal(), req)
 	if err != nil {
 		s.tradingError(w, r, err)
 		return
 	}
 	_, _ = s.consumeOutbox(r.Context())
+	// Best-effort copy dispatch from settled local fills (gated inside).
+	_, _ = s.strategy.ProcessCopySignals(r.Context())
 	s.publishUser(ac.Account.UID, "orders")
 	s.publishUser(ac.Account.UID, "balances")
 	status := http.StatusCreated

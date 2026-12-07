@@ -44,6 +44,9 @@ const (
 	PermEmergencyHalt          Permission = "emergency.halt"
 	PermEmergencyResumeApprove Permission = "emergency.resume.approve"
 	PermContentManage          Permission = "content.manage"
+	PermStrategyManage         Permission = "strategy.manage"
+	PermStrategyHalt           Permission = "strategy.halt"
+	PermMarketMakerManage      Permission = "marketmaker.manage"
 	PermAuditRead              Permission = "audit.read"
 	PermAuditExport            Permission = "audit.export"
 	// Never granted to any human role.
@@ -93,16 +96,18 @@ var roles = map[string]roleDef{
 	RolePlatformOwner: def(identity.RealmStaff,
 		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead, PermContentManage),
 	RoleAdminOperations: def(identity.RealmStaff,
-		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose, PermContentManage),
+		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose, PermContentManage,
+		PermStrategyManage),
 	RoleFinanceOperator: def(identity.RealmStaff,
 		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead),
 	RoleFinanceApprover: def(identity.RealmStaff,
 		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermTreasuryRead, PermAuditRead),
 	RoleSecurityAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
-		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead),
+		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead,
+		PermStrategyHalt),
 	RoleListingAdmin: def(identity.RealmStaff,
-		PermAdminUserRead, PermMarketList),
+		PermAdminUserRead, PermMarketList, PermMarketMakerManage),
 	RoleAuditor: def(identity.RealmStaff,
 		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport),
 }

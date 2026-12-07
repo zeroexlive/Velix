@@ -109,16 +109,27 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		if _, err := tx.Exec(ctx, `INSERT INTO orders
 			(id, client_order_id, owner_uid, symbol, side, type, time_in_force,
 			 price_ticks, qty_lots, quote_budget, filled_lots, filled_quote,
-			 status, reject_reason, hold_id, seq, payload, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::numeric,$11,$12::numeric,$13,$14,$15,$16,$17::jsonb,$18,$19)
+			 status, reject_reason, hold_id, seq, payload, created_at, updated_at,
+			 trigger_ticks, trailing_bps, peak_ticks, oco_group, display_lots,
+			 display_remaining, priority_seq, maker_fee_bps, taker_fee_bps,
+			 expires_at, triggered_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::numeric,$11,$12::numeric,$13,$14,$15,$16,$17::jsonb,$18,$19,
+			 $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
 			ON CONFLICT (id) DO UPDATE SET filled_lots=EXCLUDED.filled_lots,
 				filled_quote=EXCLUDED.filled_quote, status=EXCLUDED.status,
 				reject_reason=EXCLUDED.reject_reason, hold_id=EXCLUDED.hold_id,
-				payload=EXCLUDED.payload, updated_at=EXCLUDED.updated_at`,
+				payload=EXCLUDED.payload, updated_at=EXCLUDED.updated_at,
+				peak_ticks=EXCLUDED.peak_ticks,
+				display_remaining=EXCLUDED.display_remaining,
+				priority_seq=EXCLUDED.priority_seq,
+				triggered_at=EXCLUDED.triggered_at`,
 			o.ID, o.ClientOrderID, o.OwnerUID, o.Symbol, string(o.Side), string(o.Type),
 			string(o.TIF), o.PriceTicks, o.QtyLots, o.QuoteBudget.String(), o.FilledLots,
 			o.FilledQuote.String(), string(o.Status), o.RejectReason, o.HoldID, o.Seq,
-			string(payload), o.CreatedAt, o.UpdatedAt); err != nil {
+			string(payload), o.CreatedAt, o.UpdatedAt,
+			o.TriggerTicks, o.TrailingBps, o.PeakTicks, o.OCOGroup, o.DisplayLots,
+			o.DisplayRemaining, o.PrioritySeq, o.MakerFeeBps, o.TakerFeeBps,
+			o.ExpiresAt, o.TriggeredAt); err != nil {
 			return err
 		}
 	}

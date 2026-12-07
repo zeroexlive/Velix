@@ -7,12 +7,13 @@ import { api, ApiFailure } from './api'
 // that need step-up surface the API error instead of faking success.
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'overview' | 'users' | 'markets' | 'audit' | 'content'
+type Tab = 'overview' | 'users' | 'markets' | 'strategies' | 'audit' | 'content'
 const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'overview', key: 'operationsOverview' },
   { id: 'users', key: 'users' },
   { id: 'markets', key: 'markets' },
+  { id: 'strategies', key: 'strategyAdmin' },
   { id: 'audit', key: 'auditTrail' },
   { id: 'content', key: 'announcements' },
 ]
@@ -23,6 +24,7 @@ const customers = ref<{ uid: string; email: string; status: string }[]>([])
 const search = ref('')
 const markets = ref<{ symbol: string; display: string; status: string }[]>([])
 const audit = ref<{ action: string; actor_uid: string; resource: string; created_at: string }[]>([])
+const strategyOverview = ref<Record<string, unknown> | null>(null)
 const announcements = ref<{ id: string; slug: string; status: string }[]>([])
 
 function fail(e: unknown) {
@@ -45,6 +47,11 @@ async function load() {
       '/staff/v1/admin/content/announcements',
     )
     announcements.value = c.announcements
+    try {
+      strategyOverview.value = await api('/staff/v1/admin/strategies/overview')
+    } catch {
+      strategyOverview.value = null
+    }
   } catch (e) {
     fail(e)
   }
@@ -93,6 +100,11 @@ onMounted(load)
         <li v-for="m in markets" :key="m.symbol">{{ m.display }} · {{ m.status }}</li>
       </ul>
       <p v-if="markets.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+    </div>
+
+    <div v-else-if="tab === 'strategies'" class="mt-4 text-sm">
+      <pre v-if="strategyOverview" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(strategyOverview, null, 2) }}</pre>
+      <p v-else class="text-subdued">{{ props.t.strategiesDisabled }}</p>
     </div>
 
     <div v-else-if="tab === 'audit'" class="mt-4 text-sm">

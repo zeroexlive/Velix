@@ -26,6 +26,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/routes"
+	"github.com/zeroexlive/Velix/internal/strategy"
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
 	"github.com/zeroexlive/Velix/internal/withdrawals"
@@ -43,6 +44,8 @@ type Server struct {
 	withdrawals       *withdrawals.Service
 	account           *account.Service
 	support           *support.Service
+	strategy          *strategy.Service
+	mmOrderLimiter    *auth.Limiter
 	wsMu              sync.Mutex
 	wsClients         map[*wsClient]bool
 	orderLimiter      *auth.Limiter
@@ -75,6 +78,15 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 	}
 	return NewWithTrading(cfg, log, svc, storeKind, led, dep,
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
+}
+
+// NewWithStrategy is the full Phase 8 constructor.
+func NewWithStrategy(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service, sup *support.Service, strat *strategy.Service) *Server {
+	s := NewWithSupport(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct, sup)
+	if strat != nil {
+		s.strategy = strat
+	}
+	return s
 }
 
 // NewWithSupport is the full Phase 7 constructor.
@@ -113,6 +125,8 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		trading: trd, reference: ref, withdrawals: wd,
 		account:           account.NewService(account.NewMemoryStore()),
 		support:           support.NewService(support.NewMemoryStore()),
+		strategy:          strategy.NewService(strategy.NewMemoryStore(), trd, led, cfg.StrategiesEnabled),
+		mmOrderLimiter:    auth.NewLimiter(600, time.Minute, nil),
 		wsClients:         map[*wsClient]bool{},
 		orderLimiter:      auth.NewLimiter(60, time.Minute, nil),
 		withdrawalLimiter: auth.NewLimiter(10, time.Minute, nil),
@@ -130,6 +144,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerAccountRoutes()
 	s.registerAdminRoutes()
 	s.registerSupportRoutes()
+	s.registerStrategyRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
@@ -297,6 +312,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	if len(s.cfg.SandboxMarkets) > 0 {
 		matchingState = "enabled_sandbox"
 	}
+	strategiesState := "disabled"
+	if s.cfg.StrategiesEnabled {
+		strategiesState = "enabled_sandbox"
+	}
 	withdrawalsState := "disabled"
 	if len(s.cfg.WithdrawalNetworks) > 0 {
 		withdrawalsState = "enabled_sandbox"
@@ -320,7 +339,8 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"matching": matchingState, "database": dbState,
 			"withdrawals": withdrawalsState, "websocket": "ok",
 			"notifications": "in_app", "support": "tickets",
-			"admin": "console",
+			"admin": "console", "strategies": strategiesState,
+			"advanced_orders": "sandbox", "sdk": "in_repo",
 		},
 	})
 }

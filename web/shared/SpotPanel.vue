@@ -25,6 +25,10 @@ const side = ref('buy')
 const price = ref('')
 const quantity = ref('')
 const notice = ref('')
+const triggerPrice = ref('')
+const trailingBps = ref('')
+const ocoGroup = ref('')
+const displayQuantity = ref('')
 
 async function load() {
   error.value = ''
@@ -68,6 +72,10 @@ async function place() {
         symbol: symbol.value, side: side.value, type: 'limit', time_in_force: 'GTC',
         price: price.value, quantity: quantity.value,
         client_order_id: `web-${Date.now()}`,
+        ...(triggerPrice.value ? { trigger_price: triggerPrice.value } : {}),
+        ...(trailingBps.value ? { trailing_bps: Number(trailingBps.value) } : {}),
+        ...(ocoGroup.value ? { oco_group: ocoGroup.value } : {}),
+        ...(displayQuantity.value ? { display_quantity: displayQuantity.value } : {}),
       }),
     })
     notice.value = res.order.status
@@ -135,6 +143,25 @@ onMounted(load)
           <input v-model="quantity" inputmode="decimal" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1"
             :disabled="status !== 'enabled_sandbox'" />
         </label>
+        <fieldset class="space-y-2">
+          <legend class="text-sm font-semibold">{{ props.t.advancedOrder }}</legend>
+          <label class="block text-sm">{{ props.t.triggerPrice }}
+            <input v-model="triggerPrice" inputmode="decimal" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1"
+              :disabled="status !== 'enabled_sandbox'" />
+          </label>
+          <label class="block text-sm">{{ props.t.trailingBps }}
+            <input v-model="trailingBps" inputmode="numeric" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1"
+              :disabled="status !== 'enabled_sandbox'" />
+          </label>
+          <label class="block text-sm">{{ props.t.ocoGroup }}
+            <input v-model="ocoGroup" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1"
+              :disabled="status !== 'enabled_sandbox'" />
+          </label>
+          <label class="block text-sm">{{ props.t.displayQuantity }}
+            <input v-model="displayQuantity" inputmode="decimal" class="mt-1 w-full rounded-[11px] border border-line px-2 py-1"
+              :disabled="status !== 'enabled_sandbox'" />
+          </label>
+        </fieldset>
         <button type="submit" class="rounded-full bg-accent px-4 py-2 text-sm font-semibold"
           :disabled="status !== 'enabled_sandbox'">{{ props.t.placeOrder }}</button>
         <p v-if="notice" class="text-sm">{{ notice }}</p>

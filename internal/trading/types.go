@@ -225,15 +225,17 @@ const (
 type OrderStatus string
 
 const (
+	OrderPendingTrigger  OrderStatus = "pending_trigger"
 	OrderOpen            OrderStatus = "open"
 	OrderPartiallyFilled OrderStatus = "partially_filled"
 	OrderFilled          OrderStatus = "filled"
 	OrderCanceled        OrderStatus = "canceled"
 	OrderRejected        OrderStatus = "rejected"
+	OrderExpired         OrderStatus = "expired"
 )
 
 func (s OrderStatus) Terminal() bool {
-	return s == OrderFilled || s == OrderCanceled || s == OrderRejected
+	return s == OrderFilled || s == OrderCanceled || s == OrderRejected || s == OrderExpired
 }
 func (s OrderStatus) Resting() bool { return s == OrderOpen || s == OrderPartiallyFilled }
 
@@ -259,8 +261,26 @@ type Order struct {
 	HoldAmount    ledger.Amount `json:"hold_amount_atomic"`
 	HoldRemaining ledger.Amount `json:"hold_remaining_atomic"`
 	Seq           int64         `json:"seq"`
-	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt     time.Time     `json:"updated_at"`
+	// Phase 8 advanced orders. TriggerTicks/TrailingBps make the order
+	// conditional on the LOCAL last trade only (never Ourbit reference).
+	// DisplayLots is iceberg displayed quantity (post-only); depth shows
+	// DisplayRemaining only. OCOGroup links a pair: a fill/trigger of one
+	// cancels the sibling. Maker/TakerFeeBps snapshot the fee schedule
+	// (incl. MM programme override) at placement for replay determinism.
+	TriggerTicks     int64      `json:"trigger_ticks,omitempty"`
+	TrailingBps      int64      `json:"trailing_bps,omitempty"`
+	PeakTicks        int64      `json:"peak_ticks,omitempty"`
+	OCOGroup         string     `json:"oco_group,omitempty"`
+	DisplayLots      int64      `json:"display_lots,omitempty"`
+	DisplayRemaining int64      `json:"display_remaining,omitempty"`
+	PrioritySeq      int64      `json:"priority_seq,omitempty"`
+	MakerFeeBps      int64      `json:"maker_fee_bps,omitempty"`
+	TakerFeeBps      int64      `json:"taker_fee_bps,omitempty"`
+	FeeSnapshot      bool       `json:"fee_snapshot,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	TriggeredAt      *time.Time `json:"triggered_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 func (o *Order) RemainingLots() int64 {

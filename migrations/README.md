@@ -32,6 +32,11 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
   macros, announcements, Phase 7 RBAC catalogue additions. No seeded
   tickets/macros/content.
 
+- `0009_strategy.sql` — advanced-order statuses/columns, cancel-all
+  commands, strategy_records (MM/copy/DCA/halts) with copy/DCA
+  uniqueness indexes, Phase 8 RBAC additions. No seeded programmes,
+  leaders, subscriptions or plans.
+
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +
 integration tests). It was NOT run on the build cell (no PostgreSQL /

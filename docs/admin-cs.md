@@ -56,34 +56,36 @@ honest zeros / `unknown` reconciliation.
 
 ## Route coverage
 
-Admin (35 concepts): implemented 20 — admin-login, admin-overview,
+Admin (35 concepts): implemented 24 — admin-login, admin-overview,
 users, user-detail, admin-markets, assets, fee-tiers, admin-orders,
 admin-trades, admin-deposits, admin-withdrawals, approval-detail,
 treasury, sweeps, reconciliation, adjustments, staff, roles, audit,
-content (approval-detail/treasury/sweeps/
-reconciliation/adjustments/admin-withdrawals are the Phase 5 finance
-panel + APIs). Partial 8 — verification-queue (status view only, no
+content, and Phase 8 market-maker, admin-copy, admin-dca,
+admin-strategy-runs (strategy overview/leaders/subscriptions/plans/
+runs, MM programmes + kill switch, strategy halt/resume; granular
+strategy.manage / strategy.halt / marketmaker.manage permissions).
+Partial 8 — verification-queue (status view only, no
 KYC flow), gas (read-only unknown status), journals (journal lookup
 API, no browser UI), reports (reconciliation/finance reads, no report
 builder), policies (risk-limits read, no policy editor), monitoring
 (readyz/metrics, no dashboard), webhooks (inbox exists, no admin UI),
-custody-health (readiness component only). Pending 7 — market-maker,
-blacklist, incidents, admin-copy, admin-dca, admin-strategy-runs,
-admin-growth.
+custody-health (readiness component only). Pending 3 — blacklist,
+incidents, admin-growth.
 
-CS (16 concepts): implemented 12 — cs-login, cs-overview, lookup,
+CS (16 concepts): implemented 13 — cs-login, cs-overview, lookup,
 cs-user, cs-deposit, cs-withdrawal, cs-order, cs-queue, cs-ticket,
-cs-new, escalations, macros. Partial 2 — sla
-(counts/avg first-reply, no SLA policy engine), cs-profile (staff
-me/sessions only). Pending 2 — knowledge (announcements are admin
-content, no KB), cs-strategy (copy/DCA gated workstreams).
+cs-new, escalations, macros, cs-strategy (Phase 8 redacted counts-only
+read; CS still denied every strategy/financial mutation). Partial 2 —
+sla (counts/avg first-reply, no SLA policy engine), cs-profile (staff
+me/sessions only). Pending 1 — knowledge (announcements are admin
+content, no KB).
 
-Trader tickets/ticket-detail move from pending to implemented
-(18/40 implemented, 5 partial, 17 pending; see docs/trader.md).
+Trader coverage after Phase 8: 26/40 implemented, 8 partial,
+6 pending (see docs/trader.md).
 
 ## Next
 
-Phase 8: advanced orders / market-maker controls / SDK / ops, with
-copy trading + DCA as gated workstreams after core phases (pack
-sequencing: strategy workstreams before launch, not before core
-matching/ledger/admin-CS). Production gate unchanged.
+Phase 9: DR/security/legal/pilot decision. External gates (independent
+security review, legal/compliance, funded testnet qualification, real
+restore drill, written sign-off) must not be simulated. Production
+gate unchanged.

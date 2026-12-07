@@ -421,3 +421,76 @@ Failed / unrun (honest):
 Phase 8: advanced orders / market-maker controls / SDK / ops, with
 copy trading + DCA as gated workstreams (pack sequencing). Push of
 Phase 7 awaits Lucas (`trade.webp` + `ci.yml` remain local-only).
+
+Update: Phase 7 was pushed 2026-12-07 as 29 text files to remote `main`
+`7e25faa5` (`trade.webp` + `ci.yml` remain local-only).
+
+## Phase 8 — 2026-12-07 (local only, not pushed)
+
+Delivered: advanced orders in `internal/trading` (stop-limit/stop-market
+`pending_trigger` with hold at placement, trailing stop from local
+peak/trough, OCO pair with sibling cancel on fill/trigger, post-only
+iceberg with displayed-depth-only + priority reset on refresh, expiry at
+command time, cancel pending, durable `cancel_all`, fee-bps snapshot per
+order; triggers use local last trade only, Ourbit reference never
+triggers/executes; replay-deterministic incl. cancel-all);
+`internal/strategy` gated workstreams (disabled by default,
+`VELIX_STRATEGIES` sandbox-only): MM programmes (versioned fee tier,
+max open orders/notional checks, 600/min rate tier, quote-obligation
+monitoring only, kill-switch cancel-all for MM + admin), copy trading
+(leader apply/review SoD, actual-fill stats only, performance
+unavailable, no profit share, isolated subaccount allocation, capped
+IOC child orders, daily/max caps, price guard, sell capped to owned
+base, dedup, no recursive copy, durable skip reasons, pause/stop
+returns balances), DCA (daily/weekly/monthly UTC anchor clamping,
+preview, total-cap allocation, IOC collar, unique plan/slot runs,
+insufficient-funds/no-liquidity/missed-slot skips, no catch-up),
+strategy halts (strategy.halt), RBAC strategy.manage/strategy.halt/
+marketmaker.manage (CS redacted counts-only read, no mutations);
+migration `0009_strategy.sql` + PG/memory stores; Go + TypeScript SDKs
+in `sdk/` with contract tests; ops runbooks/alert definitions/backup
+dry-run script/public status endpoint; trader Strategies panel + spot
+advanced fields + admin Strategies/MM tab; 14 new strings x 9 locales
+(unreviewed); OpenAPI v0.9.0. Coverage: trader 26/40 implemented,
+8 partial, 6 pending; admin 24/35, 8 partial, 3 pending; CS 13/16,
+2 partial, 1 pending.
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages incl. sdk);
+  `go test -race ./internal/trading/ ./internal/strategy/` pass.
+- Advanced tests: stop trigger, trailing peak, OCO fill/trigger,
+  iceberg depth/priority, expiry/cancel-pending/cancel-all, MM fee
+  snapshot, replay determinism (depth/trades/balances equal).
+- Strategy tests: disabled gate, leader review SoD/CS deny, copy caps/
+  dedup/no-liquidity skip/stop-returns, MM kill switch + obligation,
+  DCA slots/execution/skip/halt/insufficient-funds.
+- HTTP deny matrix: public status/leaders honest, anon 401, disabled
+  mutations 409, advanced order on disabled market 409, CS redacted
+  read + mutation denies, ops/sec/listing permission split, halt/resume.
+- TypeScript SDK `tsc --noEmit` pass; frontend `npm run build` passes.
+- Built API smoke: readyz strategies=disabled matching/withdrawals
+  disabled trade_ready=false; public status/leaders honest; anon
+  subscriptions 401. Backup dry-run script runs (no DB touched).
+- Screenshots via vanilla Chrome Headless Shell outside repo in
+  `~/workspace/your_files/velix-phase8/` (trader/strategy/spot/admin/
+  admin-strategy/support 1440, trader mobile 390), visually inspected:
+  Strategies tab disabled/empty states, advanced order fields, admin
+  Strategies/MM tab. No fake data.
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG strategy/trading
+  stores compile-reviewed). GitHub CI not run.
+- Authenticated strategy/MM panels verified by API tests, not
+  screenshot (screenshot session unauthenticated).
+- Gaps: copy loss-limit auto-pause needs a valuation method (recorded,
+  not faked); market halt state is in-memory, so replay during a halt
+  can differ in trigger timing; manipulation surveillance is policy +
+  monitoring, no automated detection claimed; alert definitions not
+  wired to a pager; real backup/restore drill not performed.
+- Email delivery still unavailable. Nothing pushed for Phase 8.
+
+## Next
+Phase 9: DR/security/legal/pilot decision — external gates (independent
+security review, legal/compliance, funded testnet, real restore drill,
+written sign-off) must not be simulated. Push of Phase 8 awaits Lucas
+(`trade.webp` + `ci.yml` remain local-only).

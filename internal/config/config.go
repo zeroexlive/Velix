@@ -52,6 +52,10 @@ type Config struct {
 	// sandbox; Ourbit reference is off unless explicitly enabled.
 	SandboxMarkets  []string
 	OurbitReference bool
+	// Phase 8: copy/DCA/MM strategy workstreams, disabled unless
+	// explicitly enabled in sandbox. Enabling strategies never enables
+	// markets/deposits/withdrawals.
+	StrategiesEnabled bool
 }
 
 func truthy(v string) bool {
@@ -240,6 +244,12 @@ func Load(getenv func(string) string) (Config, error) {
 			}
 			cfg.SandboxMarkets = append(cfg.SandboxMarkets, sym)
 		}
+	}
+	if truthy(getenv("VELIX_STRATEGIES")) {
+		if cfg.Env != EnvSandbox {
+			return Config{}, errors.New("config: VELIX_STRATEGIES refused outside sandbox")
+		}
+		cfg.StrategiesEnabled = true
 	}
 	if truthy(getenv("VELIX_OURBIT_REFERENCE")) {
 		cfg.OurbitReference = true

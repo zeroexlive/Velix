@@ -4,6 +4,7 @@ import { api, ApiFailure } from './api'
 import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
 import TicketsPanel from './TicketsPanel.vue'
+import StrategyPanel from './StrategyPanel.vue'
 
 // Phase 6 trader shell: navigation across implemented surfaces, wired to
 // real private APIs. Honest empty/disabled states only — no fake
@@ -13,7 +14,7 @@ const props = defineProps<{ t: Record<string, string> }>()
 
 type Tab =
   | 'dashboard' | 'spot' | 'balances' | 'deposits' | 'withdrawals'
-  | 'orders' | 'reports' | 'security' | 'apiKeys' | 'notifications' | 'tickets' | 'settings'
+  | 'orders' | 'strategies' | 'reports' | 'security' | 'apiKeys' | 'notifications' | 'tickets' | 'settings'
 const tab = ref<Tab>('dashboard')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'dashboard', key: 'dashboard' },
@@ -22,6 +23,7 @@ const tabs: { id: Tab; key: string }[] = [
   { id: 'deposits', key: 'deposits' },
   { id: 'withdrawals', key: 'withdraw' },
   { id: 'orders', key: 'ordersHistory' },
+  { id: 'strategies', key: 'strategies' },
   { id: 'reports', key: 'reports' },
   { id: 'security', key: 'securityCenter' },
   { id: 'apiKeys', key: 'apiKeys' },
@@ -223,7 +225,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
 
     <p v-if="error" class="mt-3 text-sm text-red-700" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm">{{ notice }}</p>
-    <p v-if="!authed && tab !== 'spot'" class="mt-4 text-sm text-subdued">
+    <p v-if="!authed && tab !== 'spot' && tab !== 'strategies'" class="mt-4 text-sm text-subdued">
       {{ props.t.signInRequired }}
     </p>
 
@@ -232,6 +234,9 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
     </div>
     <div v-else-if="tab === 'withdrawals'" class="mt-4">
       <WithdrawalPanel :t="props.t" />
+    </div>
+    <div v-else-if="tab === 'strategies'" class="mt-4">
+      <StrategyPanel :t="props.t" />
     </div>
     <div v-else-if="tab === 'tickets'" class="mt-4">
       <TicketsPanel :t="props.t" />

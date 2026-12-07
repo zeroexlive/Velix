@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 7)
-  version: 0.8.0
+  title: Velix API (Phase 8)
+  version: 0.9.0
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -12,7 +12,9 @@ info:
     notifications/reports/security, scoped API keys (read/trade, never
     withdraw; Phase 7 admin/CS surfaces, support tickets with internal
     notes never customer-visible, announcements; CS denied financial
-    mutations); readiness trade_ready=false). Errors use
+    mutations; Phase 8 advanced orders triggered by local last trade
+    only, MM controls, gated copy/DCA disabled by default, SDK/ops
+    status); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -117,12 +119,12 @@ paths:
   /api/v1/public/markets/{symbol}/stream:
     get: { summary: SSE depth snapshot + updates (after_seq gap recovery, once=1 polling), responses: { '200': { description: text/event-stream } } }
   /api/v1/orders:
-    post: { summary: Place own order (verified customer, CSRF, rate limited, client_order_id idempotent), responses: { '201': { description: Order }, '200': { description: Replayed order }, '403': { description: Unverified/forbidden }, '409': { description: Market disabled/halted or idempotency clash }, '422': { description: Insufficient funds } } }
+    post: { summary: Place own order incl advanced trigger_price/trailing_bps/oco_group/display_quantity/expires_at (local last-trade triggers only), responses: { '201': { description: Order }, '200': { description: Replayed order }, '403': { description: Unverified/forbidden }, '409': { description: Market disabled/halted or idempotency clash }, '422': { description: Insufficient funds } } }
     get: { summary: List own orders (?symbol=), responses: { '200': { description: Orders } } }
   /api/v1/orders/{id}:
     get: { summary: Own order detail, responses: { '200': { description: Order }, '404': { description: Not found } } }
   /api/v1/orders/{id}/cancel:
-    post: { summary: Cancel own resting order, responses: { '200': { description: Order }, '409': { description: Not resting } } }
+    post: { summary: Cancel own resting or pending-trigger order, responses: { '200': { description: Order }, '409': { description: Not resting } } }
   /api/v1/orders/{id}/replace:
     post: { summary: Replace = cancel + new order (priority resets), responses: { '201': { description: New order } } }
   /api/v1/trades:
@@ -296,3 +298,68 @@ paths:
     get: { summary: Redacted customer overview (read-only), responses: { '200': { description: Customer } } }
   /staff/v1/cs/orders/{id}:
     get: { summary: Redacted order investigation, responses: { '200': { description: Order } } }
+  /api/v1/public/status:
+    get: { summary: Public component status (honest disabled defaults), responses: { '200': { description: Status } } }
+  /api/v1/public/copy/leaders:
+    get: { summary: Approved copy leaders, actual local fills only, performance unavailable, responses: { '200': { description: Leaders } } }
+  /api/v1/strategies/status:
+    get: { summary: Own strategy gate status and halts, responses: { '200': { description: Status } } }
+  /api/v1/copy/leader-applications:
+    post: { summary: Apply as copy leader (409 when strategies disabled), responses: { '201': { description: Leader }, '409': { description: Disabled } } }
+  /api/v1/copy/leader-profile:
+    get: { summary: Own leader profile and actual-fill stats, responses: { '200': { description: Leader } } }
+  /api/v1/copy/earnings:
+    get: { summary: Leader earnings (zero, no profit share), responses: { '200': { description: Earnings } } }
+  /api/v1/copy/subscriptions:
+    get: { summary: Own copy subscriptions, responses: { '200': { description: Subscriptions } } }
+    post: { summary: Subscribe with isolated allocation and caps (session only), responses: { '201': { description: Subscription }, '409': { description: Disabled or halted } } }
+  /api/v1/copy/subscriptions/{id}/pause:
+    post: { summary: Pause copy subscription, responses: { '200': { description: Subscription } } }
+  /api/v1/copy/subscriptions/{id}/resume:
+    post: { summary: Resume copy subscription, responses: { '200': { description: Subscription } } }
+  /api/v1/copy/subscriptions/{id}/stop:
+    post: { summary: Stop copy subscription and return balances, responses: { '200': { description: Subscription } } }
+  /api/v1/copy/executions:
+    get: { summary: Own copy executions and durable skip reasons, responses: { '200': { description: Executions } } }
+  /api/v1/dca/preview:
+    post: { summary: Preview next DCA UTC slots, responses: { '200': { description: Preview } } }
+  /api/v1/dca/plans:
+    get: { summary: Own DCA plans, responses: { '200': { description: Plans } } }
+    post: { summary: Create DCA plan with total-cap allocation (session only), responses: { '201': { description: Plan }, '409': { description: Disabled or halted } } }
+  /api/v1/dca/plans/{id}/pause:
+    post: { summary: Pause DCA plan, responses: { '200': { description: Plan } } }
+  /api/v1/dca/plans/{id}/resume:
+    post: { summary: Resume DCA plan, responses: { '200': { description: Plan } } }
+  /api/v1/dca/plans/{id}/stop:
+    post: { summary: Stop DCA plan and return balances, responses: { '200': { description: Plan } } }
+  /api/v1/dca/runs:
+    get: { summary: Own DCA runs and skip reasons, responses: { '200': { description: Runs } } }
+  /api/v1/market-maker/programme:
+    get: { summary: Own MM programme and quote-obligation report, responses: { '200': { description: Programme } } }
+  /api/v1/market-maker/programme/kill-switch:
+    post: { summary: MM kill switch cancel-all, responses: { '200': { description: Programme } } }
+  /staff/v1/admin/strategies/overview:
+    get: { summary: Strategy/MM aggregate overview (strategy.manage), responses: { '200': { description: Overview } } }
+  /staff/v1/admin/copy/leaders:
+    get: { summary: Copy leaders incl pending (strategy.manage), responses: { '200': { description: Leaders } } }
+  /staff/v1/admin/copy/leaders/{id}/review:
+    post: { summary: Approve/reject leader, SoD, step-up, responses: { '200': { description: Leader } } }
+  /staff/v1/admin/copy/subscriptions:
+    get: { summary: All copy subscriptions (strategy.manage), responses: { '200': { description: Subscriptions } } }
+  /staff/v1/admin/dca/plans:
+    get: { summary: All DCA plans (strategy.manage), responses: { '200': { description: Plans } } }
+  /staff/v1/admin/dca/runs:
+    get: { summary: All DCA runs (strategy.manage), responses: { '200': { description: Runs } } }
+  /staff/v1/admin/market-maker/programmes:
+    get: { summary: MM programmes and quote reports (marketmaker.manage), responses: { '200': { description: Programmes } } }
+    post: { summary: Upsert versioned MM programme, step-up, responses: { '200': { description: Programme } } }
+  /staff/v1/admin/market-maker/programmes/{id}/kill-switch:
+    post: { summary: Admin MM kill switch, step-up, responses: { '200': { description: Programme } } }
+  /staff/v1/admin/strategies/halt:
+    post: { summary: Halt copy/DCA dispatch (strategy.halt, step-up), responses: { '200': { description: Halt } } }
+  /staff/v1/admin/strategies/resume:
+    post: { summary: Resume strategy dispatch (strategy.halt, step-up), responses: { '200': { description: Halt } } }
+  /staff/v1/admin/strategies/process:
+    post: { summary: Process copy signals and due DCA slots (sandbox), responses: { '200': { description: Counts } } }
+  /staff/v1/cs/strategies/{uid}:
+    get: { summary: CS redacted strategy counts only, no mutations, responses: { '200': { description: Redacted summary } } }

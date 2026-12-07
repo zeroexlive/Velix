@@ -67,6 +67,16 @@ func (st *engineState) resting(side Side) []*Order {
 			}
 			return out[i].PriceTicks < out[j].PriceTicks
 		}
+		pi, pj := out[i].PrioritySeq, out[j].PrioritySeq
+		if pi == 0 {
+			pi = out[i].Seq
+		}
+		if pj == 0 {
+			pj = out[j].Seq
+		}
+		if pi != pj {
+			return pi < pj
+		}
 		return out[i].Seq < out[j].Seq
 	})
 	return out
@@ -77,6 +87,15 @@ func crosses(taker *Order, makerPrice int64) bool {
 		return makerPrice <= taker.PriceTicks
 	}
 	return makerPrice >= taker.PriceTicks
+}
+
+// displayLots is the quantity a resting order exposes/matches before an
+// iceberg refresh (full remaining for ordinary orders).
+func displayLots(o *Order) int64 {
+	if o.DisplayLots > 0 && o.DisplayRemaining < o.RemainingLots() {
+		return o.DisplayRemaining
+	}
+	return o.RemainingLots()
 }
 
 // fill is one planned execution plus its ledger settlement legs.
@@ -104,7 +123,7 @@ func simulateEligible(m Market, st *engineState, taker *Order) (lots int64, spen
 		if maker.OwnerUID == taker.OwnerUID {
 			break // STP: cancel incoming at own order
 		}
-		avail := maker.RemainingLots()
+		avail := displayLots(maker)
 		if taker.Type == Market_ && taker.Side == Buy {
 			perLot := m.Notional(1, maker.PriceTicks)
 			affordable := remainingBudget.Big()
@@ -141,6 +160,12 @@ func applyPlace(m Market, st *engineState, taker *Order, now time.Time) []fill {
 	st.Orders[taker.ID] = taker
 	st.OrderIDs = append(st.OrderIDs, taker.ID)
 	st.ClientIndex[taker.OwnerUID+"|"+taker.ClientOrderID] = taker.ID
+	return matchOrder(m, st, taker, now)
+}
+
+// matchOrder matches an order already present in state (also used when a
+// conditional order triggers). Deterministic in state + taker + now.
+func matchOrder(m Market, st *engineState, taker *Order, now time.Time) []fill {
 
 	opposite := Sell
 	if taker.Side == Sell {
@@ -164,7 +189,7 @@ func applyPlace(m Market, st *engineState, taker *Order, now time.Time) []fill {
 			stp = true // self-trade prevention: cancel incoming remainder
 			break
 		}
-		qty := maker.RemainingLots()
+		qty := displayLots(maker)
 		if taker.QtyLots > 0 && taker.RemainingLots() < qty {
 			qty = taker.RemainingLots()
 		}
@@ -187,10 +212,22 @@ func applyPlace(m Market, st *engineState, taker *Order, now time.Time) []fill {
 		baseAmt := m.BaseAmount(qty)
 		quoteAmt := m.Notional(qty, price)
 		buyer, seller := taker, maker
-		buyerBps, sellerBps := m.TakerFeeBps, m.MakerFeeBps
+		buyerBps, sellerBps := taker.TakerFeeBps, maker.MakerFeeBps
+		if !taker.FeeSnapshot {
+			buyerBps = m.TakerFeeBps
+		}
+		if !maker.FeeSnapshot {
+			sellerBps = m.MakerFeeBps
+		}
 		if taker.Side == Sell {
 			buyer, seller = maker, taker
-			buyerBps, sellerBps = m.MakerFeeBps, m.TakerFeeBps
+			buyerBps, sellerBps = maker.MakerFeeBps, taker.TakerFeeBps
+			if !maker.FeeSnapshot {
+				buyerBps = m.MakerFeeBps
+			}
+			if !taker.FeeSnapshot {
+				sellerBps = m.TakerFeeBps
+			}
 		}
 		buyerFee := feeFloor(baseAmt, buyerBps)
 		sellerFee := feeFloor(quoteAmt, sellerBps)
@@ -216,6 +253,18 @@ func applyPlace(m Market, st *engineState, taker *Order, now time.Time) []fill {
 		}
 		buyer.HoldRemaining = buyer.HoldRemaining.Sub(buyerHoldDebit)
 		seller.HoldRemaining = seller.HoldRemaining.Sub(baseAmt)
+		if maker.DisplayLots > 0 {
+			maker.DisplayRemaining -= qty
+			if maker.DisplayRemaining <= 0 && maker.RemainingLots() > 0 {
+				// Iceberg refresh: new displayed slice, priority resets
+				// behind orders already queued at this price.
+				maker.DisplayRemaining = maker.DisplayLots
+				if maker.DisplayRemaining > maker.RemainingLots() {
+					maker.DisplayRemaining = maker.RemainingLots()
+				}
+				maker.PrioritySeq = taker.Seq
+			}
+		}
 		if maker.RemainingLots() <= 0 {
 			maker.Status = OrderFilled
 		} else {
@@ -255,6 +304,19 @@ func applyPlace(m Market, st *engineState, taker *Order, now time.Time) []fill {
 	st.Events = append(st.Events, Event{Symbol: m.Symbol, Seq: taker.Seq,
 		Type: "depth", Payload: "{}", CreatedAt: now})
 	return fills
+}
+
+// applyCancelAny cancels a resting or pending-trigger order.
+func applyCancelAny(st *engineState, orderID string, seq int64, now time.Time) (*Order, bool) {
+	o, ok := st.Orders[orderID]
+	if !ok || (!o.Status.Resting() && o.Status != OrderPendingTrigger) {
+		return o, false
+	}
+	o.Status = OrderCanceled
+	o.UpdatedAt = now
+	st.Events = append(st.Events, Event{Symbol: st.Symbol, Seq: seq,
+		Type: "depth", Payload: "{}", CreatedAt: now})
+	return o, true
 }
 
 // applyCancel cancels a resting order; returns false if not resting.
