@@ -67,19 +67,102 @@ repo). No pack preview `.webp` was used as an app screenshot.
 - **9-locale E2E / native-speaker review:** not run; seeded FAQ is
   English-only with fallback flagged.
 
-## CI (new in this commit)
+## CI (new in this commit — NOT live)
 
 `.github/workflows/ci.yml` runs on push/PR to `main`: Go job
 (`gofmt`, `go vet`, migrations applied twice, `go test ./...` against
 a postgres:17 service with `VELIX_TEST_DATABASE_URL`, `govulncheck`),
 web job (`npm ci`, `npm run build`), and an OpenAPI parse job.
 
-**Warning, carried from AGENTS.md:** the repo has long recorded that
-the GitHub App workflow permission "may block pushing" workflow files.
-This file is committed on branch `v11-verification`; after merge,
-confirm a run appears in the Actions tab before claiming CI is live.
-If the push is refused for workflow permission, keep the file in the
-branch and record the refusal here instead of claiming CI works.
+**Recorded refusal (V12, 2026-12-08):** pushing
+`.github/workflows/ci.yml` was refused by the GitHub App with
+`403 Resource not accessible by integration` (`failed to create
+tree: POST https://api.github.com/repos/zeroexlive/Velix/git/trees`).
+The file is **not in `main`** — only the other 5 files of the V11
+commit merged (remote `aac7509`, PR #2, main `7ee7af1`). The file
+exists only on the local branch `v11-verification` (commit
+`57041a3`, which now diverges from merged main — do not base work
+on it). **CI is not live.** Do not claim it is until the workflow
+file is pushed by a route the GitHub App permits and a run appears
+in the Actions tab.
+
+## V12 — PostgreSQL verification (2026-12-08, branch `v12-closeout`)
+
+First time the PostgreSQL integration tests have run anywhere
+except the (never-run) CI design: locally, on PostgreSQL **16.16**
+(Ubuntu `postgresql` package, `apt-get install postgresql`,
+cluster 16/main started with `pg_ctlcluster 16 main start`).
+The repo targets PostgreSQL 17 in Compose/CI; no PostgreSQL 17
+package was available from apt here, so the version differs — the
+two defects below are schema/code mismatches, not version
+behaviour, but a PostgreSQL 17 run is still unproven locally.
+
+Setup (exact): database `velix_test` owned by role `velix`
+(password `velix_test`, sandbox-only, local cell only),
+`VELIX_TEST_DATABASE_URL='postgres://velix:velix_test@127.0.0.1:5432/velix_test?sslmode=disable'`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go tests, no PG | `go test ./...` | pass, 23 packages, 144 `func Test…` (PG tests skip) |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=… go test -count=1 ./...` | **143 pass, 1 FAIL** — `TestPostgresWithdrawalRoundTrip`, see below |
+| PG tests run | `go test -count=1 -v -run TestPostgres ./internal/...` | 5 run: account PASS, auth PASS, ledger conservation PASS, trading PASS, withdrawals FAIL |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Migrations, 2nd run | `go run ./cmd/migrate` (after full apply) | `no pending migrations`, exit 0 |
+
+### Defect 1 — fresh-database migrations fail at 0016 (found V12)
+
+`go run ./cmd/migrate` on a fresh database stops at
+`0016_email_outbox.sql: ERROR: relation "email_outbox" already
+exists (SQLSTATE 42P07)`. Root cause: `migrations/0002_auth.sql`
+already creates `email_outbox` with the Phase 1 schema (uuid id,
+realm, subject_uid, purpose, status
+unavailable/queued/sent/failed), and `0016_email_outbox.sql`
+creates the same table again with the incompatible email-tranche
+schema (text id, kind, idempotency_key, payload_enc, …), with no
+`IF NOT EXISTS`, rename, or drop. The two Go stores disagree too:
+`internal/auth/postgres.go:387` inserts the Phase 1 columns,
+`internal/email/store.go` the tranche columns — only one schema
+can be live at a time. **Not fixed in V12** (task: do not change
+any migration or schema). Workaround used in the test database
+only, not in the repo: after the failed run, `DROP TABLE
+email_outbox` (the v1 table), re-run migrate — 0016–0020 then
+applied, 20/20 recorded in `schema_migrations`. Any fresh CI run
+would hit the same failure unless the migration is fixed first.
+
+### Defect 2 — withdrawals PostgreSQL read fails (found V12)
+
+`TestPostgresWithdrawalRoundTrip` fails deterministically
+(re-run twice, same result):
+`round trip {…} number of field descriptions must equal number
+of destinations, got 29 and 23`. Root cause:
+`internal/withdrawals/postgres.go` — `wdCols` selects 29 columns
+but `scanWithdrawal` scans only 23 destinations; the 6 fee
+columns added by migration 0015 (`fee_policy_id`,
+`fee_policy_version`, `estimated_fee_atomic`,
+`actual_fee_atomic`, `fee_variance_atomic`, `fee_recon_status`)
+are selected but never read. Any PostgreSQL read of a withdrawal
+(`WithdrawalByID`, `WithdrawalByIdempotencyKey`,
+`WithdrawalByCustodyID`, list) fails the same way. The in-memory
+store is unaffected, which is why this was never caught: the PG
+tests had never run. **Not fixed in V12** (close-out scope);
+recorded here as the next fix.
+
+### Screenshots — V12 (no regression)
+
+Re-captured from the running app on this branch (same method as
+V10, vanilla Chrome Headless Shell 161 in `/tmp/chs/`, Go API on
+127.0.0.1:8080 + Vite dev on 127.0.0.1:5173), saved outside the
+repo in `~/workspace/your_files/velix-v12-screenshots/`. No UI
+code changed in V11 or V12, and the V12 shots show the same
+sections/content as the V10 shots — same hero, same markets tabs
+with all values "—", same FAQ and network-status panels — verified
+by eye. They are not pixel-identical files: the crop offsets cut
+from the tall full-page captures differ from V10's, and rendering
+varies run to run. See `velix-v12-home.png`,
+`velix-v12-markets.png`, `velix-v12-faq.png`,
+`velix-v12-network-status.png` (all 1440×900).
 
 ## Brand art — decision recorded
 

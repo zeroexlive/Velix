@@ -1,0 +1,297 @@
+# Velix roadmap
+
+Velix is an independent crypto-to-crypto spot exchange, currently in
+sandbox and testnet only. This roadmap consolidates the phase plan
+previously spread across `README.md`, `AGENTS.md`, and `docs/` into a
+single place. It records what has been built, what remains, and what
+must happen before any pilot or production launch.
+
+There is no Phase 10 defined yet. Forward work is gated on external
+evidence, not on a dated feature schedule, so this document gives
+order and exit criteria rather than calendar dates.
+
+## Status at a glance
+
+| Item | Status |
+| --- | --- |
+| Current phase | Phase 9 complete, plus post-Phase 9 tranches, V10 public site, V11 verification |
+| Latest commit reviewed | `7ee7af1` — 7 Dec 2026 (merge PR #2, V11 verification) |
+| Environment | Sandbox / testnet only |
+| Production | Not production-ready |
+| Pilot decision | NO-GO |
+| `trade_ready` | `false` |
+| Launch gates | 8 of 8 BLOCKED |
+| Markets | ETH/USDT and SOL/USDT, disabled by default |
+| Deposits, withdrawals, copy / DCA | Disabled by default |
+| CI | **Not live** — `.github/workflows/ci.yml` was refused on push (GitHub App 403, see below) and is not in `main` |
+| PostgreSQL | Integration tests run locally for the first time on PostgreSQL 16 (V12): 4 of 5 pass, 1 fails — see below |
+
+Markets, deposits, withdrawals, and copy / DCA stay disabled until
+the launch gates below clear. `VELIX_ENV=production` is refused in
+the current codebase.
+
+## Principles
+
+- **Fail closed.** Default-deny role-based access control (RBAC),
+  maker-checker controls for sensitive operations, and
+  disabled-by-default money movement. If evidence is missing, the
+  feature stays off.
+- **Ledger is authoritative.** An exact, append-only ledger is the
+  source of truth for funds. Redis and NATS are never authoritative
+  for funds or orders.
+- **Exactly once for money paths.** Deposit credit, withdrawals,
+  and webhook handling are designed for exactly-once processing,
+  with a reversal and deficit path for custody events.
+- **No real funds before review.** No mainnet signing, no real
+  custody, and no public launch before independent security and
+  legal review with written sign-off.
+- **Evidence over claims.** A phase is not done because code exists.
+  Tests, reconciliation evidence, and external reports are the exit
+  criteria for the remaining work.
+
+## Completed
+
+### Phase 0 and 1 — Foundation and identity
+
+Foundation, identity and RBAC, customer and staff authentication as
+separate realms, fail-closed configuration, PostgreSQL with
+migrations, and the Docker sandbox. The API binds to
+`127.0.0.1:8080` in Compose.
+
+### Phase 2 — Ledger
+
+Exact ledger: append-only journals, holds, maker-checker
+adjustments, and outbox / inbox patterns for reliable delivery.
+
+### Phase 3 — Custody adapter and deposits
+
+Custodium adapter and deposit flow, exactly-once credit, webhook
+inbox, and the reversal / deficit path. Deposits are disabled by
+default. Custody in the current codebase is a contract double /
+sandbox adapter, not a live Custodium integration.
+
+### Phase 4 — Spot matching engine
+
+Spot matching engine for ETH/USDT and SOL/USDT, with a
+deterministic price-time order book and atomic settlement. Trading
+is disabled by default.
+
+### Phase 5 — Withdrawals, treasury, and reconciliation
+
+Withdrawals with maker-checker controls, treasury sweeps, and
+three-way reconciliation. Withdrawals are disabled by default.
+
+### Phase 6 — Trader surface
+
+Trader surface, private API, WebSocket, reports, and notifications.
+
+### Phase 7 — Admin and support surfaces
+
+Admin and customer-support surfaces, tickets, announcements, and
+audit search, with separate staff access from the customer realm.
+
+### Phase 8 — Advanced orders and SDKs
+
+Advanced orders, market-maker controls, gated copy trading and
+dollar-cost averaging (DCA), and Go and TypeScript SDKs. Copy and
+DCA are disabled by default.
+
+### Phase 9 — Launch readiness package
+
+Launch-gate registry, disaster recovery material, security and
+legal package, and the pilot decision. The decision recorded at the
+end of Phase 9 is NO-GO.
+
+### After Phase 9
+
+Coverage tranche 1, GUI parity work, backend gap closure, and
+observability, including session device tracking, monitoring
+series, and deposit detail. GUI parity is claimed at 122 of 131
+route concepts covered. See Remaining product gaps below for the
+balance.
+
+### V10 — Public site (merged PR #1, main `feb4eb1`)
+
+Homepage sections, grouped nav/footer registry, seeded FAQ (7
+Q&As), markets Hot / New / Gainers / Losers / Volume tabs,
+per-page public actions, and the public read/submit APIs, in all 9
+locales (English complete; other locales fall back to English,
+flagged unreviewed). See `docs/public-site-v10.md`.
+
+### V11 — Verification (merged PR #2, main `7ee7af1`)
+
+Stale "not pushed" headers fixed, `docs/verification.md` added,
+`govulncheck` run for the first time ("No vulnerabilities found"),
+brand-art decision documented (8 `.webp` files not tracked — no
+licence covers them — so a fresh clone cannot build the frontend
+until they are copied from the agent pack). The CI workflow file
+was **not** merged: pushing `.github/workflows/ci.yml` was refused
+by the GitHub App with 403 "Resource not accessible by
+integration", so only the other 5 files merged. CI is not live.
+
+### V12 — Close-out + PostgreSQL verification (this branch)
+
+This `ROADMAP.md` added to the repo root; the CI refusal recorded
+in `docs/verification.md` itself (previously only in the commit
+message); PostgreSQL integration tests run locally for the first
+time. See `docs/verification.md` for the exact results — including
+two PostgreSQL defects found by actually running the tests, which
+are recorded there as the next fix, not fixed here.
+
+## Remaining product gaps
+
+Route coverage as recorded in the repository's own coverage docs.
+This is a small remainder, and most pending items depend on an
+external provider rather than on missing application code.
+
+| Surface | Implemented | Partial | Pending | Total |
+| --- | ---: | ---: | ---: --- | ---: |
+| Trader | 36 | 1 | 3 | 40 |
+| Admin | 32 | 2 | 1 | 35 |
+| Customer support | 16 | 0 | 0 | 16 |
+| All routes in registry | — | — | — | 131 |
+
+The route registry lists 131 routes in total: 40 public, 40
+trader, 35 admin, and 16 customer support.
+
+Pending and partial items called out in the repo include:
+
+- Reserve evidence from Custodium
+- Verification / Know Your Customer (KYC) flow — provider and
+  approach undecided
+- Gas balance visibility
+
+Verification gaps found in V12 (see `docs/verification.md` for
+exact commands and outcomes):
+
+- **Fresh-database migrations fail at 0016.** Migration
+  `0002_auth.sql` creates `email_outbox` with the Phase 1 schema,
+  and `0016_email_outbox.sql` creates the same table again with
+  the incompatible email-tranche schema, with no `IF NOT EXISTS`,
+  rename, or drop. A fresh `go run ./cmd/migrate` stops at 0016.
+  The two Go stores also disagree: `internal/auth` inserts the
+  Phase 1 columns, `internal/email` the tranche columns.
+- **Withdrawals PostgreSQL read fails.** `TestPostgresWithdrawalRoundTrip`
+  fails: `wdCols` in `internal/withdrawals/postgres.go` selects 29
+  columns but `scanWithdrawal` scans only 23 — the 6 fee columns
+  added by migration 0015 are never read. Any PostgreSQL read of a
+  withdrawal fails the same way.
+- **CI is not live.** The workflow file exists only on the local
+  `v11-verification` branch; it was refused on push (403).
+- **PostgreSQL version note.** Local verification ran on
+  PostgreSQL 16 (Ubuntu package); the repo targets PostgreSQL 17
+  in Compose/CI. The two defects above are version-independent
+  (schema/code mismatches), but a PostgreSQL 17 run is still
+  unproven locally.
+
+Frontend coverage is thinner than backend coverage: the web app
+has no frontend test files, only typecheck and build scripts.
+Backend tests total 144 Go test functions; with live PostgreSQL
+(V12) 143 pass and 1 fails (withdrawals, above).
+
+Internationalisation ships 9 locales — en, fa, zh-CN, ar, tr, ru,
+de, vi, ja — with 444 keys each. The strings are noted in the
+repo as unreviewed and should be reviewed before any public pilot.
+
+## Launch gates — the critical path
+
+All eight gates in `docs/phase9-launch-gates.md` are BLOCKED, with
+no external evidence attached. No pilot, and no change to
+`trade_ready`, until every gate has evidence and a named approver.
+
+| # | Gate | Status | Evidence needed to clear |
+| --- | --- | --- | --- |
+| 1 | Security review | BLOCKED | Independent review report and remediation sign-off |
+| 2 | Penetration test | BLOCKED | External pentest report, findings remediated or accepted in writing |
+| 3 | Custody reconciliation evidence | BLOCKED | Live Custodium reconciliation evidence, not the sandbox adapter |
+| 4 | Legal and compliance approval | BLOCKED | Approved legal package, operating entity and jurisdiction chosen |
+| 5 | Funded testnet qualification | BLOCKED | Funded testnet run with deposits, trading, and withdrawals exercised end to end |
+| 6 | Disaster recovery drill | BLOCKED | DR drill executed on real infrastructure, with results recorded |
+| 7 | Key ceremony and operations readiness | BLOCKED | Documented key ceremony and on-call / operations runbooks proven in a drill |
+| 8 | Written launch sign-off | BLOCKED | Written sign-off covering gates 1–7 |
+
+Legal drafts in the repo are currently unapproved. KYC /
+anti-money laundering (AML) is undecided, and no operating entity
+or jurisdiction has been chosen. Those decisions are
+prerequisites for gate 4 and for selecting a KYC provider for the
+remaining product gaps.
+
+## Path to pilot
+
+Work in this order. Each step unblocks the next, and none of them
+is a new feature phase.
+
+1. **Decide the operating basis.** Choose the operating entity and
+   jurisdiction, decide the KYC / AML approach and provider, and
+   get the legal drafts reviewed and approved. This unblocks gate
+   4 and the verification gap above.
+2. **Stand up real verification.** Fix the two PostgreSQL defects
+   found in V12 (migration 0002/0016 `email_outbox` conflict and
+   the withdrawals scan mismatch), get the CI workflow file pushed
+   by a route the GitHub App permits and confirm a run in the
+   Actions tab, and re-run the PostgreSQL integration tests
+   (preferably on PostgreSQL 17). `govulncheck` is clean (V11).
+   The current record is local verification on PostgreSQL 16
+   with 143/144 tests passing.
+3. **Qualify custody on testnet.** Replace the contract double
+   with a live Custodium sandbox / testnet integration, fund it,
+   and produce reconciliation evidence for gate 3 and a funded
+   qualification run for gate 5.
+4. **Commission independent assurance.** Book and complete the
+   security review (gate 1) and penetration test (gate 2),
+   remediate findings, and record accepted risk in writing where
+   remediation is deferred.
+5. **Prove operations.** Run the disaster recovery drill on real
+   infrastructure (gate 6), complete the key ceremony, and
+   exercise operations runbooks (gate 7).
+6. **Decide the pilot in writing.** Re-score all eight gates
+   against attached evidence. Only then consider changing the
+   pilot decision from NO-GO and setting `trade_ready` for a
+   limited, invite-only pilot with markets and money movement
+   enabled for that pilot scope only.
+
+A pilot is not a production launch. Pilot scope, limits, eligible
+users, and rollback criteria should be written down as part of
+gate 8.
+
+## Beyond pilot
+
+No Phase 10 is defined in the repository, and none is committed
+to here. The following are considerations for after a successful
+pilot, not commitments, and each needs its own design, review,
+and gate assessment before work starts:
+
+- Additional trading pairs beyond ETH/USDT and SOL/USDT
+- Live Custodium production integration and mainnet signing, with
+  its own key ceremony and reconciliation requirements
+- Production infrastructure, monitoring, and support operations
+  at scale
+- Reviewed translations for the 9 shipped locales
+- A LICENSE file and public contribution and security policies —
+  the repo currently has no license, `CONTRIBUTING`,
+  `CODE_OF_CONDUCT`, or `SECURITY` file, so rights to use or fork
+  the code are unstated until that is resolved
+
+## Non-goals for now
+
+- No mainnet trading or real-funds custody
+- No public launch, listing, or marketing of a live exchange
+- No new product surfaces beyond the trader, admin, and support
+  realms already built
+- No enabling of markets, deposits, withdrawals, or copy / DCA by
+  default
+
+## How this roadmap is updated
+
+Update this file in the same change that changes the facts: a
+phase completing, a coverage count moving, or a launch gate
+changing status. A gate moves out of BLOCKED only when its
+evidence is linked from `docs/phase9-launch-gates.md`, not on the
+basis of code merged alone. If a future phase is defined, add it
+here as Phase 10 with its exit criteria before work on it starts.
+
+---
+
+*Repository: https://github.com/zeroexlive/Velix — status in this
+document reflects main `7ee7af1` (merge PR #2, V11 verification),
+plus the V12 close-out work on branch `v12-closeout`, 8 Dec 2026.*
