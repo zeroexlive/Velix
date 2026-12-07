@@ -811,3 +811,19 @@ sign-in states, no preview data imported.
 Failed/unrun: not pixel-exact; spot terminal grid/portfolio donut and
 admin metric cards not reproduced (functional panels, no fake data);
 dark theme not implemented; authenticated panels API-tested only.
+
+## Design fidelity round 2 (local, not pushed)
+Spot terminal grid (trade bar/book/chart/order-entry/markets+trades,
+real local data, labelled Ourbit reference candles fallback, honest
+empty states, responsive collapse), portfolio donut from real balances
+only (USDT valuation via local last trade; unpriced = unavailable;
+zero = empty ring), admin overview metric cards + activity bars from
+real aggregates, dark theme toggle with exact pack dark tokens
+(persisted, RTL-safe), mobile hamburger menu. 12 new i18n keys x9
+locales (237/locale, unreviewed). Verified: go vet, go test ./...,
+frontend build (vue-tsc+Vite), smoke /readyz blocked/no_go/
+trade_ready=false, markets disabled, production refused, screenshots
+desktop spot/dark/fa/mobile+menu/admin-dark + side-by-side vs pack
+previews (outside repo). Unrun: live PG/CI/Custodium/SMTP; populated
+authenticated donut/admin not screenshot-verified. Gates BLOCKED,
+pilot NO-GO. Not pushed.

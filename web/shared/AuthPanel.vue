@@ -183,7 +183,7 @@ onMounted(loadMe)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-white p-6" aria-live="polite">
+  <section class="rounded-[24px] border border-line bg-surface p-6" aria-live="polite">
     <p v-if="view === 'loading'" class="text-subdued">{{ t.loadingAccount }}</p>
 
     <template v-else-if="view === 'account' && account">

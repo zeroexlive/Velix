@@ -132,7 +132,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-white p-5" data-testid="withdrawal-panel">
+  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="withdrawal-panel">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-lg font-bold">{{ props.t.withdrawalsTitle }}</h2>
       <span v-if="!targetEnabled" class="text-sm text-subdued">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 
 // Phase 7 admin console: operations overview, users, markets, audit and
@@ -30,6 +30,34 @@ const strategyOverview = ref<Record<string, unknown> | null>(null)
 const announcements = ref<{ id: string; slug: string; status: string }[]>([])
 const emailHealth = ref<Record<string, unknown> | null>(null)
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
+
+// Metric cards + activity bars (previews/admin-overview.png) from the
+// real overview aggregates only; empty system shows honest zeros.
+interface Overview {
+  users?: { customers?: number; staff?: number }
+  orders_by_status?: Record<string, number>
+  trades?: number
+  deposits_by_status?: Record<string, number>
+  withdrawals_by_status?: Record<string, number>
+  tickets_by_status?: Record<string, number>
+  reconciliation?: { status?: string }
+  markets?: { symbol: string; display: string; status: string }[]
+  components?: Record<string, string>
+}
+const ov = computed(() => overview.value as Overview | null)
+const sum = (m?: Record<string, number>) =>
+  Object.values(m ?? {}).reduce((a, b) => a + b, 0)
+const activityBars = computed(() => {
+  const rows = [
+    { label: props.t.orders, n: sum(ov.value?.orders_by_status) },
+    { label: props.t.recentTrades, n: ov.value?.trades ?? 0 },
+    { label: props.t.deposits, n: sum(ov.value?.deposits_by_status) },
+    { label: props.t.withdrawalsTitle, n: sum(ov.value?.withdrawals_by_status) },
+    { label: props.t.tickets, n: sum(ov.value?.tickets_by_status) },
+  ]
+  const max = Math.max(...rows.map((r) => r.n), 0)
+  return rows.map((r) => ({ ...r, width: max > 0 ? `${Math.round((r.n / max) * 100)}%` : '0%' }))
+})
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
@@ -75,7 +103,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-white p-5" data-testid="admin-panel">
+  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="admin-panel">
     <h2 class="text-lg font-bold">{{ props.t.adminTitle }}</h2>
     <nav class="mt-3 flex flex-wrap gap-2" :aria-label="props.t.adminTitle">
       <button
@@ -94,7 +122,50 @@ onMounted(load)
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
 
     <div v-if="tab === 'overview'" class="mt-4 text-sm">
-      <pre v-if="overview" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(overview, null, 2) }}</pre>
+      <template v-if="ov">
+        <div class="vx-metrics">
+          <div class="vx-metric">
+            <small>{{ props.t.users }}</small>
+            <strong>{{ ov.users?.customers ?? 0 }}</strong>
+            <span class="sub">{{ props.t.users }} · {{ ov.users?.staff ?? 0 }} staff</span>
+          </div>
+          <div class="vx-metric">
+            <small>{{ props.t.orders }}</small>
+            <strong>{{ sum(ov.orders_by_status) }}</strong>
+            <span class="sub">{{ props.t.recentTrades }} · {{ ov.trades ?? 0 }}</span>
+          </div>
+          <div class="vx-metric">
+            <small>{{ props.t.tickets }}</small>
+            <strong>{{ sum(ov.tickets_by_status) }}</strong>
+            <span class="sub">{{ props.t.ticketQueue }}</span>
+          </div>
+          <div class="vx-metric">
+            <small>{{ props.t.reconciliation }}</small>
+            <strong>{{ ov.reconciliation?.status ?? 'unknown' }}</strong>
+            <span class="sub">{{ props.t.custodyHealth }}</span>
+          </div>
+        </div>
+        <div class="vx-term-panel mt-4">
+          <h3>{{ props.t.activityTrend }}</h3>
+          <div class="vx-bars">
+            <div v-for="b in activityBars" :key="b.label" class="vx-bar-row">
+              <span>{{ b.label }}</span>
+              <span class="track"><span class="fill" :style="{ display: 'block', width: b.width }"></span></span>
+              <span class="n">{{ b.n }}</span>
+            </div>
+          </div>
+          <p v-if="activityBars.every((b) => b.n === 0)" class="vx-empty">{{ props.t.noResults }}</p>
+        </div>
+        <div class="vx-term-panel mt-4">
+          <h3>{{ props.t.markets }}</h3>
+          <div v-for="m in ov.markets ?? []" :key="m.symbol" class="vx-allocation-row">
+            <span>{{ m.display }}</span><b>{{ m.status }}</b>
+          </div>
+          <div v-for="(v, k) in ov.components ?? {}" :key="k" class="vx-allocation-row">
+            <span>{{ k }}</span><b>{{ v }}</b>
+          </div>
+        </div>
+      </template>
       <p v-else class="text-subdued">{{ props.t.signInRequired }}</p>
     </div>
 

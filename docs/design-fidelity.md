@@ -33,20 +33,37 @@ not a shipped screen asset (DESIGN-SYSTEM-v7).
 - Auth: matched structure — split card, identity art + caption,
   form column. Deviation: form fields/tabs are the functional
   AuthPanel (more states than preview sign-in).
-- Trader spot/dashboard: tokens/panels/tables/inputs normalized;
-  NOT pixel-matched — functional tabbed panels on one page vs preview
-  terminal grid (book/chart/markets columns) and portfolio donut.
-  No fake prices/balances to fill preview layout.
+- Trader spot (round 2): terminal grid per preview — trade bar
+  (local last/24h change/high/low/volume + labelled Ourbit reference),
+  order book column (real depth, depth shading, cumulative total, mid),
+  chart column (SVG candles from real local klines; labelled Ourbit
+  reference candles only when local empty; honest empty state),
+  order entry below chart (buy/sell toggle, advanced fields kept),
+  markets column (search, real tickers) + recent local trades.
+  Responsive: 2-col <=1023px, 1-col <=760px. No fake prices/balances:
+  disabled market shows dashes/empty states, unlike preview fixtures.
+  Deviation: single buy/sell form vs preview dual panels + % slider;
+  no favorites/depth-toggle; chart has no axes/volume bars.
 - Admin/CS: matched console chrome — rail, top bar, DEMO badge,
   eyebrow + heading. Deviation: rail lists implemented panels only
-  (preview lists all 122 screens); metric cards/charts from preview
-  not reproduced (would need fake data; real aggregates are inside
-  panels after sign-in).
-- Mobile/RTL: hero stacks, nav collapses, fa RTL mirrors (verified
-  screenshot). Deviation: no hamburger menu; links hidden on mobile.
+  (preview lists all 122 screens). Round 2: overview metric cards +
+  activity bars from real aggregates only (customers/orders/tickets/
+  reconciliation; zero/empty honest). Deviation: count bars, not the
+  preview time-series chart; preview numbers are synthetic, not used.
+- Mobile/RTL: hero stacks, fa RTL mirrors (verified screenshot).
+  Round 2: hamburger menu <=760px with nav links; dark theme toggle
+  (exact pack dark tokens, persisted localStorage, ?theme= override,
+  RTL-safe) in trader nav + staff top bar. Portfolio donut (round 2)
+  on dashboard/balances from real balances valued in USDT via local
+  last trade only; unpriced assets listed valuation-unavailable;
+  zero portfolio = empty ring, no fake allocation.
 
 ## Remaining deviations
-Dark theme not implemented (pack has dark tokens; light editorial is
-default). 131 individual screens not pixel-compared; main surfaces
-above only. Authenticated panels verified by API tests, not
-screenshots. New hero strings x9 locales unreviewed.
+131 individual screens not pixel-compared; main surfaces above only.
+Licensed display font still not bundled (system stack). Authenticated
+donut/admin metrics are API-shaped and screenshot session was
+unauthenticated, so those two are not screenshot-verified populated.
+Donut valuation depends on local last trade (no reference valuation).
+Admin activity is aggregate count bars, not a time series. Spot order
+entry is one buy/sell form, not preview dual panels/slider. New
+strings x9 locales unreviewed.

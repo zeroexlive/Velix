@@ -37,6 +37,22 @@ const t = computed<Record<string, string>>(
   () => (messages as Record<string, Record<string, string>>)[localeId.value] ?? messages.en,
 )
 
+// Dark theme: pack editorial dark tokens (style.css html[data-theme]).
+// Default light editorial; ?theme=dark|light overrides, choice persists.
+const storedTheme =
+  new URLSearchParams(location.search).get('theme') ??
+  (typeof localStorage !== 'undefined' ? localStorage.getItem('velix-theme') : null)
+const theme = ref<'light' | 'dark'>(storedTheme === 'dark' ? 'dark' : 'light')
+const menuOpen = ref(new URLSearchParams(location.search).get('menu') === '1')
+watchEffect(() => {
+  document.documentElement.dataset.theme = theme.value
+  try {
+    localStorage.setItem('velix-theme', theme.value)
+  } catch {
+    /* anonymous preference only; failure is non-fatal */
+  }
+})
+
 watchEffect(() => {
   document.documentElement.lang = locale.value.id
   document.documentElement.dir = locale.value.direction
@@ -69,10 +85,29 @@ watchEffect(() => {
             <option v-for="l in LOCALES" :key="l.id" :value="l.id">{{ l.nativeName }}</option>
           </select>
         </label>
+        <button
+          type="button" class="vx-theme-toggle"
+          :aria-label="theme === 'dark' ? t.lightTheme : t.darkTheme"
+          :title="theme === 'dark' ? t.lightTheme : t.darkTheme"
+          @click="theme = theme === 'dark' ? 'light' : 'dark'"
+        >{{ theme === 'dark' ? '☀' : '☾' }}</button>
         <a href="#auth" class="vx-signin text-sm font-semibold">{{ t.signIn }}</a>
         <a href="#auth" class="vx-btn vx-btn-dark">{{ t.signUp }}</a>
+        <button
+          type="button" class="vx-hamburger" :aria-label="t.menu"
+          :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"
+        >☰</button>
       </div>
     </header>
+    <nav v-if="menuOpen" class="vx-mobile-menu" :aria-label="t.menu">
+      <a href="#public" @click="menuOpen = false">{{ t.buyCrypto }}</a>
+      <a href="#public" @click="menuOpen = false">{{ t.markets }}</a>
+      <a href="#trade" @click="menuOpen = false">{{ t.trade }}</a>
+      <a href="#trade" @click="menuOpen = false">{{ t.strategies }}</a>
+      <a href="#public" @click="menuOpen = false">{{ t.events }}</a>
+      <a href="#referral" @click="menuOpen = false">{{ t.referral }}</a>
+      <a href="#auth" @click="menuOpen = false">{{ t.signIn }}</a>
+    </nav>
 
     <main id="top" class="vx-content">
       <section class="vx-hero" :aria-label="t.heroKicker">
@@ -167,6 +202,12 @@ watchEffect(() => {
           {{ props.workspace === 'admin' ? 'Admin / Operations' : 'CS / Workspace' }}
         </span>
         <span class="ms-auto vx-demo-badge">DEMO / NO LIVE FUNDS</span>
+        <button
+          type="button" class="vx-theme-toggle"
+          :aria-label="theme === 'dark' ? t.lightTheme : t.darkTheme"
+          :title="theme === 'dark' ? t.lightTheme : t.darkTheme"
+          @click="theme = theme === 'dark' ? 'light' : 'dark'"
+        >{{ theme === 'dark' ? '☀' : '☾' }}</button>
         <label class="flex items-center gap-2 text-sm">
           <span class="sr-only">{{ t.language }}</span>
           <select v-model="localeId" :aria-label="t.language">

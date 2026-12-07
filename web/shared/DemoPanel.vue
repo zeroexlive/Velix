@@ -100,7 +100,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section id="demo" class="mb-6 rounded-[24px] border-2 border-amber-400 bg-white p-5" aria-label="Demo trading">
+  <section id="demo" class="mb-6 rounded-[24px] border-2 border-amber-400 bg-surface p-5" aria-label="Demo trading">
     <p class="rounded-[12px] bg-amber-100 px-3 py-2 text-sm font-bold text-amber-900" role="alert">
       {{ props.t.demoBanner }}
     </p>

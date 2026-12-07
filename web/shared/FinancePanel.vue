@@ -37,7 +37,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-white p-5" data-testid="finance-panel">
+  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="finance-panel">
     <h2 class="text-lg font-bold">{{ props.t.financeTitle }}</h2>
     <p v-if="error" class="mt-3 text-sm">{{ error }}</p>
     <div class="mt-4 grid gap-4 md:grid-cols-3">

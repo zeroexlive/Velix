@@ -218,7 +218,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="mb-10 rounded-[24px] border border-line bg-white p-5" data-testid="coverage-panel">
+  <section class="mb-10 rounded-[24px] border border-line bg-surface p-5" data-testid="coverage-panel">
     <h2 class="text-lg font-bold">{{ props.t.coverage }}</h2>
     <nav class="mt-3 flex flex-wrap gap-2" :aria-label="props.t.coverage">
       <button

@@ -57,7 +57,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-white p-5" data-testid="strategy-panel">
+  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="strategy-panel">
     <h2 class="text-lg font-bold">{{ props.t.strategies }}</h2>
     <p v-if="!enabled" class="mt-2 text-sm text-subdued">{{ props.t.strategiesDisabled }}</p>
     <p class="mt-2 text-sm">{{ props.t.strategyRisk }}</p>

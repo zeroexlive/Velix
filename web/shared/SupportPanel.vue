@@ -95,7 +95,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="rounded-[24px] border border-line bg-white p-5" data-testid="support-panel">
+  <section class="rounded-[24px] border border-line bg-surface p-5" data-testid="support-panel">
     <h2 class="text-lg font-bold">{{ props.t.support }}</h2>
     <nav class="mt-3 flex flex-wrap gap-2" :aria-label="props.t.support">
       <button

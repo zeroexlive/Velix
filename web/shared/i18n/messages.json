@@ -224,7 +224,19 @@
   "heroSub": "Discover digital assets. Trade on an independent order book. Take control of your portfolio.",
   "exploreMarkets": "Explore markets",
   "sandboxPreview": "Sandbox preview",
-  "createAccount": "Create account"
+  "createAccount": "Create account",
+  "chart": "Chart",
+  "allocation": "Allocation",
+  "darkTheme": "Dark theme",
+  "lightTheme": "Light theme",
+  "menu": "Menu",
+  "change24h": "Local 24h change",
+  "high24h": "Local 24h high",
+  "low24h": "Local 24h low",
+  "volume24h": "Local 24h volume",
+  "total": "Total",
+  "activityTrend": "Activity",
+  "valuationUnavailable": "valuation unavailable (no local price)"
  },
  "fa": {
   "language": "زبان",
@@ -451,7 +463,19 @@
   "heroSub": "دارایی‌های دیجیتال را کشف کنید. در دفتر سفارش مستقل معامله کنید. کنترل پرتفوی خود را در دست بگیرید.",
   "exploreMarkets": "مشاهده بازارها",
   "sandboxPreview": "پیش‌نمایش سندباکس",
-  "createAccount": "ایجاد حساب"
+  "createAccount": "ایجاد حساب",
+  "chart": "نمودار",
+  "allocation": "تخصیص",
+  "darkTheme": "تم تیره",
+  "lightTheme": "تم روشن",
+  "menu": "منو",
+  "change24h": "تغییر ۲۴ ساعته محلی",
+  "high24h": "بیشینه ۲۴ ساعته محلی",
+  "low24h": "کمینه ۲۴ ساعته محلی",
+  "volume24h": "حجم ۲۴ ساعته محلی",
+  "total": "مجموع",
+  "activityTrend": "فعالیت",
+  "valuationUnavailable": "ارزش‌گذاری در دسترس نیست (قیمت محلی نیست)"
  },
  "zh-CN": {
   "language": "语言",
@@ -678,7 +702,19 @@
   "heroSub": "发现数字资产。在独立订单簿上交易。掌控您的投资组合。",
   "exploreMarkets": "探索市场",
   "sandboxPreview": "沙盒预览",
-  "createAccount": "创建账户"
+  "createAccount": "创建账户",
+  "chart": "图表",
+  "allocation": "配置",
+  "darkTheme": "深色主题",
+  "lightTheme": "浅色主题",
+  "menu": "菜单",
+  "change24h": "本地24小时变化",
+  "high24h": "本地24小时最高",
+  "low24h": "本地24小时最低",
+  "volume24h": "本地24小时成交量",
+  "total": "总计",
+  "activityTrend": "活动",
+  "valuationUnavailable": "估值不可用（无本地价格）"
  },
  "ar": {
   "language": "اللغة",
@@ -905,7 +941,19 @@
   "heroSub": "اكتشف الأصول الرقمية. تداول في دفتر أوامر مستقل. تحكم في محفظتك.",
   "exploreMarkets": "استكشف الأسواق",
   "sandboxPreview": "معاينة تجريبية",
-  "createAccount": "إنشاء حساب"
+  "createAccount": "إنشاء حساب",
+  "chart": "الرسم البياني",
+  "allocation": "التخصيص",
+  "darkTheme": "السمة الداكنة",
+  "lightTheme": "السمة الفاتحة",
+  "menu": "القائمة",
+  "change24h": "تغير 24 ساعة المحلي",
+  "high24h": "أعلى 24 ساعة المحلي",
+  "low24h": "أدنى 24 ساعة المحلي",
+  "volume24h": "حجم 24 ساعة المحلي",
+  "total": "المجموع",
+  "activityTrend": "النشاط",
+  "valuationUnavailable": "التقييم غير متاح (لا سعر محلي)"
  },
  "tr": {
   "language": "Dil",
@@ -1132,7 +1180,19 @@
   "heroSub": "Dijital varlıkları keşfedin. Bağımsız emir defterinde işlem yapın. Portföyünüzü kontrol edin.",
   "exploreMarkets": "Piyasaları keşfet",
   "sandboxPreview": "Sandbox önizleme",
-  "createAccount": "Hesap oluştur"
+  "createAccount": "Hesap oluştur",
+  "chart": "Grafik",
+  "allocation": "Dağılım",
+  "darkTheme": "Koyu tema",
+  "lightTheme": "Açık tema",
+  "menu": "Menü",
+  "change24h": "Yerel 24s değişim",
+  "high24h": "Yerel 24s en yüksek",
+  "low24h": "Yerel 24s en düşük",
+  "volume24h": "Yerel 24s hacim",
+  "total": "Toplam",
+  "activityTrend": "Aktivite",
+  "valuationUnavailable": "değerleme yok (yerel fiyat yok)"
  },
  "ru": {
   "language": "Язык",
@@ -1359,7 +1419,19 @@
   "heroSub": "Открывайте цифровые активы. Торгуйте в независимом стакане. Управляйте портфелем.",
   "exploreMarkets": "Изучить рынки",
   "sandboxPreview": "Песочница",
-  "createAccount": "Создать аккаунт"
+  "createAccount": "Создать аккаунт",
+  "chart": "График",
+  "allocation": "Распределение",
+  "darkTheme": "Тёмная тема",
+  "lightTheme": "Светлая тема",
+  "menu": "Меню",
+  "change24h": "Локальное изменение 24ч",
+  "high24h": "Локальный максимум 24ч",
+  "low24h": "Локальный минимум 24ч",
+  "volume24h": "Локальный объём 24ч",
+  "total": "Итого",
+  "activityTrend": "Активность",
+  "valuationUnavailable": "оценка недоступна (нет локальной цены)"
  },
  "de": {
   "language": "Sprache",
@@ -1586,7 +1658,19 @@
   "heroSub": "Entdecken Sie digitale Assets. Handeln Sie in einem unabhängigen Orderbuch. Behalten Sie die Kontrolle über Ihr Portfolio.",
   "exploreMarkets": "Märkte erkunden",
   "sandboxPreview": "Sandbox-Vorschau",
-  "createAccount": "Konto erstellen"
+  "createAccount": "Konto erstellen",
+  "chart": "Chart",
+  "allocation": "Allokation",
+  "darkTheme": "Dunkles Design",
+  "lightTheme": "Helles Design",
+  "menu": "Menü",
+  "change24h": "Lokale 24h-Änderung",
+  "high24h": "Lokales 24h-Hoch",
+  "low24h": "Lokales 24h-Tief",
+  "volume24h": "Lokales 24h-Volumen",
+  "total": "Gesamt",
+  "activityTrend": "Aktivität",
+  "valuationUnavailable": "Bewertung nicht verfügbar (kein lokaler Preis)"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1813,7 +1897,19 @@
   "heroSub": "Khám phá tài sản số. Giao dịch trên sổ lệnh độc lập. Kiểm soát danh mục của bạn.",
   "exploreMarkets": "Khám phá thị trường",
   "sandboxPreview": "Bản xem trước sandbox",
-  "createAccount": "Tạo tài khoản"
+  "createAccount": "Tạo tài khoản",
+  "chart": "Biểu đồ",
+  "allocation": "Phân bổ",
+  "darkTheme": "Giao diện tối",
+  "lightTheme": "Giao diện sáng",
+  "menu": "Menu",
+  "change24h": "Thay đổi 24h nội bộ",
+  "high24h": "Cao nhất 24h nội bộ",
+  "low24h": "Thấp nhất 24h nội bộ",
+  "volume24h": "Khối lượng 24h nội bộ",
+  "total": "Tổng",
+  "activityTrend": "Hoạt động",
+  "valuationUnavailable": "không định giá được (không có giá nội bộ)"
  },
  "ja": {
   "language": "言語",
@@ -2040,6 +2136,18 @@
   "heroSub": "デジタル資産を見つけ、独立した注文板で取引し、ポートフォリオを管理しましょう。",
   "exploreMarkets": "マーケットを見る",
   "sandboxPreview": "サンドボックスプレビュー",
-  "createAccount": "アカウント作成"
+  "createAccount": "アカウント作成",
+  "chart": "チャート",
+  "allocation": "配分",
+  "darkTheme": "ダークテーマ",
+  "lightTheme": "ライトテーマ",
+  "menu": "メニュー",
+  "change24h": "ローカル24時間変化",
+  "high24h": "ローカル24時間高値",
+  "low24h": "ローカル24時間安値",
+  "volume24h": "ローカル24時間出来高",
+  "total": "合計",
+  "activityTrend": "アクティビティ",
+  "valuationUnavailable": "評価不可（ローカル価格なし）"
  }
 }

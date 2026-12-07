@@ -147,7 +147,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="mb-6 rounded-[24px] border border-line bg-white p-5" :aria-label="t.publicSite">
+  <section class="mb-6 rounded-[24px] border border-line bg-surface p-5" :aria-label="t.publicSite">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-xl font-bold">{{ t.publicSite }}</h2>
       <span class="rounded-full border border-line px-3 py-1 text-xs text-subdued">
@@ -161,7 +161,7 @@ onMounted(() => {
         :key="s.slug"
         type="button"
         class="rounded-full border px-3 py-1 text-sm"
-        :class="s.slug === slug ? 'border-brand bg-accent font-semibold' : 'border-line bg-white'"
+        :class="s.slug === slug ? 'border-brand bg-accent font-semibold' : 'border-line bg-surface'"
         @click="go(s.slug)"
       >
         {{ t[s.key] ?? s.slug }}{{ s.key === 'legal' ? ` (${s.slug})` : '' }}
@@ -196,7 +196,7 @@ onMounted(() => {
       <template v-if="slug === 'official-verify'">
         <label class="grid gap-1 text-sm">
           {{ t.officialVerify }}
-          <select v-model="channelType" class="rounded-[11px] border border-line bg-white px-2 py-2">
+          <select v-model="channelType" class="rounded-[11px] border border-line bg-surface px-2 py-2">
             <option value="domain">domain</option>
             <option value="email">email</option>
             <option value="social">social</option>

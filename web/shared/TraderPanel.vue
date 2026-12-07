@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
@@ -63,6 +63,44 @@ const pnl = ref<Record<string, unknown>[]>([])
 const pnlMethod = ref('')
 const statement = ref<{ journal_id: string; operation: string; asset_id: string; delta_atomic: string; created_at: string }[]>([])
 
+// Portfolio donut (previews/balances.png): allocation valued in USDT
+// only from real balances + local last trade (USDT = 1). Assets with
+// no local price are listed unvalued, never assigned a fake share;
+// zero/unvalued portfolio renders the empty ring.
+const lastPrices = ref<Record<string, number>>({})
+const DONUT_COLORS = ['#b5fa9e', '#8899ff', '#b89af9', '#f1d08a', '#fa8591', '#7fd4c1']
+function atomicToNumber(atomic: string, decimals: number): number {
+  const neg = atomic.startsWith('-')
+  const digits = (neg ? atomic.slice(1) : atomic).padStart(decimals + 1, '0')
+  const whole = decimals ? digits.slice(0, -decimals) : digits
+  const frac = decimals ? digits.slice(-decimals) : ''
+  const v = Number(frac ? `${whole}.${frac}` : whole)
+  return neg ? -v : v
+}
+const allocation = computed(() => {
+  const rows = balances.value.map((b) => {
+    const amount =
+      atomicToNumber(b.available_atomic, b.decimals) +
+      atomicToNumber(b.hold_atomic, b.decimals)
+    const price = b.asset_id === 'USDT' ? 1 : lastPrices.value[b.asset_id]
+    return { asset: b.asset_id, amount, value: price ? amount * price : null }
+  })
+  const total = rows.reduce((sum, r) => sum + (r.value ?? 0), 0)
+  let acc = 0
+  const segments = rows
+    .filter((r) => r.value !== null && r.value > 0 && total > 0)
+    .map((r, i) => {
+      const pct = ((r.value as number) / total) * 100
+      const seg = { ...r, pct, color: DONUT_COLORS[i % DONUT_COLORS.length], from: acc }
+      acc += pct
+      return seg
+    })
+  const gradient = segments.length
+    ? `conic-gradient(${segments.map((x) => `${x.color} ${x.from}% ${x.from + x.pct}%`).join(', ')})`
+    : ''
+  return { rows, segments, total, gradient }
+})
+
 const keyName = ref('')
 const keyScope = ref('read')
 const newSecret = ref('')
@@ -115,6 +153,17 @@ async function load() {
     pnl.value = p.positions
     pnlMethod.value = p.method
     statement.value = (await api<{ entries: typeof statement.value }>('/api/v1/account/statement?limit=50')).entries
+    for (const m of markets.value) {
+      try {
+        const tk = await api<{ ticker: { last_trade?: string } }>(
+          `/api/v1/public/markets/${m.symbol}/ticker`,
+        )
+        const base = m.symbol.replace(/USDT$/, '')
+        if (tk.ticker.last_trade) lastPrices.value[base] = Number(tk.ticker.last_trade)
+      } catch {
+        /* unvalued asset stays unvalued */
+      }
+    }
   } catch (e) {
     fail(e)
   }
@@ -196,6 +245,7 @@ const requestAddress = () =>
   })
 
 onMounted(() => {
+  if (location.hash === '#trade') tab.value = 'spot'
   void load()
   // After sign-in above, pick up the session without a page reload.
   retry = setInterval(() => { if (!authed.value) void load() }, 5000)
@@ -204,7 +254,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
 </script>
 
 <template>
-  <section class="mb-10 rounded-[24px] border border-line bg-white p-5" :aria-label="props.t.dashboard">
+  <section class="mb-10 rounded-[24px] border border-line bg-surface p-5" :aria-label="props.t.dashboard">
     <div class="flex flex-wrap items-center gap-2" role="tablist">
       <button
         v-for="item in tabs"
@@ -212,7 +262,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         role="tab"
         :aria-selected="tab === item.id"
         class="rounded-full border border-line px-3 py-1 text-sm"
-        :class="tab === item.id ? 'bg-accent font-semibold' : 'bg-white'"
+        :class="tab === item.id ? 'bg-accent font-semibold' : 'bg-surface'"
         @click="tab = item.id"
       >
         {{ props.t[item.key] ?? item.id }}
@@ -249,7 +299,26 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
           <li v-for="m in markets" :key="m.symbol">{{ m.symbol }} — {{ m.status }}</li>
         </ul>
         <p v-if="balances.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
-        <ul v-else>
+        <div class="vx-donut-wrap">
+          <div class="vx-donut" :style="allocation.gradient ? { background: allocation.gradient } : {}">
+            <div><b>{{ allocation.segments.length }}</b><small>{{ props.t.balances }}</small></div>
+          </div>
+          <div class="vx-allocation">
+            <p class="vx-eyebrow">{{ props.t.allocation }}</p>
+            <p v-if="allocation.segments.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
+            <div v-for="seg in allocation.segments" :key="seg.asset" class="vx-allocation-row">
+              <span><i :style="{ background: seg.color }"></i>{{ seg.asset }}</span>
+              <b>{{ seg.pct.toFixed(1) }}%</b>
+            </div>
+            <p
+              v-for="r in allocation.rows.filter((x) => x.value === null && x.amount > 0)"
+              :key="'u' + r.asset" class="text-subdued"
+            >
+              {{ r.asset }} · {{ props.t.valuationUnavailable }}
+            </p>
+          </div>
+        </div>
+        <ul v-if="balances.length > 0">
           <li v-for="b in balances" :key="b.asset_id">
             {{ b.asset_id }}: {{ b.available_atomic }} ({{ props.t.availableBalance }}, atomic)
           </li>
@@ -258,7 +327,26 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
 
       <div v-else-if="tab === 'balances'" class="mt-4 text-sm">
         <p v-if="balances.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
-        <table v-else class="w-full text-start">
+        <div class="vx-donut-wrap">
+          <div class="vx-donut" :style="allocation.gradient ? { background: allocation.gradient } : {}">
+            <div><b>{{ allocation.segments.length }}</b><small>{{ props.t.balances }}</small></div>
+          </div>
+          <div class="vx-allocation">
+            <p class="vx-eyebrow">{{ props.t.allocation }}</p>
+            <p v-if="allocation.segments.length === 0" class="text-subdued">{{ props.t.noBalances }}</p>
+            <div v-for="seg in allocation.segments" :key="seg.asset" class="vx-allocation-row">
+              <span><i :style="{ background: seg.color }"></i>{{ seg.asset }}</span>
+              <b>{{ seg.pct.toFixed(1) }}%</b>
+            </div>
+            <p
+              v-for="r in allocation.rows.filter((x) => x.value === null && x.amount > 0)"
+              :key="'u' + r.asset" class="text-subdued"
+            >
+              {{ r.asset }} · {{ props.t.valuationUnavailable }}
+            </p>
+          </div>
+        </div>
+        <table v-if="balances.length > 0" class="w-full text-start">
           <thead><tr><th class="text-start">{{ props.t.balances }}</th><th class="text-start">available_atomic</th><th class="text-start">hold_atomic</th></tr></thead>
           <tbody>
             <tr v-for="b in balances" :key="b.asset_id">

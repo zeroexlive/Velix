@@ -136,7 +136,7 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="mb-10 rounded-[24px] border border-line bg-white p-5" data-testid="referral-panel">
+  <section class="mb-10 rounded-[24px] border border-line bg-surface p-5" data-testid="referral-panel">
     <h2 class="text-lg font-bold">
       {{ props.workspace === 'admin' ? props.t.growth : props.t.referral }}
     </h2>
