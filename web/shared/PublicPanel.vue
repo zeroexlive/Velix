@@ -29,6 +29,7 @@ const sections: { slug: string; key: string; path?: string }[] = [
   { slug: 'about', key: 'about', path: '/api/v1/public/pages/about' },
   { slug: 'trust-center', key: 'trustCenter', path: '/api/v1/public/pages/trust-center' },
   { slug: 'reserves', key: 'reserves', path: '/api/v1/public/pages/reserves' },
+  { slug: 'reserve-inclusion', key: 'reserveInclusion', path: '/api/v1/public/pages/reserve-inclusion' },
   { slug: 'referral', key: 'referral', path: '/api/v1/public/pages/referral' },
   { slug: 'affiliate', key: 'affiliate', path: '/api/v1/public/pages/affiliate' },
   { slug: 'events', key: 'events', path: '/api/v1/public/events' },
@@ -104,12 +105,15 @@ const visibleRows = computed(() =>
 )
 // Banner per preview: about/help-public use identity art, fees trade art.
 const bannerArt = computed(() =>
-  slug.value === 'fees' ? tradeArt
-    : slug.value === 'reserves' ? securityArt
-    : slug.value === 'events' ? walletArt
+  slug.value === 'fees' || slug.value === 'strategy-risk' ? tradeArt
+    : ['reserves', 'reserve-inclusion', 'status', 'trust-center'].includes(slug.value) ? securityArt
+    : slug.value === 'events' || slug.value === 'referral' ? walletArt
     : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca', 'announcements', 'affiliate',
-      'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify', 'developer', 'event-detail', 'faq', 'feedback', 'help', 'help-article'].includes(slug.value) ? identityArt : '',
+      'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify', 'developer', 'event-detail', 'faq', 'feedback', 'help', 'help-article',
+      'network-status', 'support-inquiry'].includes(slug.value) ? identityArt : '',
 )
+const components = computed(() =>
+  Object.entries((data.value?.components as Record<string, string> | undefined) ?? {}))
 
 function pathFor(s: string): string {
   if (s === 'announcements') return `/api/v1/public/announcements?locale=${props.locale}`
@@ -228,6 +232,32 @@ onMounted(() => {
       <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.information }}</span>
       <h3>{{ t[current.key] }} ({{ slug }})</h3>
       <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.draftNotice }}</p>
+    </div>
+    <div v-if="['network-status', 'status', 'reserve-inclusion', 'referral', 'strategy-risk', 'trust-center'].includes(slug)" class="vx-tablecard mt-5">
+      <h3>{{ slug === 'status' ? t.operationalTransparency : t[current.key] }}</h3>
+      <table v-if="slug === 'network-status'">
+        <thead><tr><th>{{ t.asset }}</th><th>{{ t.networkStatus }}</th><th>{{ t.deposit }}</th><th>{{ t.withdraw }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ row.asset_id ?? '—' }}</b></td><td>{{ row.network ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ row.deposit_status ?? 'unknown' }}</span></td>
+            <td><span class="vx-status warn">{{ row.withdrawal_status ?? 'unknown' }}</span></td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="4"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="slug === 'status'">
+        <thead><tr><th>{{ t.subject }}</th><th>{{ t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="[k, v] in components" :key="k"><td>{{ k }}</td>
+            <td><span class="vx-status warn">{{ v }}</span></td></tr>
+          <tr v-if="components.length === 0"><td colspan="2"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+      <template v-else>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.emptyPublished }}</p>
+        <p class="vx-rowcount"><span>0</span><span>1 / 1</span></p>
+      </template>
     </div>
     <div v-if="['developer', 'event-detail'].includes(slug)" class="vx-tablecard mt-5">
       <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.information }}</span>
@@ -365,7 +395,7 @@ onMounted(() => {
         <p v-if="row.body" class="mt-1 text-subdued">{{ row.body }}</p>
       </li>
     </ul>
-    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers', 'terms', 'privacy', 'risk-disclosure', 'developer', 'event-detail'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
+    <p v-else-if="data && !isForm && slug !== 'markets' && !['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers', 'terms', 'privacy', 'risk-disclosure', 'developer', 'event-detail', 'network-status', 'status', 'reserve-inclusion', 'referral', 'strategy-risk', 'trust-center'].includes(slug)" class="mt-4 text-sm text-subdued">{{ t.emptyPublished }}</p>
 
     <div v-if="isForm" class="vx-split2 mt-5">
     <form class="vx-formcard grid gap-3" @submit.prevent="submitForm">

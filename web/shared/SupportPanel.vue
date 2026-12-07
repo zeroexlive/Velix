@@ -366,7 +366,10 @@ onMounted(load)
             <tr v-if="macros.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
+        <p class="vx-rowcount"><span>{{ macros.length }}</span><span>1 / 1</span></p>
       </div>
+      <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+        <p class="text-subdued">{{ props.t.csNotice }}</p></div>
     </div>
   </section>
 </template>

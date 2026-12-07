@@ -8,7 +8,7 @@ import NavIcon from './NavIcon.vue'
 // that need step-up surface the API error instead of faking success.
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'overview' | 'users' | 'markets' | 'staff' | 'strategies' | 'gates' | 'audit' | 'content' | 'email' | 'orders' | 'trades' | 'deposits' | 'assets' | 'adjustments'
+type Tab = 'overview' | 'users' | 'markets' | 'staff' | 'strategies' | 'gates' | 'audit' | 'content' | 'email' | 'orders' | 'trades' | 'deposits' | 'assets' | 'adjustments' | 'roles' | 'marketMaker'
 const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'overview', key: 'operationsOverview' },
@@ -25,6 +25,8 @@ const tabs: { id: Tab; key: string }[] = [
   { id: 'deposits', key: 'depositOperations' },
   { id: 'assets', key: 'assetsNetworks' },
   { id: 'adjustments', key: 'adjustmentRequests' },
+  { id: 'roles', key: 'rolesPermissions' },
+  { id: 'marketMaker', key: 'marketMakerControls' },
 ]
 
 const error = ref('')
@@ -39,6 +41,12 @@ const announcements = ref<{ id: string; slug: string; status: string; titles?: R
 const emailHealth = ref<Record<string, unknown> | null>(null)
 const surveillance = ref<Record<string, Record<string, unknown>[]>>({ orders: [], trades: [], deposits: [], assets: [] })
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
+const roles = ref<{ role: string; realm: string; permissions: string[] }[]>([])
+const mmProgrammes = ref<Record<string, unknown>[]>([])
+const userDetail = ref<Record<string, unknown> | null>(null)
+async function openUser(uid: string) {
+  try { userDetail.value = await api(`/staff/v1/admin/users/${uid}`) } catch (e) { fail(e) }
+}
 
 // Metric cards + activity bars (previews/admin-overview.png) from the
 // real overview aggregates only; empty system shows honest zeros.
@@ -145,6 +153,14 @@ async function load() {
     } catch {
       gates.value = null
     }
+    try {
+      const r = await api<{ roles: typeof roles.value }>('/staff/v1/admin/roles')
+      roles.value = r.roles
+    } catch { roles.value = [] }
+    try {
+      const mm = await api<{ programmes: Record<string, unknown>[] }>('/staff/v1/admin/market-maker/programmes')
+      mmProgrammes.value = mm.programmes ?? []
+    } catch { mmProgrammes.value = [] }
     for (const [tabId, path, key] of [
       ['orders', '/staff/v1/admin/orders', 'orders'],
       ['trades', '/staff/v1/admin/trades', 'trades'],
@@ -255,19 +271,69 @@ onMounted(load)
           <button class="vx-btn vx-btn-accent" @click="load">{{ props.t.search }}</button>
         </div>
         <table>
-          <thead><tr><th>UID</th><th>{{ props.t.email }}</th><th>{{ props.t.verification }}</th><th>{{ props.t.created }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <thead><tr><th>UID</th><th>{{ props.t.email }}</th><th>{{ props.t.verification }}</th><th>{{ props.t.created }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
             <tr v-for="u in customers" :key="u.uid">
               <td class="font-mono">{{ u.uid }}</td><td>{{ maskEmail(u.email) }}</td>
               <td><span :class="u.email_verified ? 'vx-status ok' : 'vx-status warn'">{{ u.email_verified ? props.t.verifyEmail : props.t.unverified }}</span></td>
               <td>{{ String(u.created_at ?? '—').slice(0, 10) }}</td>
               <td><span :class="pill(u.status)">{{ u.status }}</span></td>
+              <td><button type="button" class="vx-pillbtn" @click="openUser(u.uid)">{{ props.t.viewDetail }}</button></td>
             </tr>
-            <tr v-if="customers.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="customers.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ customers.length }}</span><span>1 / 1</span></p>
       </div>
+      <div v-if="userDetail" class="vx-split2">
+        <div class="vx-formcard">
+          <h3>{{ props.t.customerDetail }}</h3>
+          <div class="vx-kv">
+            <div v-for="[k, v] in Object.entries(userDetail)" :key="k">
+              <small>{{ k }}</small><b class="font-mono">{{ typeof v === 'object' ? JSON.stringify(v).slice(0, 120) : String(v) }}</b>
+            </div>
+          </div>
+        </div>
+        <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+          <p class="text-subdued">{{ props.t.restrictedEvidence }} · {{ props.t.foundationNotice }}</p></div>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'roles'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.rolesPermissions }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.category }}</th><th>{{ props.t.scopes }}</th></tr></thead>
+          <tbody>
+            <tr v-for="r in roles" :key="r.role"><td><b>{{ r.role }}</b></td><td>{{ r.realm }}</td>
+              <td>{{ r.permissions.join(', ') || '—' }}</td></tr>
+            <tr v-if="roles.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ roles.length }}</span><span>1 / 1</span></p>
+      </div>
+      <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+        <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
+    </div>
+
+    <div v-else-if="tab === 'marketMaker'" class="mt-4 text-sm">
+      <div class="vx-tablecard">
+        <h3>{{ props.t.marketMakerControls }}</h3>
+        <table>
+          <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(r, i) in mmProgrammes" :key="String(r.id ?? i)">
+              <td class="font-mono">{{ String(r.id ?? '—').slice(0, 12) }}</td>
+              <td>{{ r.symbol ?? r.market ?? '—' }}</td>
+              <td><span class="vx-status warn">{{ r.status ?? r.state ?? props.t.strategiesDisabled }}</span></td>
+            </tr>
+            <tr v-if="mmProgrammes.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ mmProgrammes.length }}</span><span>1 / 1</span></p>
+      </div>
+      <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+        <p class="text-subdued">{{ props.t.strategiesDisabled }} · {{ props.t.gatesBlocked }}</p></div>
     </div>
 
     <div v-else-if="tab === 'markets'" class="mt-4 text-sm">

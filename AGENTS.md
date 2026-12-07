@@ -978,3 +978,40 @@ exit 2, screenshots + side-by-side in
 ~/workspace/your_files/velix-fidelity9/ (staff session
 unauthenticated, honest sign-in/empty). Unrun: live
 PostgreSQL/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Design fidelity batch 7 (local, not pushed)
+26 more previews audited+fixed (128/151): public network-status/
+status/strategy-risk/trust-center/referral/reserve-inclusion/
+support-inquiry banners + directory/information cards (reserve
+evidence unavailable, no inclusion proof), admin roles &
+permissions + market-maker controls tabs and user-detail split,
+coverage incidents/reports/policies/verification-queue/open-orders
+table cards replacing list/JSON, finance sweeps table + treasury
+vaults card, trader open-orders/order-detail/trade-history cards,
+sessions & devices table, ticket-detail conversation/case-info,
+lead apply/dashboard/earnings sections, macros guardrails.
+16 new i18n keys x9 locales (366/locale, unreviewed). Verified:
+go vet, go test ./..., frontend build, smoke, screenshots +
+side-by-side in ~/workspace/your_files/velix-fidelity10/.
+Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO.
+Not pushed.
+
+## Design fidelity batch 8 — final (local, not pushed)
+Last 23 preview files audited+fixed (151/151; 135 unique screens,
+16 duplicate .png/.webp variants verified same screen/dimensions):
+mobile-home (2-col shortcuts + mobile nav overflow fix), mobile-spot,
+spot-dark, verify-email (verification-code/Verify/Resend labels),
+webhooks (inbox table card + filters replacing JSON dump),
+withdrawal-history (asset/network/status filters + view-detail) and
+withdrawal-detail (record-summary/event-timeline split from real
+record only). Deep-link query params ?auth=/?tab=/?coverage= added.
+12 new i18n keys x9 locales (378/locale, unreviewed). Final fidelity
+summary + remaining deviations in docs/design-fidelity.md (licensed
+font, stacked home sequence, API-only actions, atomic amounts,
+unreviewed strings). Verified: go vet, go test ./..., frontend
+build, smoke /readyz blocked/no_go/trade_ready=false + production
+refused exit 2, screenshots + side-by-side (mobile 390 + dark) in
+~/workspace/your_files/velix-fidelity11/. Unrun: live
+PG/CI/Custodium/SMTP; populated tables API-tested, screenshot
+sessions unauthenticated. Gates BLOCKED, pilot NO-GO. Not pushed
+(batch 7 also unpushed).

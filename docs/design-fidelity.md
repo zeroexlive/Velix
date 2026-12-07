@@ -66,14 +66,9 @@ not a shipped screen asset (DESIGN-SYSTEM-v7).
   zero portfolio = empty ring, no fake allocation.
 
 ## Remaining deviations
-131 individual screens not pixel-compared; main surfaces above only.
-Licensed display font still not bundled (system stack). Authenticated
-donut/admin metrics are API-shaped and screenshot session was
-unauthenticated, so those two are not screenshot-verified populated.
-Donut valuation depends on local last trade (no reference valuation).
-Admin series is daily counts (preview granularity unknown/synthetic).
-Spot % slider uses available balance only (holds excluded). New
-strings x9 locales unreviewed.
+Superseded by the final summary at the end of this document (batch 8):
+all 151 preview files audited; licensed font and the other listed
+deviations remain.
 
 ## Per-screen audit batch 1 (12 screens)
 Screenshots + side-by-side vs preview (outside repo):
@@ -314,3 +309,159 @@ unreviewed; fa translated, other locales English pending review).
 - home-full: deviation — hero/shortcuts/auth/public sections exist
   as stacked panels, not the preview's single full-page marketing
   sequence (markets/community/FAQ sections are panels below).
+
+## Per-screen audit batch 7 (26 screens)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity10/` (preview left, ours right;
+staff/trader screenshot sessions unauthenticated, honest sign-in/empty,
+populated tables API-tested). Audited so far: 102 + 26 below = 128 of
+151 previews. Honest empty/disabled/draft states throughout; no
+preview records imported. 16 new i18n keys x9 locales (366/locale,
+unreviewed; fa translated, other locales English pending review).
+
+- incidents: close — incidents & maintenance table card + guardrails
+  from real admin incidents API; create form kept below.
+- lead-apply: close — become-a-lead-trader split form/guardrails in
+  strategy panel; strategies disabled by default, no fake approval.
+- lead-dashboard/lead-earnings: close — activity table cards from
+  real leader-dashboard/earnings APIs; performance unavailable,
+  no profit share, empty/disabled honest.
+- macros: close — reply-templates table + row count + CS guardrails.
+- market-maker: close — new admin market-maker-controls tab, table
+  card + guardrails from real programmes API; disabled honest.
+- network-status: close — identity banner + directory table
+  (asset/network/deposit/withdrawal status); unknown never green.
+- open-orders: close — open-orders table card from real orders
+  (open/partial/pending-trigger only); empty honest.
+- order-detail: close — record-summary split + restricted-evidence
+  card from selected real order; event timeline absent.
+- policies: close — risk & withdrawal policies table card +
+  guardrails from real maker-checker policies API.
+- reconciliation: close — finance reconciliation table (asset/
+  status/severity) already in console pattern; unknown fail-closed,
+  no auto-adjustment, break detail columns absent.
+- referral: close — wallet banner "Invite friends" + information
+  card; commission disabled (rate 0), no promised rewards.
+- reports: close — financial-reports table card + guardrails from
+  real operations report; export actions API-only in GUI.
+- reserve-inclusion: close — security banner + directory card;
+  evidence unavailable, no inclusion proof shown (external gate).
+- roles: close — new admin roles & permissions tab, table from real
+  RBAC catalogue + guardrails; role editing API/step-up only.
+- sessions: close — sessions & devices table card (id/created/
+  status/revoke) from real session API; device/location absent.
+- status: close — security banner + operational-transparency
+  component table from real public status; disabled stays disabled.
+- strategy-risk: close — trade banner + information card; draft
+  risk disclosure, copy/DCA disabled by default.
+- support-inquiry: close — identity banner + enter-details/
+  before-you-submit split form, consent-gated intake.
+- sweeps: close — sweeps & destinations table card in finance
+  panel from real sweep jobs; no destination field shown/accepted.
+- ticket-detail: close — support-conversation card + case-
+  information KV from selected real ticket; internal notes absent.
+- trade-history: close — trade-history table card from real local
+  fills only; empty when no local trades.
+- treasury: close — treasury & vaults KV card + guardrails from
+  real treasury API; balances unknown without Custodium, not faked.
+- trust-center: close — security banner + information card; gates
+  BLOCKED, no audit badge or reserve claim made.
+- user-detail: close — customer-detail split KV + guardrails from
+  real admin user API via users-table view-detail; balances shown
+  as stored atomic values, freeze actions API/step-up only.
+- verification-queue: close — verification-queue table card +
+  guardrails; KYC undecided, records-only, no false approval.
+
+## Per-screen audit batch 8 — final (23 preview files)
+Screenshots + side-by-side vs preview (outside repo):
+`~/workspace/your_files/velix-fidelity11/` (preview left, ours right;
+mobile 390px and dark-theme captures included; staff/trader screenshot
+sessions unauthenticated, honest sign-in/empty/disabled states,
+populated tables API-tested). Audited so far: 128 + 23 below = 151 of
+151 preview files. Honest empty/disabled states throughout; no
+preview balances/prices/records imported. 12 new i18n keys x9 locales
+(378/locale, unreviewed; fa translated, other locales English
+pending native review).
+
+- mobile-home: close — stacked hero (copy then exact trade art),
+  2-column shortcut cards (fixed this batch; was 1-column), hamburger
+  nav; deviation: announcements/markets/trust/community/FAQ/footer
+  sequence is the functional stacked panels below, not the preview's
+  single marketing page (same deviation as home-full), and the
+  locale selector stays in the mobile nav.
+- mobile-spot: close — trade bar, chart, then spot entry in one
+  column (terminal centre column orders first <=1023px), book/markets
+  below; disabled market shows dashes/empty, no preview prices;
+  deviation: dual buy/sell panels stack instead of the preview's
+  Buy/Sell toggle, and advanced fields follow below.
+- spot-dark: close — dark theme with exact pack dark tokens over the
+  same terminal grid (trade bar/book/chart/dual entry/markets/trades);
+  deviation: empty/disabled local data vs preview synthetic book,
+  chart and balances.
+- verify-email: close — identity split, VELIX / ACCOUNT eyebrow,
+  "Verify email", single-use-token subtitle, Verification code
+  label/placeholder, dark Verify pill, outline Resend pill (labels
+  fixed this batch); deviation: email field also shown so Resend
+  works when arriving fresh, and delivery state is honest
+  (unconfigured SMTP = unavailable, never "sent").
+- webhooks: close — webhook inbox & events table card (event ID/
+  type/received/status/action) with event-ID + status filters and
+  view-detail, from real custody-event inbox (table fixed this
+  batch; was a JSON dump); bodies never exposed, altered duplicates
+  quarantined; deviation: no attempts column or retry/quarantine
+  actions in GUI (API/operator only), empty when no events received.
+- withdrawal-detail: close — record-summary + event-timeline split
+  from the selected real withdrawal (destination/memo/gross/fee/net/
+  status/created/updated, Custodium ID/TxID only when present);
+  deviation: timeline shows only real created/updated timestamps,
+  not the preview's illustrative policy/upstream/reconciled events,
+  and cancel/copy-TxID actions are absent (cancel is API-only).
+- withdrawal-history: close — asset/network/status filters + table
+  (ID/asset/network/amount/fee/status/action, view-detail opens the
+  detail split above, row count); amounts are atomic as stored;
+  empty honest, withdrawals disabled by default.
+- duplicate-format variants (16 files): admin-copy, admin-overview,
+  balances, copy-setup, copy-trading, cs-strategy, cs-ticket,
+  dca-create, dca-plans, dca, deposit, home, login, markets,
+  security, spot — each exists as both .png and .webp at identical
+  1440x1000 dimensions; the .webp was audited in rounds 1-3/batches
+  1-7 and the .png is the same screen in the other format, so the
+  earlier per-screen verdict applies unchanged. No separate layout
+  exists to fix.
+
+## Final fidelity summary (151/151 preview files audited)
+All 151 preview files in the pack have now been audited against the
+implementation (135 unique screens; 16 screens present in both .png
+and .webp). Layout/style/tokens and supplied brand art are matched
+per surface as recorded above; preview synthetic data (balances,
+prices, book depth, records, people) was never imported — screens
+show real local data or honest empty/disabled/draft/unavailable
+states instead, which is the single largest visual difference from
+the previews and is intentional.
+
+Remaining deviations (not pixel-exact):
+- Licensed display font not bundled (no licensed font supplied);
+  pack Inter/system stack used.
+- Home/home-full/mobile-home: functional stacked panels, not the
+  preview's single full-page marketing sequence with footer.
+- Authenticated populated panels (donut, admin/CS tables, strategy,
+  referral) are API-shaped and API-tested; screenshot sessions were
+  unauthenticated, so populated states are not screenshot-verified.
+- Several create/review/approve actions remain API-only in the GUI
+  (staff invite/role edit, content publish, withdrawal review,
+  webhook retry/quarantine, escalate/resolve, report export).
+- Missing columns/sources recorded per screen above (e.g. journals
+  debit/credit, SLA median, gas native balances/thresholds, fee
+  version/effective dates, deposit confirmations, sessions
+  device/location, monitoring/cs-overview charts).
+- Amounts/prices in several tables are atomic ticks/lots as stored,
+  not preview-style formatted decimals.
+- Donut valuation uses local last trade only; spot % slider uses
+  available balance only (holds excluded); admin series is daily
+  counts.
+- New strings x9 locales are unreviewed (fa translated; other
+  locales partly English pending native review).
+- Coverage is unchanged by fidelity work: 122/131 route concepts
+  (~93%), 9 partials need Lucas/external decisions; launch gates
+  0/8, pilot NO-GO, markets/deposits/withdrawals/copy/DCA disabled
+  by default, USDT enable-refused, no BTC.

@@ -20,6 +20,7 @@ const plans = ref<Plan[]>([])
 const error = ref('')
 const handle = ref('')
 const notice = ref('')
+const leadRows = ref<Record<string, unknown>[]>([])
 
 async function load() {
   error.value = ''
@@ -30,6 +31,11 @@ async function load() {
   } catch (e) {
     error.value = e instanceof ApiFailure ? e.message : 'unavailable'
   }
+  try {
+    const dash = await api<Record<string, unknown>>('/api/v1/copy/leader-dashboard')
+    const earn = await api<Record<string, unknown>>('/api/v1/copy/earnings').catch(() => null)
+    leadRows.value = [dash, ...(earn ? [earn] : [])].filter(Boolean) as Record<string, unknown>[]
+  } catch { leadRows.value = [] }
   try {
     const s = await api<{ subscriptions: Sub[] }>('/api/v1/copy/subscriptions')
     subs.value = s.subscriptions
@@ -95,6 +101,26 @@ onMounted(load)
           <tr v-if="subs.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
         </tbody>
       </table>
+    </div>
+    <div class="vx-split2">
+      <div class="vx-formcard">
+        <h3>{{ props.t.becomeLeadTrader }}</h3>
+        <p class="text-subdued">{{ props.t.strategyRisk }}</p>
+        <p v-if="!enabled" class="text-subdued">{{ props.t.strategiesDisabled }}</p>
+      </div>
+      <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
+        <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
+    </div>
+    <div v-for="sec in [props.t.leadDashboard, props.t.leadEarnings]" :key="sec" class="vx-tablecard">
+      <h3>{{ sec }}</h3>
+      <table><thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th></tr></thead>
+      <tbody>
+        <tr v-for="(row, i) in leadRows" :key="(sec ?? '') + i">
+          <td>{{ (row.leader as Record<string, unknown> | undefined)?.handle ?? row.note ?? '—' }}</td>
+          <td><span class="vx-status warn">{{ enabled ? props.t.noResults : props.t.strategiesDisabled }}</span></td>
+        </tr>
+        <tr v-if="leadRows.length === 0"><td colspan="2" class="text-subdued">{{ enabled ? props.t.noResults : props.t.strategiesDisabled }}</td></tr>
+      </tbody></table>
     </div>
     <div v-for="sec in [props.t.copyPortfolio, props.t.copySetup, props.t.copyHistory, props.t.leadTraderProfile, props.t.copyDetail]" :key="sec" class="vx-tablecard">
       <h3>{{ sec }}</h3>

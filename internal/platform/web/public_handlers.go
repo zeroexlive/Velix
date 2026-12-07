@@ -202,6 +202,7 @@ func (s *Server) handlePublicPage(w http.ResponseWriter, r *http.Request) {
 		"home":          {"status": "sandbox", "summary": "Independent spot exchange preview. Markets disabled by default; no real funds."},
 		"about":         {"status": "sandbox", "summary": "Velix is an independent crypto-to-crypto spot exchange: own order book and matching, Custodium MPC custody, Ourbit reference price/klines only."},
 		"trust-center":  {"status": "gates_blocked", "summary": "Launch gates are BLOCKED and pilot is NO-GO pending independent security review, pentest, legal approval and written sign-off. No audit badge or reserve claim is made."},
+		"reserve-inclusion": {"status": "evidence_unavailable", "summary": "Reserve inclusion cannot be verified: no custody reserve evidence is published and the custody reconciliation gate is BLOCKED. No inclusion proof is shown."},
 		"reserves":      {"status": "evidence_unavailable", "summary": "No reserve evidence is published; custody reconciliation evidence is an external blocked gate. No 1:1 reserve claim."},
 		"referral":      {"status": "sandbox_default_off", "summary": "Invite with your referral code after sign-in. Commission policy is disabled (rate 0) until approved."},
 		"affiliate":     {"status": "sandbox_default_off", "summary": "Apply for affiliate review after sign-in. No commission is promised; policy defaults disabled."},

@@ -122,12 +122,19 @@ onMounted(load)
         </div>
       </div>
       <div v-if="selected" class="vx-formcard">
-        <h3>{{ selected.subject }}</h3>
+        <h3>{{ props.t.supportConversation }} · {{ selected.subject }}</h3>
         <ul class="space-y-2 text-sm">
           <li v-for="m in messages" :key="m.id"><span class="font-semibold">{{ m.author_role }}</span>: {{ m.body }}</li>
+          <li v-if="messages.length === 0" class="text-subdued">{{ props.t.noResults }}</li>
         </ul>
         <textarea v-model="replyBody" class="mt-3 w-full rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.reply" />
         <button type="button" class="vx-btn mt-2" @click="reply">{{ props.t.reply }}</button>
+        <h3 class="mt-4">{{ props.t.caseInformation }}</h3>
+        <div class="vx-kv">
+          <div><small>ID</small><b class="font-mono">{{ selected.id }}</b></div>
+          <div><small>{{ props.t.priority }}</small><b>{{ selected.priority }}</b></div>
+          <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ selected.status }}</span></b></div>
+        </div>
       </div>
     </div>
   </section>

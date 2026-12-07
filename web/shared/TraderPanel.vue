@@ -57,6 +57,7 @@ const orders = ref<Order[]>([])
 const trades = ref<Trade[]>([])
 const deposits = ref<Deposit[]>([])
 const selectedDeposit = ref<Deposit | null>(null)
+const selectedOrder = ref<Order | null>(null)
 const networks = ref<Network[]>([])
 const depositAddresses = ref<{ network: string; asset_id: string; address?: string; status: string }[]>([])
 const apiKeys = ref<ApiKey[]>([])
@@ -287,6 +288,8 @@ const requestAddress = () =>
 
 onMounted(() => {
   if (location.hash === '#trade') tab.value = 'spot'
+  const wantedTab = new URLSearchParams(location.search).get('tab')
+  if (wantedTab && tabs.some((item) => item.id === wantedTab)) tab.value = wantedTab as Tab
   void load()
   // After sign-in above, pick up the session without a page reload.
   retry = setInterval(() => { if (!authed.value) void load() }, 5000)
@@ -572,7 +575,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <a class="vx-btn" href="/api/v1/account/reports/trades.csv">{{ props.t.downloadCsv }}</a>
           </div>
           <table>
-            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.side ?? 'Side' }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.filled }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.side ?? 'Side' }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.filled }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="o in visibleOrders" :key="o.id">
                 <td class="font-mono">{{ o.id.slice(0, 8) }}</td>
@@ -580,18 +583,55 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
                 <td>{{ o.price_ticks }}</td><td>{{ o.qty_lots }}</td>
                 <td>{{ o.qty_lots ? Math.round((o.filled_lots / o.qty_lots) * 100) : 0 }}%</td>
                 <td><span class="vx-status" :class="o.status === 'filled' ? 'ok' : 'warn'">{{ o.status }}</span></td>
+                <td><button type="button" class="vx-pillbtn" @click="selectedOrder = o">{{ props.t.viewDetail }}</button></td>
               </tr>
-              <tr v-if="visibleOrders.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noOrders }}</td></tr>
+              <tr v-if="visibleOrders.length === 0"><td colspan="8" class="text-subdued">{{ props.t.noOrders }}</td></tr>
             </tbody>
           </table>
         </div>
-        <h3 class="mt-4 font-semibold">{{ props.t.recentTrades }}</h3>
-        <p v-if="trades.length === 0" class="text-subdued">{{ props.t.noLocalTrades }}</p>
-        <ul v-else>
-          <li v-for="tr in trades" :key="tr.id">
-            {{ tr.created_at }} · {{ tr.symbol }} · {{ tr.price_ticks }} ticks · {{ tr.qty_lots }} lots
-          </li>
-        </ul>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.openOrders }}</h3>
+          <table>
+            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <tbody>
+              <tr v-for="o in visibleOrders.filter((x) => ['open', 'partially_filled', 'pending_trigger'].includes(x.status))" :key="'open' + o.id">
+                <td class="font-mono">{{ o.id.slice(0, 8) }}</td><td><b>{{ o.symbol }}</b></td>
+                <td>{{ o.price_ticks }}</td><td>{{ o.qty_lots }}</td>
+                <td><span class="vx-status warn">{{ o.status }}</span></td>
+              </tr>
+              <tr v-if="!visibleOrders.some((x) => ['open', 'partially_filled', 'pending_trigger'].includes(x.status))">
+                <td colspan="5" class="text-subdued">{{ props.t.noOrders }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="selectedOrder" class="vx-split2">
+          <div class="vx-formcard">
+            <h3>{{ props.t.orderDetail }}</h3>
+            <div class="vx-kv">
+              <div><small>ID</small><b class="font-mono">{{ selectedOrder.id }}</b></div>
+              <div><small>{{ props.t.pair }}</small><b>{{ selectedOrder.symbol }} · {{ selectedOrder.side }} {{ selectedOrder.type }}</b></div>
+              <div><small>{{ props.t.price }} / {{ props.t.quantity }}</small><b>{{ selectedOrder.price_ticks }} · {{ selectedOrder.filled_lots }}/{{ selectedOrder.qty_lots }}</b></div>
+              <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ selectedOrder.status }}</span></b></div>
+              <div><small>{{ props.t.created }}</small><b>{{ selectedOrder.created_at.slice(0, 16).replace('T', ' ') }}</b></div>
+            </div>
+          </div>
+          <div class="vx-formcard"><h3>{{ props.t.restrictedEvidence }}</h3>
+            <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
+        </div>
+        <div class="vx-tablecard">
+          <h3>{{ props.t.tradeHistory }}</h3>
+          <table>
+            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.updated }}</th></tr></thead>
+            <tbody>
+              <tr v-for="tr in trades" :key="tr.id">
+                <td class="font-mono">{{ tr.id.slice(0, 8) }}</td><td><b>{{ tr.symbol }}</b></td>
+                <td>{{ tr.price_ticks }}</td><td>{{ tr.qty_lots }}</td>
+                <td>{{ tr.created_at.slice(0, 16).replace('T', ' ') }}</td>
+              </tr>
+              <tr v-if="trades.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noLocalTrades }}</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div v-else-if="tab === 'reports'" class="mt-4 text-sm">

@@ -148,17 +148,21 @@ button { cursor: pointer; }
   .vx-rail nav h5 { display: none; }
 }
 @media (max-width: 760px) {
-  .vx-nav { height: 65px; padding-inline: 12px; gap: 12px; }
-  .vx-logo { font-size: 20px; }
+  .vx-nav { height: 65px; padding-inline: 12px; gap: 8px; }
+  .vx-logo { font-size: 20px; flex: none; }
+  .vx-logo img { height: 24px; }
   .vx-links, .vx-sandbox, .vx-signin { display: none; }
-  .vx-nav-right { gap: 10px; }
-  .vx-nav select { max-width: 110px; }
+  .vx-nav-right { gap: 6px; }
+  .vx-nav select { max-width: 82px; padding: 8px 6px; font-size: 12px; }
+  .vx-nav .vx-btn { padding: 9px 13px; white-space: nowrap; }
   .vx-content { padding: 15px; }
   .vx-hero { border-radius: 20px; }
   .vx-hero-copy { padding: 27px; }
   .vx-hero-copy h1 { font-size: 56px; }
   .vx-hero-art { min-height: 250px; }
-  .vx-shortcuts { grid-template-columns: 1fr; }
+  .vx-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .vx-shortcut { padding: 14px; }
+  .vx-shortcut img { width: 48px; height: 42px; }
   .vx-authart { min-height: 200px; }
   .vx-authart .vx-caption { display: none; }
   .vx-authform { padding: 28px; }

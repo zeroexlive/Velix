@@ -13,6 +13,8 @@ interface ReconRow { asset_id: string; status: string; severity: string }
 const queue = ref<Withdrawal[]>([])
 const recon = ref<ReconRow[]>([])
 const treasuryStatus = ref('')
+const sweeps = ref<Record<string, unknown>[]>([])
+const treasury = ref<Record<string, unknown> | null>(null)
 const error = ref('')
 
 async function load() {
@@ -26,8 +28,13 @@ async function load() {
       '/staff/v1/admin/finance/reconciliation',
     )
     recon.value = r.reconciliation
-    const tr = await api<{ treasury: { status: string } }>('/staff/v1/admin/treasury')
+    const tr = await api<{ treasury: Record<string, unknown> & { status: string } }>('/staff/v1/admin/treasury')
+    treasury.value = tr.treasury
     treasuryStatus.value = tr.treasury.status
+    try {
+      const sw = await api<{ sweeps: Record<string, unknown>[] }>('/staff/v1/admin/treasury/sweeps')
+      sweeps.value = sw.sweeps ?? []
+    } catch { sweeps.value = [] }
   } catch (e) {
     error.value = e instanceof ApiFailure ? e.message : 'unavailable'
   }
@@ -71,9 +78,31 @@ onMounted(load)
         </table>
       </div>
       <div class="vx-formcard">
-        <h3>{{ props.t.treasury }}</h3>
-        <div class="vx-kv"><div><small>{{ props.t.status }}</small><b>{{ treasuryStatus || props.t.noResults }}</b></div></div>
+        <h3>{{ props.t.treasuryVaults }}</h3>
+        <div class="vx-kv">
+          <div><small>{{ props.t.status }}</small><b>{{ treasuryStatus || props.t.noResults }}</b></div>
+          <div v-for="[k, v] in Object.entries(treasury ?? {}).filter(([k]) => k !== 'status')" :key="k">
+            <small>{{ k }}</small><b class="font-mono">{{ typeof v === 'object' ? JSON.stringify(v).slice(0, 100) : String(v) }}</b>
+          </div>
+        </div>
+        <p class="mt-2 text-subdued">{{ props.t.operationalGuardrails }} · {{ props.t.foundationNotice }}</p>
       </div>
+    </div>
+    <div class="vx-tablecard">
+      <h3>{{ props.t.sweepsDestinations }}</h3>
+      <table>
+        <thead><tr><th>ID</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(r, i) in sweeps" :key="String(r.id ?? i)">
+            <td class="font-mono">{{ String(r.id ?? '—').slice(0, 8) }}</td>
+            <td>{{ r.network ?? '—' }}</td><td>{{ r.asset_id ?? '—' }}</td>
+            <td class="font-mono">{{ r.amount_atomic ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ r.status ?? r.state ?? '—' }}</span></td>
+          </tr>
+          <tr v-if="sweeps.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody>
+      </table>
+      <p class="vx-rowcount"><span>{{ sweeps.length }}</span><span>1 / 1</span></p>
     </div>
   </section>
 </template>

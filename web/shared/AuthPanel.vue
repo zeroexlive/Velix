@@ -44,7 +44,9 @@ async function loadMe() {
     view.value = 'account'
     await loadSessions()
   } catch {
-    view.value = 'login'
+    const wanted = new URLSearchParams(location.search).get('auth')
+    view.value = !staff && (wanted === 'verify' || wanted === 'register' || wanted === 'recover' || wanted === 'reset')
+      ? wanted : 'login'
   }
 }
 
@@ -216,17 +218,22 @@ onMounted(loadMe)
           <li v-for="c in recoveryCodes" :key="c">{{ c }}</li>
         </ul>
       </div>
-      <h3 class="mt-6 font-semibold">{{ t.sessions }}</h3>
-      <ul class="mt-2 space-y-2 text-sm">
-        <li v-for="s in sessions" :key="s.id" class="flex flex-wrap items-center gap-2">
-          <span class="font-mono">{{ s.id.slice(0, 8) }}</span>
-          <span class="text-subdued">{{ s.created_at }}</span>
-          <span v-if="s.current" class="rounded-full bg-accent px-2 py-0.5">{{ t.currentSession }}</span>
-          <button v-if="s.active && !s.current" class="underline disabled:opacity-50" :disabled="busy" @click="revoke(s.id)">
-            {{ t.revoke }}
-          </button>
-        </li>
-      </ul>
+      <div class="vx-tablecard mt-6">
+        <h3>{{ t.sessionsDevices }}</h3>
+        <table>
+          <thead><tr><th>ID</th><th>{{ t.created }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
+          <tbody>
+            <tr v-for="s in sessions" :key="s.id">
+              <td class="font-mono">{{ s.id.slice(0, 8) }}</td>
+              <td>{{ String(s.created_at).slice(0, 16).replace('T', ' ') }}</td>
+              <td><span :class="s.current ? 'vx-status ok' : 'vx-status warn'">{{ s.current ? t.currentSession : s.active ? t.sessions : t.revoke }}</span></td>
+              <td><button v-if="s.active && !s.current" type="button" class="vx-pillbtn" :disabled="busy" @click="revoke(s.id)">{{ t.revoke }}</button></td>
+            </tr>
+            <tr v-if="sessions.length === 0"><td colspan="4" class="text-subdued">{{ t.noResults }}</td></tr>
+          </tbody>
+        </table>
+        <p class="vx-rowcount"><span>{{ sessions.length }}</span><span>1 / 1</span></p>
+      </div>
       <div class="mt-4 flex gap-3">
         <button class="rounded-full border border-line px-4 py-2 text-sm disabled:opacity-50" :disabled="busy" @click="revokeOthers">
           {{ t.revokeOthers }}
@@ -242,8 +249,8 @@ onMounted(loadMe)
       <h2>
         {{ staff ? t.staffSignIn : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'recover' ? t.recoverAccount : view === 'reset' ? t.resetPassword : t.signIn }}
       </h2>
-      <p class="text-sm text-subdued">{{ t.foundationNotice }}</p>
-      <label v-if="view === 'login' || view === 'register' || view === 'recover'" class="block text-sm">
+      <p class="text-sm text-subdued">{{ view === 'verify' ? t.verifySingleUse : t.foundationNotice }}</p>
+      <label v-if="view === 'login' || view === 'register' || view === 'recover' || view === 'verify'" class="block text-sm">
         {{ t.email }}
         <input v-model="email" type="email" required autocomplete="email" :placeholder="t.email" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
@@ -267,15 +274,17 @@ onMounted(loadMe)
         <input v-model="mfaCode" autocomplete="one-time-code" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
       <label v-if="view === 'verify' || view === 'reset' || view === 'invite'" class="block text-sm">
-        {{ view === 'invite' ? t.inviteToken : t.verificationToken }}
-        <input v-model="token" required class="mt-1 w-full rounded-[11px] border border-line px-3 py-2 font-mono" />
+        {{ view === 'invite' ? t.inviteToken : view === 'verify' ? t.verificationCode : t.verificationToken }}
+        <input v-model="token" required autocomplete="one-time-code"
+          :placeholder="view === 'verify' ? t.verificationCode : ''"
+          class="mt-1 w-full rounded-[11px] border border-line px-3 py-2 font-mono" />
       </label>
       <label v-if="view === 'reset' || view === 'invite'" class="block text-sm">
         {{ t.newPassword }}
         <input v-model="newPassword" type="password" required minlength="12" autocomplete="new-password" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
       </label>
       <button type="submit" class="rounded-full bg-brand px-5 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy">
-        {{ busy ? t.loading : view === 'register' ? t.signUp : view === 'verify' ? t.verifyEmail : view === 'reset' ? t.resetPassword : view === 'invite' ? t.acceptInvite : t.signIn }}
+        {{ busy ? t.loading : view === 'register' ? t.signUp : view === 'verify' ? t.verifyAction : view === 'reset' ? t.resetPassword : view === 'invite' ? t.acceptInvite : t.signIn }}
       </button>
       <div class="flex flex-wrap gap-3 text-sm">
         <button v-if="!staff && view === 'login'" type="button" class="vx-authalt" @click="view = 'register'">{{ t.signUp }}</button>
@@ -284,7 +293,7 @@ onMounted(loadMe)
         <button v-if="!staff && view === 'login'" type="button" class="underline" @click="view = 'verify'">{{ t.verifyEmail }}</button>
         <button v-if="view === 'login'" type="button" class="vx-authalt" @click="view = 'recover'">{{ t.forgotPassword }}</button>
         <button v-if="staff && view === 'login'" type="button" class="underline" @click="view = 'invite'">{{ t.acceptInvite }}</button>
-        <button v-if="view === 'verify'" type="button" class="underline" :disabled="busy" @click="resend">{{ t.resendVerification }}</button>
+        <button v-if="view === 'verify'" type="button" class="vx-authalt" :disabled="busy" @click="resend">{{ t.resend }}</button>
         <button v-if="view === 'recover'" type="button" class="underline" @click="view = 'reset'">{{ t.resetPassword }}</button>
       </div>
     </form>

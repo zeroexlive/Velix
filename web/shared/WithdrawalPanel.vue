@@ -13,7 +13,10 @@ const props = defineProps<{ t: Record<string, string> }>()
 interface NetworkStatus { network: string; asset_id: string; withdrawal_status: string }
 interface Withdrawal {
   id: string; network: string; asset_id: string; status: string
-  gross_atomic: string; memo?: string; fee_recon_status?: string
+  destination_address?: string; gross_atomic: string; fee_atomic?: string
+  net_atomic?: string; memo?: string; fee_recon_status?: string
+  custody_withdrawal_id?: string; chain_tx_hash?: string
+  created_at?: string; updated_at?: string
 }
 interface Entry {
   id: string; network: string; asset_id: string; address: string
@@ -37,6 +40,17 @@ const validation = ref('')
 const canonical = ref('')
 const estimate = ref<Estimate | null>(null)
 const confirming = ref(false)
+const histAsset = ref('')
+const histNetwork = ref('')
+const histStatus = ref('')
+const detail = ref<Withdrawal | null>(null)
+const histAssets = computed(() => [...new Set(history.value.map((w) => w.asset_id))])
+const histNetworks = computed(() => [...new Set(history.value.map((w) => w.network))])
+const histStatuses = computed(() => [...new Set(history.value.map((w) => w.status))])
+const filteredHistory = computed(() => history.value.filter((w) =>
+  (!histAsset.value || w.asset_id === histAsset.value) &&
+  (!histNetwork.value || w.network === histNetwork.value) &&
+  (!histStatus.value || w.status === histStatus.value)))
 
 const target = computed(() =>
   networks.value.find((n) => `${n.network}:${n.asset_id}` === selected.value))
@@ -217,17 +231,66 @@ onMounted(load)
     </div>
     <div class="vx-tablecard">
       <h3>{{ props.t.withdrawalHistory }}</h3>
+      <div class="vx-filters">
+        <label>{{ props.t.asset }}
+          <select v-model="histAsset">
+            <option value="">{{ props.t.allStatuses }}</option>
+            <option v-for="a in histAssets" :key="a" :value="a">{{ a }}</option>
+          </select>
+        </label>
+        <label>{{ props.t.network }}
+          <select v-model="histNetwork">
+            <option value="">{{ props.t.allStatuses }}</option>
+            <option v-for="n in histNetworks" :key="n" :value="n">{{ n }}</option>
+          </select>
+        </label>
+        <label>{{ props.t.status }}
+          <select v-model="histStatus">
+            <option value="">{{ props.t.allStatuses }}</option>
+            <option v-for="s in histStatuses" :key="s" :value="s">{{ s }}</option>
+          </select>
+        </label>
+        <button type="button" class="vx-pillbtn" @click="load">{{ props.t.filter }}</button>
+      </div>
       <table>
-        <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.memoTag }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <thead><tr><th>ID</th><th>{{ props.t.asset }}</th><th>{{ props.t.network }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.fee }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
         <tbody>
-          <tr v-for="w in history" :key="w.id">
-            <td>{{ w.network }}:{{ w.asset_id }}</td><td>{{ w.gross_atomic }}</td>
-            <td>{{ w.memo ?? '—' }}</td>
+          <tr v-for="w in filteredHistory" :key="w.id">
+            <td class="font-mono">{{ w.id.slice(0, 8) }}</td>
+            <td>{{ w.asset_id }}</td><td>{{ w.network }}</td>
+            <td>{{ w.gross_atomic }}</td><td>{{ w.fee_atomic ?? '—' }}</td>
             <td><span class="vx-status warn">{{ w.status }}{{ w.fee_recon_status ? ` · ${w.fee_recon_status}` : '' }}</span></td>
+            <td><button type="button" class="vx-pillbtn" @click="detail = w">{{ props.t.viewDetail }}</button></td>
           </tr>
-          <tr v-if="history.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noWithdrawals }}</td></tr>
+          <tr v-if="filteredHistory.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noWithdrawals }}</td></tr>
         </tbody>
       </table>
+      <p class="vx-rowcount"><span>{{ filteredHistory.length }}</span><span>1 / 1</span></p>
+    </div>
+    <div v-if="detail" class="vx-split2">
+      <div class="vx-formcard">
+        <h3>{{ props.t.recordSummary }}</h3>
+        <div class="vx-kv">
+          <div><small>ID</small><b class="font-mono">{{ detail.id }}</b></div>
+          <div><small>{{ props.t.asset }} / {{ props.t.network }}</small><b>{{ detail.asset_id }} · {{ detail.network }}</b></div>
+          <div><small>{{ props.t.destinationAddress }}</small><b>{{ detail.destination_address ?? '—' }}</b></div>
+          <div><small>{{ props.t.memoTag }}</small><b>{{ detail.memo ?? '—' }}</b></div>
+          <div><small>{{ props.t.amount }} / {{ props.t.fee }} / {{ props.t.netAmount }}</small>
+            <b>{{ detail.gross_atomic }} / {{ detail.fee_atomic ?? '—' }} / {{ detail.net_atomic ?? '—' }}</b></div>
+          <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ detail.status }}</span></b></div>
+          <div><small>{{ props.t.updated }}</small><b>{{ String(detail.updated_at ?? '—').slice(0, 16).replace('T', ' ') }}</b></div>
+        </div>
+      </div>
+      <div class="vx-formcard">
+        <h3>{{ props.t.eventTimeline }}</h3>
+        <div class="vx-kv">
+          <div><small>{{ props.t.created }}</small><b>{{ String(detail.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</b></div>
+          <div><small>{{ props.t.updated }} · {{ detail.status }}</small><b>{{ String(detail.updated_at ?? '—').slice(0, 16).replace('T', ' ') }}</b></div>
+          <div v-if="detail.custody_withdrawal_id"><small>Custodium</small><b class="font-mono">{{ detail.custody_withdrawal_id }}</b></div>
+          <div v-if="detail.chain_tx_hash"><small>TxID</small><b class="font-mono">{{ detail.chain_tx_hash }}</b></div>
+        </div>
+        <div class="vx-noticebox">{{ props.t.foundationNotice }}</div>
+      </div>
     </div>
   </section>
 </template>

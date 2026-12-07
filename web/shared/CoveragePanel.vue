@@ -44,7 +44,9 @@ const tabsByWorkspace: Record<string, { id: string; key: string }[]> = {
   ],
 }
 const tabs = computed(() => tabsByWorkspace[props.workspace] ?? [])
-const tab = ref(tabs.value[0]?.id ?? 'details')
+const wantedCoverage = new URLSearchParams(location.search).get('coverage')
+const tab = ref(tabs.value.some((item) => item.id === wantedCoverage)
+  ? (wantedCoverage as string) : (tabs.value[0]?.id ?? 'details'))
 const error = ref('')
 const notice = ref('')
 const data = ref<Record<string, unknown> | null>(null)
@@ -60,6 +62,8 @@ const asset = ref('USDT')
 const ticketId = ref('')
 const closureConfirm = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+const webhookQuery = ref('')
+const webhookStatus = ref('')
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
@@ -120,7 +124,7 @@ async function showDetail(path: string) {
 
 const rows = computed<Record<string, unknown>[]>(() => {
   if (!data.value) return []
-  for (const key of ['orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received', 'referrals', 'trading_fees', 'networks']) {
+  for (const key of ['custody_events', 'orders', 'articles', 'incidents', 'blacklist', 'cases', 'journals', 'policies', 'sent', 'received', 'referrals', 'trading_fees', 'networks', 'markets']) {
     const v = data.value[key]
     if (Array.isArray(v)) return v as Record<string, unknown>[]
   }
@@ -133,7 +137,12 @@ const kvRows = computed(() =>
   Object.entries(data.value ?? {}).map(([k, v]) => ({
     k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
   })))
-const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring', 'blacklist', 'custody', 'gas', 'fees']
+const tableTabs = ['knowledge', 'journals', 'sla', 'monitoring', 'blacklist', 'custody', 'gas', 'fees', 'incidents', 'reports', 'policies', 'details', 'webhooks']
+const webhookRows = computed(() => rows.value.filter((row) =>
+  (!webhookQuery.value || String(row.event_id ?? '').includes(webhookQuery.value)) &&
+  (!webhookStatus.value || row.status === webhookStatus.value)))
+const webhookStatuses = computed(() => [...new Set(rows.value.map((row) => String(row.status ?? '')).filter(Boolean))])
+const isTableTab = computed(() => tableTabs.includes(tab.value) || (tab.value === 'verification' && props.workspace === 'admin'))
 function rowLabel(row: Record<string, unknown>): string {
   return String(row.title ?? row.subject ?? row.id ?? row.symbol ?? JSON.stringify(row).slice(0, 80))
 }
@@ -256,8 +265,8 @@ onMounted(load)
     <p v-if="tab === 'verification'" class="mt-3 text-sm text-subdued">{{ props.t.kycUndecided }}</p>
     <p v-if="tab === 'attachments'" class="mt-3 text-sm text-subdued">{{ props.t.malwareScanUnavailable }}</p>
 
-    <div v-if="tableTabs.includes(tab)" class="vx-tablecard mt-4 text-sm">
-      <h3>{{ props.t[tabs.find((x) => x.id === tab)?.key ?? ''] ?? tab }}</h3>
+    <div v-if="isTableTab" class="vx-tablecard mt-4 text-sm">
+      <h3>{{ tab === 'incidents' ? props.t.incidentsMaintenance : tab === 'reports' ? props.t.financialReports : tab === 'policies' ? props.t.riskWithdrawalPolicies : props.t[tabs.find((x) => x.id === tab)?.key ?? ''] ?? tab }}</h3>
       <table v-if="tab === 'knowledge'">
         <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.category }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
@@ -323,21 +332,60 @@ onMounted(load)
           <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
+      <table v-else-if="['incidents', 'reports', 'policies', 'verification', 'details'].includes(tab)">
+        <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
+            <td><button v-if="tab === 'details' && row.id" type="button" class="vx-pillbtn"
+              @click="showDetail(`/api/v1/orders/${row.id}?symbol=${row.symbol ?? ''}`)">{{ row.symbol ?? props.t.viewDetail }}</button>
+              <span v-else>{{ row.title ?? row.subject ?? row.symbol ?? row.kind ?? '—' }}</span></td>
+            <td><span class="vx-status warn">{{ row.status ?? row.state ?? '—' }}</span></td>
+            <td>{{ String(row.updated_at ?? row.created_at ?? '—').slice(0, 10) }}</td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <template v-else-if="tab === 'webhooks'">
+        <div class="vx-filters">
+          <label>{{ props.t.eventId }}<input v-model="webhookQuery" :placeholder="props.t.eventId" /></label>
+          <label>{{ props.t.status }}
+            <select v-model="webhookStatus">
+              <option value="">{{ props.t.allStatuses }}</option>
+              <option v-for="s in webhookStatuses" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </label>
+          <button type="button" class="vx-pillbtn" @click="load">{{ props.t.filter }}</button>
+        </div>
+        <table>
+          <thead><tr><th>{{ props.t.eventId }}</th><th>{{ props.t.eventType }}</th><th>{{ props.t.received }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, i) in webhookRows" :key="String(row.event_id ?? i)">
+              <td class="font-mono">{{ row.event_id ?? '—' }}</td>
+              <td>{{ row.event_type ?? '—' }}</td>
+              <td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+              <td><span :class="row.status === 'processed' ? 'vx-status ok' : 'vx-status warn'">{{ row.status ?? '—' }}</span></td>
+              <td><button type="button" class="vx-pillbtn" @click="detail = row">{{ props.t.viewDetail }}</button></td>
+            </tr>
+            <tr v-if="webhookRows.length === 0"><td colspan="5" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          </tbody>
+        </table>
+      </template>
       <table v-else>
         <tbody>
           <tr v-for="r in kvRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
           <tr v-if="kvRows.length === 0"><td class="text-subdued">{{ props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
-      <p class="vx-rowcount"><span>{{ ['monitoring'].includes(tab) ? kvRows.length : rows.length }}</span><span>1 / 1</span></p>
-      <p v-if="['custody', 'gas', 'fees'].includes(tab)" class="text-subdued" style="margin:0 18px 16px">
+      <p class="vx-rowcount"><span>{{ tab === 'monitoring' ? kvRows.length : tab === 'webhooks' ? webhookRows.length : rows.length }}</span><span>1 / 1</span></p>
+      <p v-if="['custody', 'gas', 'fees', 'incidents', 'reports', 'policies', 'verification', 'webhooks'].includes(tab)" class="text-subdued" style="margin:0 18px 16px">
         {{ props.t.operationalGuardrails }} · {{ data?.gas_station_status ?? data?.health ?? props.t.noResults }}
       </p>
     </div>
 
     <div class="mt-4 grid gap-4 text-sm md:grid-cols-2">
       <div>
-        <ul class="space-y-2">
+        <ul v-if="!isTableTab" class="space-y-2">
           <li v-for="(row, i) in rows" :key="String(row.id ?? i)">
             <button
               v-if="props.workspace === 'trader' && tab === 'details' && row.id"
@@ -349,8 +397,8 @@ onMounted(load)
             <span v-else>{{ rowLabel(row) }} · {{ row.status ?? '' }}</span>
           </li>
         </ul>
-        <p v-if="rows.length === 0 && !data" class="text-subdued">{{ props.t.signInRequired }}</p>
-        <p v-else-if="rows.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+        <p v-if="!isTableTab && rows.length === 0 && !data" class="text-subdued">{{ props.t.signInRequired }}</p>
+        <p v-else-if="!isTableTab && rows.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
 
         <div v-if="props.workspace === 'trader' && tab === 'details'" class="mt-4 flex flex-wrap gap-2">
           <button class="rounded-full border border-line px-3 py-1" @click="showDetail('/api/v1/copy/leader-dashboard')">
@@ -494,8 +542,16 @@ onMounted(load)
         </div>
       </div>
       <div>
-        <pre v-if="detail" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(detail, null, 2) }}</pre>
-        <pre v-else-if="data && !tableTabs.includes(tab)" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data, null, 2) }}</pre>
+        <div v-if="detail" class="vx-formcard">
+          <h3>{{ tab === 'webhooks' ? props.t.webhooks : props.t.orderDetail }}</h3>
+          <div class="vx-kv">
+            <div v-for="[k, v] in Object.entries(detail)" :key="k">
+              <small>{{ k }}</small><b class="font-mono">{{ typeof v === 'object' ? JSON.stringify(v) : String(v) }}</b>
+            </div>
+          </div>
+          <p class="mt-2 text-subdued">{{ props.t.restrictedEvidence }} · {{ props.t.foundationNotice }}</p>
+        </div>
+        <pre v-else-if="data && !isTableTab" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data, null, 2) }}</pre>
       </div>
     </div>
   </section>
