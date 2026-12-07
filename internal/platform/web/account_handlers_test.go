@@ -70,7 +70,12 @@ func TestAccountHTTPFlowAPIKeysAndReports(t *testing.T) {
 	if code, _, _ := anon.do("GET", "/api/v1/account/notifications", nil, false); code != 401 {
 		t.Fatalf("anon notifications %d", code)
 	}
-	alice, aliceUID := registerVerified(t, h, mailer, "alice@example.com")
+	alice, alicePublicUID := registerVerified(t, h, mailer, "alice@example.com")
+	if !identity.ValidPublicUID(alicePublicUID) {
+		t.Fatalf("account uid must be 10-digit, got %q", alicePublicUID)
+	}
+	aliceAcc, _ := srv.auth.Store.AccountByPublicUID(context.Background(), alicePublicUID)
+	aliceUID := aliceAcc.UID
 	bob, _ := registerVerified(t, h, mailer, "bob@example.com")
 
 	// Fund alice (sandbox credit, test only) -> statement + notification.
@@ -190,6 +195,23 @@ func TestAccountHTTPFlowAPIKeysAndReports(t *testing.T) {
 	if code, _, _ := alice.do("PATCH", "/api/v1/account/profile",
 		map[string]any{"locale": "xx"}, true); code != 400 {
 		t.Fatalf("bad locale %d", code)
+	}
+	// Nickname + preset avatar; invalid avatar/nickname refused.
+	code, body, _ = alice.do("PATCH", "/api/v1/account/profile",
+		map[string]any{"nickname": "Lucas Trader", "avatar_id": "avatar-03"}, true)
+	accView := body["account"].(map[string]any)
+	if code != 200 || accView["nickname"] != "Lucas Trader" || accView["avatar_id"] != "avatar-03" {
+		t.Fatalf("profile nickname/avatar %d %v", code, body)
+	}
+	for _, bad := range []map[string]any{
+		{"avatar_id": "custom-upload"},
+		{"avatar_id": "avatar-99"},
+		{"nickname": "Velix Support"},
+		{"nickname": "x"},
+	} {
+		if code, _, _ := alice.do("PATCH", "/api/v1/account/profile", bad, true); code != 400 {
+			t.Fatalf("bad profile %v: %d", bad, code)
+		}
 	}
 }
 

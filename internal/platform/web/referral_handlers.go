@@ -142,15 +142,17 @@ func (s *Server) handleReferralDashboard(w http.ResponseWriter, r *http.Request)
 	active := 0
 	for _, ref := range refs {
 		status := "unknown"
+		masked := "***"
 		if acc, err := s.auth.Store.AccountByUID(ctx, identity.RealmCustomer, ref.RefereeUID); err == nil {
 			status = acc.Status
+			masked = identity.MaskPublicUID(acc.PublicUID)
 		}
 		isActive := status == "active" && traded[ref.RefereeUID]
 		if isActive {
 			active++
 		}
 		referrals = append(referrals, map[string]any{
-			"uid_masked": maskMiddle(ref.RefereeUID),
+			"uid_masked": masked,
 			"joined_at":  ref.CreatedAt,
 			"status":     status,
 			"active":     isActive,
@@ -211,7 +213,11 @@ func (s *Server) handleReferralVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, idFrom(r), http.StatusTooManyRequests, "rate_limited", "too many verify requests")
 		return
 	}
-	attr, isReferral := s.referral.Verify(r.Context(), ac.Account.UID, uid)
+	refereeInternal := ""
+	if acc, err := s.resolveCustomerUID(r.Context(), uid); err == nil {
+		refereeInternal = acc.UID
+	}
+	attr, isReferral := s.referral.Verify(r.Context(), ac.Account.UID, refereeInternal)
 	_ = s.auth.Store.Audit(r.Context(), identity.RealmCustomer, ac.Account.UID,
 		"referral.verify", maskMiddle(uid), idFrom(r))
 	resp := map[string]any{
@@ -299,7 +305,14 @@ func (s *Server) handleAdminGrowthVerify(w http.ResponseWriter, r *http.Request)
 			"referrer_uid and referee_uid query parameters required")
 		return
 	}
-	attr, ok := s.referral.Verify(r.Context(), referrer, referee)
+	referrerInternal, refereeInternal := "", ""
+	if acc, err := s.resolveCustomerUID(r.Context(), referrer); err == nil {
+		referrerInternal = acc.UID
+	}
+	if acc, err := s.resolveCustomerUID(r.Context(), referee); err == nil {
+		refereeInternal = acc.UID
+	}
+	attr, ok := s.referral.Verify(r.Context(), referrerInternal, refereeInternal)
 	_ = s.auth.Store.Audit(r.Context(), identity.RealmStaff, ac.Account.UID,
 		"referral.admin_verify", maskMiddle(referee), idFrom(r))
 	resp := map[string]any{"is_referral": ok, "referee_uid_masked": maskMiddle(referee),
@@ -440,8 +453,13 @@ func (s *Server) handleProposeReferralPayout(w http.ResponseWriter, r *http.Requ
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	referrer, err := s.resolveCustomerUID(r.Context(), req.ReferrerUID)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "referrer not found")
+		return
+	}
 	p, err := s.referral.ProposePayout(r.Context(), authFrom(r).Account.UID,
-		req.ReferrerUID, req.AssetID, req.AmountAtomic)
+		referrer.UID, req.AssetID, req.AmountAtomic)
 	if err != nil {
 		s.referralError(w, r, err)
 		return

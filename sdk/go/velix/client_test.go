@@ -22,7 +22,7 @@ func TestClientContract(t *testing.T) {
 				"components":  map[string]string{"matching": "disabled", "strategies": "disabled"}})
 		case r.URL.Path == "/api/v1/referral/verify":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"is_referral": true, "uid_masked": "vx_abc***wxyz", "status": "referral"})
+				"is_referral": true, "uid_masked": "12***90", "status": "referral"})
 		case r.URL.Path == "/api/v1/orders" && r.Method == http.MethodPost:
 			var body PlaceOrderRequest
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -56,7 +56,7 @@ func TestClientContract(t *testing.T) {
 	if order["order"].(map[string]any)["status"] != "pending_trigger" {
 		t.Fatalf("order %v", order)
 	}
-	verify, err := client.VerifyReferral(context.Background(), "vx_referee1")
+	verify, err := client.VerifyReferral(context.Background(), "1234567890")
 	if err != nil || verify["is_referral"] != true {
 		t.Fatalf("verify referral %v %v", verify, err)
 	}

@@ -21,6 +21,7 @@ import (
 var (
 	ErrInvalidCredentials = errors.New("auth: invalid credentials")
 	ErrEmailTaken         = errors.New("auth: email already registered")
+	ErrUIDTaken           = errors.New("auth: public uid already taken")
 	ErrTokenInvalid       = errors.New("auth: token invalid, expired or already used")
 	ErrMFARequired        = errors.New("auth: mfa code required")
 	ErrMFAInvalid         = errors.New("auth: mfa code invalid")
@@ -33,7 +34,10 @@ var (
 
 type Account struct {
 	ID              string // internal id (uuid in PostgreSQL)
-	UID             string // opaque vx_ principal id
+	UID             string // opaque vx_ internal principal id (ledger/custody key, never customer input)
+	PublicUID       string // customer-facing 10-digit UID (customers only; empty for staff)
+	Nickname        string // optional display-only nickname, non-unique (customers only)
+	AvatarID        string // preset avatar id from PresetAvatars (customers only)
 	Realm           identity.Realm
 	Email           string // normalized lowercase; never used as principal id
 	PasswordHash    string
@@ -47,6 +51,15 @@ type Account struct {
 	EmailVerifiedAt *time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+// DisplayUID is the UID shown to humans: the 10-digit public UID for
+// customers, the internal id for staff.
+func (a Account) DisplayUID() string {
+	if a.Realm == identity.RealmCustomer && a.PublicUID != "" {
+		return a.PublicUID
+	}
+	return a.UID
 }
 
 func (a Account) Principal() identity.Principal {
@@ -118,9 +131,12 @@ type Store interface {
 	CreateAccount(ctx context.Context, a Account) error
 	AccountByEmail(ctx context.Context, realm identity.Realm, email string) (Account, error)
 	AccountByUID(ctx context.Context, realm identity.Realm, uid string) (Account, error)
+	// AccountByPublicUID resolves a customer 10-digit public UID.
+	AccountByPublicUID(ctx context.Context, publicUID string) (Account, error)
 	ListAccounts(ctx context.Context, realm identity.Realm, limit int) ([]Account, error)
 	UpdatePassword(ctx context.Context, realm identity.Realm, uid, hash string) error
 	UpdateLocale(ctx context.Context, realm identity.Realm, uid, locale string) error
+	UpdateProfile(ctx context.Context, uid, nickname, avatarID string) error
 	UpdateStatus(ctx context.Context, realm identity.Realm, uid, status string, verifiedAt *time.Time) error
 	SetTOTPPending(ctx context.Context, realm identity.Realm, uid string, enc []byte) error
 	SetTOTPEnabled(ctx context.Context, realm identity.Realm, uid string, enc []byte, enabled bool) error

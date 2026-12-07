@@ -37,7 +37,8 @@ emails/PII), and commission accrued/paid from real records only.
 
 ## Verify by UID
 
-`GET /api/v1/referral/verify?uid=...` (session or read-scoped API key;
+`GET /api/v1/referral/verify?uid=...` where uid is the customer
+10-digit public UID (session or read-scoped API key;
 trade scope implies read). Returns only `is_referral`, masked UID,
 status, and join date for own referrals. Non-referrals and nonexistent
 UIDs get a uniform response, so it is not an enumeration oracle.

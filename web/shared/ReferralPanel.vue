@@ -200,7 +200,7 @@ onMounted(load)
         <input
           v-model="verifyUid"
           class="rounded-[11px] border border-line px-2 py-1"
-          placeholder="uid"
+          placeholder="10-digit UID" inputmode="numeric" maxlength="10"
           :aria-label="props.t.verifyReferral"
         />
         <button class="rounded-full border border-line px-3 py-1" @click="verify">
@@ -268,7 +268,7 @@ onMounted(load)
         </li>
       </ul>
       <div class="flex flex-wrap gap-2">
-        <input v-model="payoutUid" class="rounded-[11px] border border-line px-2 py-1" placeholder="referrer_uid" />
+        <input v-model="payoutUid" class="rounded-[11px] border border-line px-2 py-1" placeholder="10-digit UID" inputmode="numeric" maxlength="10" />
         <input v-model="payoutAsset" class="rounded-[11px] border border-line px-2 py-1" aria-label="asset" />
         <input
           v-model="payoutAmount"

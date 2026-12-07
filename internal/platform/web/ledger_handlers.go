@@ -105,8 +105,12 @@ func (s *Server) handleProposeAdjustment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ac := authFrom(r)
+	ownerUID := body.OwnerUID
+	if acc, rerr := s.resolveCustomerUID(r.Context(), ownerUID); rerr == nil {
+		ownerUID = acc.UID
+	}
 	adj, replayed, err := s.ledger.ProposeAdjustment(r.Context(), ac.Account.Principal(),
-		body.OwnerUID, body.AssetID, body.Direction, amount, body.Reason, body.IdempotencyKey)
+		ownerUID, body.AssetID, body.Direction, amount, body.Reason, body.IdempotencyKey)
 	if err != nil {
 		s.ledgerError(w, r, err)
 		return

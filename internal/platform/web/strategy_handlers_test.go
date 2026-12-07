@@ -73,7 +73,7 @@ func TestStrategyPhase8DenyMatrix(t *testing.T) {
 
 	cs := enrolStaffMFA(t, h, svc, "cs8@example.com")
 	// CS: redacted read only; every mutation/admin read denies.
-	code, body, _ = cs.do("GET", "/staff/v1/cs/strategies/"+aliceAcc.UID, nil, false)
+	code, body, _ = cs.do("GET", "/staff/v1/cs/strategies/"+aliceAcc.PublicUID, nil, false)
 	if code != 200 || !strings.Contains(body["note"].(string), "redacted") {
 		t.Fatalf("cs read %d %v", code, body)
 	}

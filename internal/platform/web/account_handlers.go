@@ -199,21 +199,52 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	ac := authFrom(r)
 	var body struct {
-		Locale string `json:"locale"`
+		Locale   *string `json:"locale"`
+		Nickname *string `json:"nickname"`
+		AvatarID *string `json:"avatar_id"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	if _, ok := i18n.Lookup(body.Locale); !ok {
-		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown locale")
-		return
-	}
-	if err := s.auth.Store.UpdateLocale(r.Context(), identity.RealmCustomer, ac.Account.UID, body.Locale); err != nil {
-		s.authError(w, r, err)
-		return
-	}
 	acc := ac.Account
-	acc.Locale = body.Locale
+	if body.Locale != nil {
+		if _, ok := i18n.Lookup(*body.Locale); !ok {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown locale")
+			return
+		}
+		if err := s.auth.Store.UpdateLocale(r.Context(), identity.RealmCustomer, ac.Account.UID, *body.Locale); err != nil {
+			s.authError(w, r, err)
+			return
+		}
+		acc.Locale = *body.Locale
+	}
+	if body.Nickname != nil || body.AvatarID != nil {
+		nickname, avatarID := acc.Nickname, acc.AvatarID
+		if body.Nickname != nil {
+			validated, err := auth.ValidateNickname(*body.Nickname)
+			if err != nil {
+				writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", err.Error())
+				return
+			}
+			nickname = validated
+		}
+		if body.AvatarID != nil {
+			if !auth.ValidAvatarID(*body.AvatarID) {
+				writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+					"avatar_id must be one of the pre-provided preset avatars")
+				return
+			}
+			avatarID = *body.AvatarID
+		}
+		if avatarID == "" {
+			avatarID = auth.DefaultAvatarID
+		}
+		if err := s.auth.Store.UpdateProfile(r.Context(), ac.Account.UID, nickname, avatarID); err != nil {
+			s.authError(w, r, err)
+			return
+		}
+		acc.Nickname, acc.AvatarID = nickname, avatarID
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": accountView(acc)})
 }
 

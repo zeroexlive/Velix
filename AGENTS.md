@@ -874,3 +874,26 @@ go test ./..., frontend build, smoke readyz blocked/no_go/
 trade_ready=false + production refused exit 2, authenticated
 screenshots in ~/workspace/your_files/velix-dashboard/.
 Unrun: live PG/CI/Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## 10-digit customer UID (local, not pushed)
+Customer-facing UID is exactly 10 digits (first non-zero, crypto-random,
+collision retry at register; Lucas chose 10-digit over 8-digit). Stored
+as `customer_users.public_uid` (migration 0017: deterministic backfill,
+legacy 8-digit -> '10'||uid, other existing rows sequential from
+1000000001 by signup order; unique + format CHECK). The internal `vx_`
+principal id remains the ledger/custody key (append-only records) and
+is never accepted as customer input: referral verify, internal
+transfers, admin/CS customer lookup resolve only the 10-digit UID.
+Dashboard/admin show it in full to owner/admin; referral/CS displays
+mask it (`12***90`). Gates BLOCKED, pilot NO-GO. Not pushed.
+
+## Nickname + preset avatars (local, not pushed)
+Optional nickname (2-24 runes, letters/digits/space/_/-/. , reserved/
+impersonation + basic profanity guard; display-only and NON-unique by
+decision — never replaces the 10-digit UID for transfers/referral
+verify) and preset avatars only: 8 geometric SVG avatars in brand
+colors (`web/shared/assets/avatars/avatar-01..08.svg`, text), picker
+in dashboard Profile, server allowlist validation, default avatar-01,
+no user upload. Migration 0018, PATCH /api/v1/account/profile,
+4 strings x 9 locales (280/locale, unreviewed). Gates BLOCKED,
+pilot NO-GO. Not pushed.

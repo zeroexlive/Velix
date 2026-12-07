@@ -537,7 +537,12 @@ func (s *Server) handleAdminStrategyProcess(w http.ResponseWriter, r *http.Reque
 // handleCSStrategyRead is redacted: counts/states only, no balances,
 // allocations or subaccount UIDs; CS cannot mutate strategy state.
 func (s *Server) handleCSStrategyRead(w http.ResponseWriter, r *http.Request) {
-	uid := r.PathValue("uid")
+	acc, err := s.resolveCustomerUID(r.Context(), r.PathValue("uid"))
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	uid := acc.UID
 	subs, _ := s.strategy.Subscriptions(r.Context(), uid)
 	plans, _ := s.strategy.DCAPlans(r.Context(), uid)
 	subStates := map[string]int{}
@@ -549,7 +554,7 @@ func (s *Server) handleCSStrategyRead(w http.ResponseWriter, r *http.Request) {
 		planStates[p.State]++
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"uid": uid, "enabled": s.strategy.Enabled,
+		"uid": identity.MaskPublicUID(acc.PublicUID), "enabled": s.strategy.Enabled,
 		"copy_subscriptions_by_state": subStates,
 		"dca_plans_by_state":          planStates,
 		"note":                        "redacted; escalate for any strategy change",

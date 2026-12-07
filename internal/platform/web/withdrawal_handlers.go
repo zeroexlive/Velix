@@ -390,8 +390,13 @@ func (s *Server) handleFreeze(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	acc, err := s.resolveCustomerUID(r.Context(), r.PathValue("uid"))
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
 	if err := s.withdrawals.SetFreeze(r.Context(), authFrom(r).Account.Principal(),
-		r.PathValue("uid"), body.Reason); err != nil {
+		acc.UID, body.Reason); err != nil {
 		s.withdrawalError(w, r, err)
 		return
 	}
@@ -399,8 +404,13 @@ func (s *Server) handleFreeze(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUnfreeze(w http.ResponseWriter, r *http.Request) {
+	acc, err := s.resolveCustomerUID(r.Context(), r.PathValue("uid"))
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
 	if err := s.withdrawals.ClearFreeze(r.Context(), authFrom(r).Account.Principal(),
-		r.PathValue("uid")); err != nil {
+		acc.UID); err != nil {
 		s.withdrawalError(w, r, err)
 		return
 	}
@@ -415,7 +425,7 @@ func (s *Server) handleCSWithdrawal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"withdrawal": map[string]any{
-		"id": wd.ID, "owner_uid": maskMiddle(wd.OwnerUID), "network": wd.Network,
+		"id": wd.ID, "owner_uid": s.maskedCustomerUID(r.Context(), wd.OwnerUID), "network": wd.Network,
 		"asset_id": wd.AssetID, "destination_address": maskMiddle(wd.DestinationAddress),
 		"gross_atomic": wd.GrossAtomic, "fee_atomic": wd.FeeAtomic,
 		"net_atomic": wd.NetAtomic, "status": wd.Status,

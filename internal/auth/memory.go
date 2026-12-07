@@ -49,6 +49,13 @@ func (s *MemoryStore) CreateAccount(_ context.Context, a Account) error {
 	if _, dup := s.byEmail[key(a.Realm, a.Email)]; dup {
 		return ErrEmailTaken
 	}
+	if a.PublicUID != "" {
+		for _, other := range s.accounts {
+			if other.PublicUID == a.PublicUID {
+				return ErrUIDTaken
+			}
+		}
+	}
 	cp := a
 	s.accounts[key(a.Realm, a.UID)] = &cp
 	s.byEmail[key(a.Realm, a.Email)] = key(a.Realm, a.UID)
@@ -68,11 +75,33 @@ func (s *MemoryStore) AccountByEmail(_ context.Context, realm identity.Realm, em
 func (s *MemoryStore) AccountByUID(_ context.Context, realm identity.Realm, uid string) (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if realm == identity.RealmCustomer && identity.ValidPublicUID(uid) {
+		for _, a := range s.accounts {
+			if a.Realm == realm && a.PublicUID == uid {
+				return *a, nil
+			}
+		}
+		return Account{}, ErrNotFound
+	}
 	a, ok := s.accounts[key(realm, uid)]
 	if !ok {
 		return Account{}, ErrNotFound
 	}
 	return *a, nil
+}
+
+func (s *MemoryStore) AccountByPublicUID(_ context.Context, publicUID string) (Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !identity.ValidPublicUID(publicUID) {
+		return Account{}, ErrNotFound
+	}
+	for _, a := range s.accounts {
+		if a.Realm == identity.RealmCustomer && a.PublicUID == publicUID {
+			return *a, nil
+		}
+	}
+	return Account{}, ErrNotFound
 }
 
 func (s *MemoryStore) ListAccounts(_ context.Context, realm identity.Realm, limit int) ([]Account, error) {
@@ -108,6 +137,12 @@ func (s *MemoryStore) mutate(realm identity.Realm, uid string, fn func(*Account)
 
 func (s *MemoryStore) UpdateLocale(_ context.Context, realm identity.Realm, uid, locale string) error {
 	return s.mutate(realm, uid, func(a *Account) { a.Locale = locale })
+}
+func (s *MemoryStore) UpdateProfile(_ context.Context, uid, nickname, avatarID string) error {
+	return s.mutate(identity.RealmCustomer, uid, func(a *Account) {
+		a.Nickname = nickname
+		a.AvatarID = avatarID
+	})
 }
 
 func (s *MemoryStore) UpdatePassword(_ context.Context, realm identity.Realm, uid, hash string) error {

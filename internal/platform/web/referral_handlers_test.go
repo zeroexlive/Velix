@@ -70,7 +70,8 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 		t.Fatalf("dashboard after referral %d %v", code, body)
 	}
 	refs := body["referrals"].([]any)
-	if refs[0].(map[string]any)["uid_masked"] == bobAcc.UID {
+	if refs[0].(map[string]any)["uid_masked"] == bobAcc.PublicUID ||
+		refs[0].(map[string]any)["uid_masked"] != identity.MaskPublicUID(bobAcc.PublicUID) {
 		t.Fatal("referral UID must be masked")
 	}
 	if strings.Contains(body["link_path"].(string), "@") {
@@ -78,19 +79,24 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 	}
 
 	// Verify by UID: own referral true with join date; others uniform.
-	code, body, _ = alice.do("GET", "/api/v1/referral/verify?uid="+bobAcc.UID, nil, false)
+	code, body, _ = alice.do("GET", "/api/v1/referral/verify?uid="+bobAcc.PublicUID, nil, false)
 	if code != 200 || body["is_referral"] != true || body["joined_at"] == nil {
 		t.Fatalf("verify bob %d %v", code, body)
 	}
-	for _, uid := range []string{carolAcc.UID, "vx_doesnotexist", aliceAcc.UID} {
+	for _, uid := range []string{carolAcc.PublicUID, "vx_doesnotexist", aliceAcc.PublicUID} {
 		code, body, _ = alice.do("GET", "/api/v1/referral/verify?uid="+uid, nil, false)
 		if code != 200 || body["is_referral"] != false || body["status"] != "not_referral" ||
 			body["joined_at"] != nil {
 			t.Fatalf("uniform non-referral %s: %d %v", uid, code, body)
 		}
 	}
+	// Internal vx_ id is not accepted as customer UID input.
+	if code, body, _ := alice.do("GET", "/api/v1/referral/verify?uid="+bobAcc.UID, nil, false); code != 200 ||
+		body["is_referral"] != false {
+		t.Fatalf("internal uid verify must be uniform non-referral %d %v", code, body)
+	}
 	// Carol cannot verify Bob as hers.
-	if code, body, _ := carol.do("GET", "/api/v1/referral/verify?uid="+bobAcc.UID, nil, false); code != 200 ||
+	if code, body, _ := carol.do("GET", "/api/v1/referral/verify?uid="+bobAcc.PublicUID, nil, false); code != 200 ||
 		body["is_referral"] != false {
 		t.Fatalf("carol verify bob %d %v", code, body)
 	}
@@ -103,7 +109,7 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 		t.Fatalf("create read key %d %v", code, body)
 	}
 	secret := body["secret"].(string)
-	req := httptest.NewRequest("GET", "/api/v1/referral/verify?uid="+bobAcc.UID, nil)
+	req := httptest.NewRequest("GET", "/api/v1/referral/verify?uid="+bobAcc.PublicUID, nil)
 	req.Header.Set("X-Velix-Api-Key", secret)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -117,14 +123,14 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 	}
 	// Trade scope implies read in the account service, so it can verify;
 	// an invalid key cannot.
-	req = httptest.NewRequest("GET", "/api/v1/referral/verify?uid="+bobAcc.UID, nil)
+	req = httptest.NewRequest("GET", "/api/v1/referral/verify?uid="+bobAcc.PublicUID, nil)
 	req.Header.Set("X-Velix-Api-Key", body["secret"].(string))
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("trade key (read implied) verify %d", rec.Code)
 	}
-	req = httptest.NewRequest("GET", "/api/v1/referral/verify?uid="+bobAcc.UID, nil)
+	req = httptest.NewRequest("GET", "/api/v1/referral/verify?uid="+bobAcc.PublicUID, nil)
 	req.Header.Set("X-Velix-Api-Key", "vxk_invalid")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -148,7 +154,7 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 	}
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/staff/v1/admin/growth"},
-		{"GET", "/staff/v1/admin/growth/verify?referrer_uid=" + aliceAcc.UID + "&referee_uid=" + bobAcc.UID},
+		{"GET", "/staff/v1/admin/growth/verify?referrer_uid=" + aliceAcc.PublicUID + "&referee_uid=" + bobAcc.PublicUID},
 		{"POST", "/staff/v1/admin/growth/policy"},
 		{"POST", "/staff/v1/admin/growth/affiliate/" + appID + "/review"},
 		{"POST", "/staff/v1/admin/growth/accrue"},
@@ -166,7 +172,7 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 		t.Fatalf("admin growth %d %v", code, body)
 	}
 	if code, body, _ := ops.do("GET",
-		"/staff/v1/admin/growth/verify?referrer_uid="+aliceAcc.UID+"&referee_uid="+bobAcc.UID,
+		"/staff/v1/admin/growth/verify?referrer_uid="+aliceAcc.PublicUID+"&referee_uid="+bobAcc.PublicUID,
 		nil, false); code != 200 || body["is_referral"] != true {
 		t.Fatalf("admin verify %d %v", code, body)
 	}
@@ -205,7 +211,7 @@ func TestReferralDashboardVerifyAndDenyMatrix(t *testing.T) {
 	}
 	// Payout above accrued (zero) refused.
 	if code, _, _ := fin.do("POST", "/staff/v1/admin/growth/payouts", map[string]any{
-		"referrer_uid": aliceAcc.UID, "asset_id": "USDT", "amount_atomic": "1"}, true); code != 409 {
+		"referrer_uid": aliceAcc.PublicUID, "asset_id": "USDT", "amount_atomic": "1"}, true); code != 409 {
 		t.Fatalf("payout above accrued want 409 got %d", code)
 	}
 }

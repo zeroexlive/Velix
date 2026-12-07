@@ -275,7 +275,11 @@
   "verifyNow": "Verify Now",
   "unverified": "Unverified",
   "inviteFriends": "Invite friends for more commissions",
-  "userDashboard": "User dashboard"
+  "userDashboard": "User dashboard",
+  "nickname": "Nickname",
+  "chooseAvatar": "Choose avatar",
+  "presetAvatarsOnly": "Pre-provided avatars only — no uploads.",
+  "saveProfile": "Save profile"
  },
  "fa": {
   "language": "زبان",
@@ -553,7 +557,11 @@
   "verifyNow": "اکنون تأیید کنید",
   "unverified": "تأییدنشده",
   "inviteFriends": "دوستان را برای کمیسیون بیشتر دعوت کنید",
-  "userDashboard": "داشبورد کاربر"
+  "userDashboard": "داشبورد کاربر",
+  "nickname": "نام مستعار",
+  "chooseAvatar": "انتخاب آواتار",
+  "presetAvatarsOnly": "فقط آواتارهای از پیش ارائه‌شده — بدون بارگذاری.",
+  "saveProfile": "ذخیره پروفایل"
  },
  "zh-CN": {
   "language": "语言",
@@ -831,7 +839,11 @@
   "verifyNow": "立即验证",
   "unverified": "未验证",
   "inviteFriends": "邀请好友赚取更多佣金",
-  "userDashboard": "用户仪表盘"
+  "userDashboard": "用户仪表盘",
+  "nickname": "昵称",
+  "chooseAvatar": "选择头像",
+  "presetAvatarsOnly": "仅限预设头像 — 不可上传。",
+  "saveProfile": "保存资料"
  },
  "ar": {
   "language": "اللغة",
@@ -1109,7 +1121,11 @@
   "verifyNow": "تحقق الآن",
   "unverified": "غير موثّق",
   "inviteFriends": "ادعُ الأصدقاء لمزيد من العمولات",
-  "userDashboard": "لوحة المستخدم"
+  "userDashboard": "لوحة المستخدم",
+  "nickname": "الاسم المستعار",
+  "chooseAvatar": "اختر الصورة الرمزية",
+  "presetAvatarsOnly": "صور رمزية جاهزة فقط — لا رفع.",
+  "saveProfile": "حفظ الملف"
  },
  "tr": {
   "language": "Dil",
@@ -1387,7 +1403,11 @@
   "verifyNow": "Şimdi doğrula",
   "unverified": "Doğrulanmamış",
   "inviteFriends": "Daha fazla komisyon için arkadaşlarını davet et",
-  "userDashboard": "Kullanıcı paneli"
+  "userDashboard": "Kullanıcı paneli",
+  "nickname": "Takma ad",
+  "chooseAvatar": "Avatar seç",
+  "presetAvatarsOnly": "Yalnızca hazır avatarlar — yükleme yok.",
+  "saveProfile": "Profili kaydet"
  },
  "ru": {
   "language": "Язык",
@@ -1665,7 +1685,11 @@
   "verifyNow": "Подтвердить",
   "unverified": "Не подтверждён",
   "inviteFriends": "Приглашайте друзей для больших комиссий",
-  "userDashboard": "Панель пользователя"
+  "userDashboard": "Панель пользователя",
+  "nickname": "Никнейм",
+  "chooseAvatar": "Выбрать аватар",
+  "presetAvatarsOnly": "Только готовые аватары — без загрузки.",
+  "saveProfile": "Сохранить профиль"
  },
  "de": {
   "language": "Sprache",
@@ -1943,7 +1967,11 @@
   "verifyNow": "Jetzt verifizieren",
   "unverified": "Nicht verifiziert",
   "inviteFriends": "Freunde für mehr Provisionen einladen",
-  "userDashboard": "Benutzer-Dashboard"
+  "userDashboard": "Benutzer-Dashboard",
+  "nickname": "Spitzname",
+  "chooseAvatar": "Avatar wählen",
+  "presetAvatarsOnly": "Nur vordefinierte Avatare — kein Upload.",
+  "saveProfile": "Profil speichern"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -2221,7 +2249,11 @@
   "verifyNow": "Xác minh ngay",
   "unverified": "Chưa xác minh",
   "inviteFriends": "Mời bạn bè để nhận thêm hoa hồng",
-  "userDashboard": "Bảng điều khiển người dùng"
+  "userDashboard": "Bảng điều khiển người dùng",
+  "nickname": "Biệt danh",
+  "chooseAvatar": "Chọn ảnh đại diện",
+  "presetAvatarsOnly": "Chỉ ảnh đại diện có sẵn — không tải lên.",
+  "saveProfile": "Lưu hồ sơ"
  },
  "ja": {
   "language": "言語",
@@ -2499,6 +2531,10 @@
   "verifyNow": "今すぐ確認",
   "unverified": "未確認",
   "inviteFriends": "友達を招待して手数料を増やす",
-  "userDashboard": "ユーザーダッシュボード"
+  "userDashboard": "ユーザーダッシュボード",
+  "nickname": "ニックネーム",
+  "chooseAvatar": "アバターを選択",
+  "presetAvatarsOnly": "プリセットアバターのみ — アップロード不可。",
+  "saveProfile": "プロフィールを保存"
  }
 }

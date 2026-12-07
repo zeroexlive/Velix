@@ -142,6 +142,9 @@ func (s *Server) handleCustodiumWebhook(w http.ResponseWriter, r *http.Request) 
 }
 
 func maskMiddle(v string) string {
+	if identity.ValidPublicUID(v) {
+		return identity.MaskPublicUID(v)
+	}
 	if len(v) <= 10 {
 		return "***"
 	}
@@ -157,7 +160,7 @@ func (s *Server) handleCSDeposit(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deposit": map[string]any{
 		"id": d.ID, "custody_deposit_id": d.CustodyDepositID,
-		"owner_uid": maskMiddle(d.OwnerUID), "network": d.Network,
+		"owner_uid": s.maskedCustomerUID(r.Context(), d.OwnerUID), "network": d.Network,
 		"asset_id": d.AssetID, "tx_hash": maskMiddle(d.TxHash),
 		"to_address":    maskMiddle(d.ToAddress),
 		"amount_atomic": d.AmountAtomic, "status": d.Status, "held": d.Held,

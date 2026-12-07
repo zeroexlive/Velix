@@ -349,7 +349,7 @@ func (s *Server) handleListTransfers(w http.ResponseWriter, r *http.Request) {
 	all, _ := s.coverage.List(r.Context(), coverage.KindTransfer, "", "")
 	received := []coverage.Record{}
 	for _, rec := range all {
-		if rec.Data["to_uid"] == uid {
+		if rec.Data["to_uid"] == uid || rec.Data["to_uid"] == authFrom(r).Account.PublicUID {
 			received = append(received, rec)
 		}
 	}
@@ -378,7 +378,7 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ac := authFrom(r)
-	if body.ToUID == "" || body.ToUID == ac.Account.UID || body.IdempotencyKey == "" {
+	if body.ToUID == "" || body.ToUID == ac.Account.UID || body.ToUID == ac.Account.PublicUID || body.IdempotencyKey == "" {
 		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
 			"to_uid (not self) and idempotency_key required")
 		return
@@ -398,7 +398,7 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 		s.ledgerError(w, r, err)
 		return
 	}
-	recipient, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, body.ToUID)
+	recipient, err := s.resolveCustomerUID(r.Context(), body.ToUID)
 	if err != nil || recipient.Status != "active" || recipient.EmailVerifiedAt == nil {
 		writeError(w, idFrom(r), http.StatusUnprocessableEntity, "recipient_not_active",
 			"recipient must be a verified active customer")
@@ -429,7 +429,7 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.coverage.Create(r.Context(), coverage.Record{
 		ID: recID, Kind: coverage.KindTransfer, OwnerUID: ac.Account.UID, Status: "completed",
 		CreatedBy: ac.Account.UID,
-		Data: map[string]string{"to_uid": recipient.UID, "asset_id": asset.ID,
+		Data: map[string]string{"to_uid": recipient.PublicUID, "asset_id": asset.ID,
 			"amount_atomic": amount.String(), "fee_atomic": "0", "journal_id": journal.ID},
 	})
 	if err != nil {
@@ -970,6 +970,9 @@ func (s *Server) handleAdminJournals(w http.ResponseWriter, r *http.Request) {
 	var journals []ledger.Journal
 	var err error
 	if owner := q.Get("owner_uid"); owner != "" {
+		if acc, rerr := s.resolveCustomerUID(r.Context(), owner); rerr == nil {
+			owner = acc.UID
+		}
 		journals, err = s.ledger.Store.ListJournals(r.Context(), owner, limitParam(r, 100))
 	} else {
 		journals, err = s.ledger.ListAllJournals(r.Context(), q.Get("operation"), limitParam(r, 100))

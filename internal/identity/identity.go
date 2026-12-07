@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -56,12 +57,48 @@ func (p Principal) HasRole(role string) bool {
 	return false
 }
 
-// NewUID returns a stable opaque exchange UID suitable as the Custodium
-// external_customer_id (never email or other PII).
+// NewUID returns a stable opaque internal principal id suitable as the
+// Custodium external_customer_id (never email or other PII). It is NOT
+// the customer-facing UID: customers see and share the 10-digit public
+// UID from NewPublicUID. The internal id keys ledger/custody records
+// (append-only) and is never accepted from customer input.
 func NewUID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
 	return "vx_" + hex.EncodeToString(b[:]), nil
+}
+
+// NewPublicUID returns a customer-facing UID: exactly 10 digits, first
+// digit non-zero, crypto-random (uniform over 1000000000-9999999999).
+// Callers must retry on uniqueness collision at insert time.
+func NewPublicUID() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(9000000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d", n.Int64()+1000000000), nil
+}
+
+// ValidPublicUID reports whether s is a 10-digit customer UID.
+func ValidPublicUID(s string) bool {
+	if len(s) != 10 || s[0] < '1' || s[0] > '9' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// MaskPublicUID masks a 10-digit UID for display to third parties,
+// e.g. "12***89". Non-UID input is fully masked.
+func MaskPublicUID(s string) string {
+	if !ValidPublicUID(s) {
+		return "***"
+	}
+	return s[:2] + "***" + s[8:]
 }

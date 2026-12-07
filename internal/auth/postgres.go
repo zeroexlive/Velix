@@ -68,13 +68,17 @@ func (s *PostgresStore) CreateAccount(ctx context.Context, a Account) error {
 		}
 	} else {
 		_, err = tx.Exec(ctx, `INSERT INTO customer_users
-			(id, uid, email, password_hash, locale, status, created_at, updated_at)
-			VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$7)`,
-			a.ID, a.UID, a.Email, a.PasswordHash, a.Locale, a.Status, a.CreatedAt)
+			(id, uid, public_uid, nickname, avatar_id, email, password_hash, locale, status, created_at, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$10)`,
+			a.ID, a.UID, a.PublicUID, a.Nickname, a.AvatarID, a.Email, a.PasswordHash, a.Locale, a.Status, a.CreatedAt)
 	}
 	_ = table
 	if err != nil {
 		if isUniqueViolation(err) {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.ConstraintName == "customer_users_public_uid_key" {
+				return ErrUIDTaken
+			}
 			return ErrEmailTaken
 		}
 		return err
@@ -82,13 +86,23 @@ func (s *PostgresStore) CreateAccount(ctx context.Context, a Account) error {
 	return tx.Commit(ctx)
 }
 
-const accountCols = `id::text, uid, email, COALESCE(password_hash,''), locale, status,
+// accountColsFor: public_uid exists only on customer_users (0017);
+// staff rows select ” so scanAccount is shared.
+func accountColsFor(realm identity.Realm) string {
+	publicUID, nickname, avatarID := `''`, `''`, `'avatar-01'`
+	if realm == identity.RealmCustomer {
+		publicUID = `COALESCE(public_uid,'')`
+		nickname = `COALESCE(nickname,'')`
+		avatarID = `COALESCE(avatar_id,'avatar-01')`
+	}
+	return `id::text, uid, ` + publicUID + `, ` + nickname + `, ` + avatarID + `, email, COALESCE(password_hash,''), locale, status,
 	totp_secret_enc, totp_pending_enc, totp_enabled, email_verified_at, created_at, updated_at`
+}
 
 func scanAccount(row pgx.Row, realm identity.Realm) (Account, error) {
 	var a Account
 	a.Realm = realm
-	err := row.Scan(&a.ID, &a.UID, &a.Email, &a.PasswordHash, &a.Locale, &a.Status,
+	err := row.Scan(&a.ID, &a.UID, &a.PublicUID, &a.Nickname, &a.AvatarID, &a.Email, &a.PasswordHash, &a.Locale, &a.Status,
 		&a.TOTPSecretEnc, &a.TOTPPendingEnc, &a.TOTPEnabled, &a.EmailVerifiedAt, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrNotFound
@@ -122,7 +136,7 @@ func (s *PostgresStore) accountWhere(ctx context.Context, realm identity.Realm, 
 	if err != nil {
 		return Account{}, err
 	}
-	a, err := scanAccount(s.Pool.QueryRow(ctx, `SELECT `+accountCols+` FROM `+table+` WHERE `+where, arg), realm)
+	a, err := scanAccount(s.Pool.QueryRow(ctx, `SELECT `+accountColsFor(realm)+` FROM `+table+` WHERE `+where, arg), realm)
 	if err != nil {
 		return Account{}, err
 	}
@@ -136,7 +150,17 @@ func (s *PostgresStore) AccountByEmail(ctx context.Context, realm identity.Realm
 	return s.accountWhere(ctx, realm, "email=$1", email)
 }
 func (s *PostgresStore) AccountByUID(ctx context.Context, realm identity.Realm, uid string) (Account, error) {
+	if realm == identity.RealmCustomer && identity.ValidPublicUID(uid) {
+		return s.AccountByPublicUID(ctx, uid)
+	}
 	return s.accountWhere(ctx, realm, "uid=$1", uid)
+}
+
+func (s *PostgresStore) AccountByPublicUID(ctx context.Context, publicUID string) (Account, error) {
+	if !identity.ValidPublicUID(publicUID) {
+		return Account{}, ErrNotFound
+	}
+	return s.accountWhere(ctx, identity.RealmCustomer, "public_uid=$1", publicUID)
 }
 
 func (s *PostgresStore) ListAccounts(ctx context.Context, realm identity.Realm, limit int) ([]Account, error) {
@@ -147,7 +171,7 @@ func (s *PostgresStore) ListAccounts(ctx context.Context, realm identity.Realm, 
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT `+accountCols+` FROM `+table+` ORDER BY created_at LIMIT $1`, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+accountColsFor(realm)+` FROM `+table+` ORDER BY created_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +215,9 @@ func (s *PostgresStore) execAccount(ctx context.Context, realm identity.Realm, s
 
 func (s *PostgresStore) UpdateLocale(ctx context.Context, realm identity.Realm, uid, locale string) error {
 	return s.execAccount(ctx, realm, "locale=$2", uid, locale)
+}
+func (s *PostgresStore) UpdateProfile(ctx context.Context, uid, nickname, avatarID string) error {
+	return s.execAccount(ctx, identity.RealmCustomer, "nickname=$2, avatar_id=$3", uid, nickname, avatarID)
 }
 
 func (s *PostgresStore) UpdatePassword(ctx context.Context, realm identity.Realm, uid, hash string) error {

@@ -251,7 +251,7 @@ func (s *Server) handleCSTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ticket": t, "messages": emptyMessages(msgs),
-		"owner_uid_masked": maskMiddle(t.OwnerUID),
+		"owner_uid_masked": s.maskedCustomerUID(r.Context(), t.OwnerUID),
 	})
 }
 
@@ -432,7 +432,7 @@ func maskEmail(email string) string {
 
 func redactedCustomer(acc auth.Account) map[string]any {
 	return map[string]any{
-		"uid": acc.UID, "email_masked": maskEmail(acc.Email),
+		"uid": identity.MaskPublicUID(acc.PublicUID), "email_masked": maskEmail(acc.Email),
 		"status": acc.Status, "locale": acc.Locale,
 		"email_verified": acc.EmailVerifiedAt != nil,
 		"mfa_enabled":    acc.TOTPEnabled, "created_at": acc.CreatedAt,
@@ -448,7 +448,7 @@ func (s *Server) handleCSLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if acc, err := s.auth.Store.AccountByUID(ctx, identity.RealmCustomer, q); err == nil {
+	if acc, err := s.resolveCustomerUID(ctx, q); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "customer", "customer": redactedCustomer(acc)})
 		return
 	}
@@ -462,7 +462,7 @@ func (s *Server) handleCSLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	if d, err := s.deposits.GetDepositStaff(ctx, q); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "deposit", "deposit": map[string]any{
-			"id": d.ID, "owner_uid_masked": maskMiddle(d.OwnerUID), "network": d.Network,
+			"id": d.ID, "owner_uid_masked": s.maskedCustomerUID(ctx, d.OwnerUID), "network": d.Network,
 			"asset_id": d.AssetID, "status": d.Status, "tx_hash_masked": maskMiddle(d.TxHash),
 			"canonical_amount_atomic": d.CanonicalAmountAtomic, "created_at": d.CreatedAt,
 		}})
@@ -470,7 +470,7 @@ func (s *Server) handleCSLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	if wd, err := s.withdrawals.StaffGet(ctx, q); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "withdrawal", "withdrawal": map[string]any{
-			"id": wd.ID, "owner_uid_masked": maskMiddle(wd.OwnerUID), "network": wd.Network,
+			"id": wd.ID, "owner_uid_masked": s.maskedCustomerUID(ctx, wd.OwnerUID), "network": wd.Network,
 			"asset_id": wd.AssetID, "status": wd.Status,
 			"destination_masked": maskMiddle(wd.DestinationAddress),
 			"gross_atomic":       wd.GrossAtomic, "created_at": wd.CreatedAt,
@@ -488,11 +488,12 @@ func (s *Server) handleCSLookup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCSCustomer(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
-	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
 	if err != nil {
 		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
 		return
 	}
+	uid = acc.UID
 	deps, _ := s.deposits.ListDeposits(r.Context(), uid)
 	wds, _ := s.withdrawals.ListOwn(r.Context(), uid)
 	tickets, _ := s.support.CustomerTickets(r.Context(), uid, 50)
@@ -508,7 +509,7 @@ func (s *Server) handleCSCustomer(w http.ResponseWriter, r *http.Request) {
 func redactedOrder(o *trading.Order) map[string]any {
 	return map[string]any{
 		"id": o.ID, "symbol": o.Symbol, "side": o.Side, "type": o.Type,
-		"status": o.Status, "owner_uid_masked": maskMiddle(o.OwnerUID),
+		"status": o.Status, "owner_uid_masked": "***",
 		"price_ticks": o.PriceTicks, "qty_lots": o.QtyLots,
 		"filled_lots": o.FilledLots, "created_at": o.CreatedAt,
 	}
@@ -521,7 +522,7 @@ func (s *Server) handleCSOrder(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"order": map[string]any{
 				"id": o.ID, "symbol": o.Symbol, "side": o.Side, "type": o.Type,
-				"status": o.Status, "owner_uid_masked": maskMiddle(o.OwnerUID),
+				"status": o.Status, "owner_uid_masked": "***",
 				"price_ticks": o.PriceTicks, "qty_lots": o.QtyLots,
 				"filled_lots": o.FilledLots, "created_at": o.CreatedAt,
 			}})

@@ -68,7 +68,8 @@ func TestRegisterVerifyLoginLogout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Account.Email != "user@example.com" || !strings.HasPrefix(res.Account.UID, "vx_") {
+	if res.Account.Email != "user@example.com" || !strings.HasPrefix(res.Account.UID, "vx_") ||
+		!identity.ValidPublicUID(res.Account.PublicUID) {
 		t.Fatalf("bad account %+v", res.Account)
 	}
 	if _, err := svc.Register(ctx, "user@example.com", testPassword, "en"); !errors.Is(err, ErrEmailTaken) {
@@ -286,5 +287,36 @@ func TestUnavailableMailerHonest(t *testing.T) {
 	}
 	if _, _, err := svc.EnrolMFA(context.Background(), res.Account); !errors.Is(err, ErrMFAUnavailable) {
 		t.Fatalf("mfa without key: %v", err)
+	}
+}
+
+func TestRegisterPublicUIDCollisionRetry(t *testing.T) {
+	svc, _, store := testService()
+	ctx := context.Background()
+	first, err := svc.Register(ctx, "first@example.com", testPassword, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	svc.PublicUIDGen = func() (string, error) {
+		calls++
+		if calls == 1 {
+			return first.Account.PublicUID, nil // forced collision
+		}
+		return "5555555555", nil
+	}
+	second, err := svc.Register(ctx, "second@example.com", testPassword, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Account.PublicUID != "5555555555" || calls != 2 {
+		t.Fatalf("collision retry failed: %+v calls=%d", second.Account, calls)
+	}
+	byPublic, err := store.AccountByPublicUID(ctx, "5555555555")
+	if err != nil || byPublic.UID != second.Account.UID {
+		t.Fatalf("lookup by public uid: %v %+v", err, byPublic)
+	}
+	if _, err := store.AccountByPublicUID(ctx, "12345678"); err == nil {
+		t.Fatal("8-digit uid must not resolve")
 	}
 }

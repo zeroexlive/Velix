@@ -199,13 +199,35 @@ func accountView(acc auth.Account) map[string]any {
 		permStrs[i] = string(p)
 	}
 	return map[string]any{
-		"uid": acc.UID, "realm": acc.Realm, "email": acc.Email,
+		// Customers see/share only the 10-digit public UID; the internal
+		// vx_ principal id never leaves the server for customers.
+		"uid": acc.DisplayUID(), "realm": acc.Realm, "email": acc.Email,
 		"locale": acc.Locale, "status": acc.Status, "roles": acc.Roles,
 		"permissions": permStrs, "mfa_enabled": acc.TOTPEnabled,
 		"mfa_required":   acc.MFARequired,
 		"email_verified": acc.EmailVerifiedAt != nil,
+		"nickname":       acc.Nickname, "avatar_id": acc.AvatarID,
 		"created_at":     acc.CreatedAt,
 	}
+}
+
+// resolveCustomerUID resolves customer-supplied UID input. Only the
+// 10-digit public UID is accepted; internal vx_ ids are refused so
+// they cannot be used for transfers, referral verify or staff lookup.
+func (s *Server) resolveCustomerUID(ctx context.Context, publicUID string) (auth.Account, error) {
+	if !identity.ValidPublicUID(publicUID) {
+		return auth.Account{}, auth.ErrNotFound
+	}
+	return s.auth.Store.AccountByPublicUID(ctx, publicUID)
+}
+
+// maskedCustomerUID masks a customer's public UID given the internal
+// principal id stored on records; falls back to generic masking.
+func (s *Server) maskedCustomerUID(ctx context.Context, internalUID string) string {
+	if acc, err := s.auth.Store.AccountByUID(ctx, identity.RealmCustomer, internalUID); err == nil && acc.PublicUID != "" {
+		return identity.MaskPublicUID(acc.PublicUID)
+	}
+	return maskMiddle(internalUID)
 }
 
 func (s *Server) setSessionCookies(w http.ResponseWriter, realm identity.Realm, res auth.LoginResult) {
@@ -600,7 +622,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			if status != "" && a.Status != status {
 				continue
 			}
-			if search != "" && !strings.Contains(strings.ToLower(a.Email+" "+a.UID), search) {
+			if search != "" && !strings.Contains(strings.ToLower(a.Email+" "+a.UID+" "+a.PublicUID), search) {
 				continue
 			}
 			out = append(out, a)

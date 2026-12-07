@@ -108,7 +108,7 @@ func TestAdminCSPhase7(t *testing.T) {
 		{"GET", "/staff/v1/admin/finance/withdrawals"},
 		{"GET", "/staff/v1/admin/finance/reconciliation"},
 		{"GET", "/staff/v1/admin/treasury"},
-		{"POST", "/staff/v1/admin/users/" + aliceAcc.UID + "/freeze"},
+		{"POST", "/staff/v1/admin/users/" + aliceAcc.PublicUID + "/freeze"},
 		{"POST", "/staff/v1/admin/markets/ETHUSDT/halt"},
 		{"POST", "/staff/v1/admin/content/announcements"},
 		{"POST", "/staff/v1/cs/macros"},
@@ -159,7 +159,7 @@ func TestAdminCSPhase7(t *testing.T) {
 		len(body["customers"].([]any)) != 1 {
 		t.Fatalf("user search %d %v", code, body)
 	}
-	if code, _, _ := owner.do("GET", "/staff/v1/admin/users/"+aliceAcc.UID, nil, false); code != 200 {
+	if code, _, _ := owner.do("GET", "/staff/v1/admin/users/"+aliceAcc.PublicUID, nil, false); code != 200 {
 		t.Fatalf("user detail %d", code)
 	}
 	// Roles catalogue: never-granted listed.
@@ -210,17 +210,17 @@ func TestAdminCSPhase7(t *testing.T) {
 
 	// Security admin: freeze (reason+step-up), market halt/resume.
 	sec := enrolStaffMFA(t, h, svc, "sec7@example.com")
-	if code, body, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.UID+"/freeze",
+	if code, body, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.PublicUID+"/freeze",
 		map[string]any{"reason": "compromise report"}, true); code != 403 ||
 		body["code"] != "step_up_required" {
 		t.Fatalf("freeze step-up gate %d %v", code, body)
 	}
 	stepUp(t, sec)
-	if code, _, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.UID+"/freeze",
+	if code, _, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.PublicUID+"/freeze",
 		map[string]any{"reason": ""}, true); code != 400 {
 		t.Fatalf("freeze no reason %d", code)
 	}
-	if code, body, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.UID+"/freeze",
+	if code, body, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.PublicUID+"/freeze",
 		map[string]any{"reason": "compromise report"}, true); code != 200 ||
 		body["status"] != "restricted" {
 		t.Fatalf("freeze %d %v", code, body)
@@ -245,7 +245,7 @@ func TestAdminCSPhase7(t *testing.T) {
 		t.Fatalf("audit search %d %v", code, body)
 	}
 	// Unfreeze restores active (email was verified).
-	if code, body, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.UID+"/unfreeze",
+	if code, body, _ := sec.do("POST", "/staff/v1/admin/users/"+aliceAcc.PublicUID+"/unfreeze",
 		map[string]any{"reason": "cleared"}, true); code != 200 || body["status"] != "active" {
 		t.Fatalf("unfreeze %d %v", code, body)
 	}

@@ -166,7 +166,8 @@ func (c *Client) ReferralDashboard(ctx context.Context) (map[string]any, error) 
 	return out, err
 }
 
-// VerifyReferral reports whether uid is the caller's referral. The
+// VerifyReferral reports whether uid (the customer 10-digit public
+// UID) is the caller's referral. The
 // response is uniform for non-referrals and nonexistent UIDs.
 func (c *Client) VerifyReferral(ctx context.Context, uid string) (map[string]any, error) {
 	var out map[string]any

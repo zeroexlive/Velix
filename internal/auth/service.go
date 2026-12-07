@@ -26,6 +26,8 @@ type Service struct {
 	StepUpTTL    time.Duration
 	LoginLimiter *Limiter
 	TokenLimiter *Limiter
+	// PublicUIDGen is overridable in tests to force collisions.
+	PublicUIDGen func() (string, error)
 }
 
 func NewService(store Store, mailer Mailer, mfaKey []byte) *Service {
@@ -91,14 +93,37 @@ func (s *Service) Register(ctx context.Context, email, password, locale string) 
 	if err != nil {
 		return RegisterResult{}, err
 	}
-	now := s.now()
-	acc := Account{
-		ID: newUUID(), UID: uid, Realm: identity.RealmCustomer, Email: email, PasswordHash: hash,
-		Locale: locale, Status: "pending_verification", Roles: []string{rbac.RoleCustomer},
-		CreatedAt: now, UpdatedAt: now,
+	gen := s.PublicUIDGen
+	if gen == nil {
+		gen = identity.NewPublicUID
 	}
-	if err := s.Store.CreateAccount(ctx, acc); err != nil {
-		return RegisterResult{}, err
+	now := s.now()
+	var acc Account
+	for attempt := 0; attempt < 20; attempt++ {
+		publicUID, err := gen()
+		if err != nil {
+			return RegisterResult{}, err
+		}
+		if !identity.ValidPublicUID(publicUID) {
+			return RegisterResult{}, ErrValidation
+		}
+		acc = Account{
+			ID: newUUID(), UID: uid, PublicUID: publicUID, AvatarID: DefaultAvatarID, Realm: identity.RealmCustomer,
+			Email: email, PasswordHash: hash,
+			Locale: locale, Status: "pending_verification", Roles: []string{rbac.RoleCustomer},
+			CreatedAt: now, UpdatedAt: now,
+		}
+		err = s.Store.CreateAccount(ctx, acc)
+		if errors.Is(err, ErrUIDTaken) {
+			continue // 10-digit collision: regenerate and retry
+		}
+		if err != nil {
+			return RegisterResult{}, err
+		}
+		break
+	}
+	if acc.PublicUID == "" {
+		return RegisterResult{}, ErrUIDTaken
 	}
 	delivery := s.issueToken(ctx, acc, PurposeVerifyEmail, 24*time.Hour)
 	_ = s.Store.Audit(ctx, acc.Realm, acc.UID, "auth.register", acc.UID, "")

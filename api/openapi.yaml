@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.6.0-sandbox
+  version: 1.8.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -187,7 +187,7 @@ paths:
     get: { summary: Own dashboard overview (balances, markets, open orders, unread), responses: { '200': { description: Overview } } }
   /api/v1/account/profile:
     get: { summary: Own profile, responses: { '200': { description: Account } } }
-    patch: { summary: Update own locale (9-locale registry), responses: { '200': { description: Account }, '400': { description: Unknown locale } } }
+    patch: { summary: Update own locale, nickname (display-only, non-unique) and preset avatar_id (allowlist only, no upload), responses: { '200': { description: Account }, '400': { description: Validation failed } } }
   /api/v1/account/history/orders:
     get: { summary: Own order history (symbol/status filters, cursor pagination), responses: { '200': { description: Orders + next_cursor } } }
   /api/v1/account/history/trades:
@@ -305,7 +305,7 @@ paths:
     get: { summary: Canned responses, responses: { '200': { description: Macros } } }
     post: { summary: Create macro (cs_lead), responses: { '201': { description: Macro } } }
   /staff/v1/cs/lookup:
-    get: { summary: Redacted lookup by UID/email/ticket/deposit/withdrawal/order id, responses: { '200': { description: Redacted summary }, '404': { description: No match } } }
+    get: { summary: Redacted lookup by 10-digit UID/email/ticket/deposit/withdrawal/order id, responses: { '200': { description: Redacted summary }, '404': { description: No match } } }
   /staff/v1/cs/customers/{uid}:
     get: { summary: Redacted customer overview (read-only), responses: { '200': { description: Customer } } }
   /staff/v1/cs/orders/{id}:
@@ -403,7 +403,7 @@ paths:
     post: { summary: Record verification case metadata only, no identity approval, responses: { '201': { description: Case } } }
   /api/v1/account/transfers:
     get: { summary: Own internal transfers, responses: { '200': { description: Sent + received } } }
-    post: { summary: Sandbox-only internal transfer by UID, step-up, exact ledger, responses: { '201': { description: Transfer }, '409': { description: Disabled or non-sandbox }, '422': { description: Insufficient funds } } }
+    post: { summary: Sandbox-only internal transfer by 10-digit public UID, step-up, exact ledger, responses: { '201': { description: Transfer }, '409': { description: Disabled or non-sandbox }, '422': { description: Insufficient funds } } }
   /api/v1/account/closure:
     get: { summary: Closure eligibility and blockers, responses: { '200': { description: Eligibility } } }
     post: { summary: Close account when eligible, step-up, confirm CLOSE, records retained, responses: { '200': { description: Closed }, '409': { description: Blocked } } }
@@ -468,7 +468,7 @@ paths:
   /api/v1/referral/dashboard:
     get: { summary: Own referral code/link, masked referrals, real commission accrued/paid, policy default disabled (session or read API key), responses: { '200': { description: Dashboard } } }
   /api/v1/referral/verify:
-    get: { summary: Verify whether uid query is own referral, uniform non-referral response, rate-limited, audit-logged (session or read API key), responses: { '200': { description: Verification }, '429': { description: Rate limited } } }
+    get: { summary: Verify whether uid query (10-digit public UID) is own referral, uniform non-referral response, rate-limited, audit-logged (session or read API key), responses: { '200': { description: Verification }, '429': { description: Rate limited } } }
   /api/v1/referral/affiliate/apply:
     post: { summary: Apply for affiliate tier with optional custom code, maker-checker review, responses: { '201': { description: Application } } }
   /staff/v1/admin/growth:

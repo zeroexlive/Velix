@@ -86,7 +86,8 @@ func TestTradingHTTPFlowAndDenyMatrix(t *testing.T) {
 		c.do("POST", "/api/v1/auth/register", map[string]any{"email": email, "password": pw}, false)
 		c.do("POST", "/api/v1/auth/login", map[string]any{"email": email, "password": pw}, false)
 		_, me, _ := c.do("GET", "/api/v1/auth/me", nil, false)
-		return c, me["account"].(map[string]any)["uid"].(string)
+		acc, _ := svc.Store.AccountByPublicUID(context.Background(), me["account"].(map[string]any)["uid"].(string))
+		return c, acc.UID
 	}
 	seller, sellerUID := register("seller@example.com")
 	// Unverified cannot place.

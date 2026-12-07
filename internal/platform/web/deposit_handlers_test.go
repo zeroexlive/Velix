@@ -81,7 +81,9 @@ func TestDepositHTTPFlowAndDenyMatrix(t *testing.T) {
 	cust.do("POST", "/api/v1/auth/verify-email",
 		map[string]any{"token": mailer.tokens["verify_email|dep@example.com"]}, false)
 	_, me, _ := cust.do("GET", "/api/v1/auth/me", nil, false)
-	uid := me["account"].(map[string]any)["uid"].(string)
+	publicUID := me["account"].(map[string]any)["uid"].(string)
+	depAcc, _ := svc.Store.AccountByPublicUID(context.Background(), publicUID)
+	uid := depAcc.UID
 
 	code, body, _ = cust.do("POST", "/api/v1/wallet/deposit-addresses",
 		map[string]any{"network": "ethereum", "asset_id": "ETH"}, true)

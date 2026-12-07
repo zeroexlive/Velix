@@ -248,11 +248,12 @@ func custodyStateOf(s *Server) string {
 
 func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
-	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
 	if err != nil {
 		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
 		return
 	}
+	uid = acc.UID // internal principal id for record lookups
 	sessions, _ := s.auth.Store.ListSessions(r.Context(), identity.RealmCustomer, uid)
 	active := 0
 	now := time.Now().UTC()
@@ -292,11 +293,12 @@ func (s *Server) handleAdminFreezeUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "freeze reason required")
 		return
 	}
-	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
 	if err != nil {
 		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
 		return
 	}
+	uid = acc.UID
 	ac := authFrom(r)
 	if err := s.withdrawals.SetFreeze(r.Context(), ac.Account.Principal(), uid, req.Reason); err != nil {
 		s.withdrawalError(w, r, err)
@@ -318,11 +320,12 @@ func (s *Server) handleAdminUnfreezeUser(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
 	if err != nil {
 		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
 		return
 	}
+	uid = acc.UID
 	ac := authFrom(r)
 	if err := s.withdrawals.ClearFreeze(r.Context(), ac.Account.Principal(), uid); err != nil {
 		s.withdrawalError(w, r, err)
@@ -343,10 +346,12 @@ func (s *Server) handleAdminUnfreezeUser(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleAdminRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
-	if _, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid); err != nil {
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
+	if err != nil {
 		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
 		return
 	}
+	uid = acc.UID
 	if err := s.auth.Store.RevokeSessionsForSubject(r.Context(), identity.RealmCustomer, uid, "", time.Now().UTC()); err != nil {
 		s.authError(w, r, err)
 		return
@@ -425,6 +430,14 @@ func (s *Server) handleAdminFees(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminOrders(w http.ResponseWriter, r *http.Request) {
 	symbol := strings.ToUpper(r.URL.Query().Get("symbol"))
 	uid := r.URL.Query().Get("uid")
+	if uid != "" {
+		acc, err := s.resolveCustomerUID(r.Context(), uid)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"orders": []*trading.Order{}})
+			return
+		}
+		uid = acc.UID
+	}
 	var out []*trading.Order
 	for _, m := range s.trading.Markets() {
 		if symbol != "" && m.Symbol != symbol {

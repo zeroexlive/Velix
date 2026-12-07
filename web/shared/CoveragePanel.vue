@@ -285,7 +285,7 @@ onMounted(load)
           <button class="rounded-full border border-line px-3 py-1" @click="proposeBlacklist">{{ props.t.blacklist }}</button>
         </div>
         <div v-if="tab === 'transfers'" class="mt-4 space-y-2">
-          <input v-model="toUid" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="to_uid" />
+          <input v-model="toUid" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="10-digit UID" inputmode="numeric" maxlength="10" />
           <input v-model="asset" class="w-full rounded-[11px] border border-line px-2 py-1" aria-label="asset" />
           <input v-model="amount" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.amount" />
           <button class="rounded-full border border-line px-3 py-1" @click="createTransfer">{{ props.t.transfers }}</button>

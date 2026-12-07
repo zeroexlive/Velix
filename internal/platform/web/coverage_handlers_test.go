@@ -54,11 +54,11 @@ func TestCoverageTrancheDenyAndFlows(t *testing.T) {
 	// Transfer: self refused, insufficient funds honest.
 	customerStepUp(t, alice)
 	if code, _, _ := alice.do("POST", "/api/v1/account/transfers", map[string]any{
-		"to_uid": aliceAcc.UID, "asset_id": "USDT", "amount": "1", "idempotency_key": "t-self"}, true); code != 400 {
+		"to_uid": aliceAcc.PublicUID, "asset_id": "USDT", "amount": "1", "idempotency_key": "t-self"}, true); code != 400 {
 		t.Fatalf("self transfer %d", code)
 	}
 	if code, _, _ := alice.do("POST", "/api/v1/account/transfers", map[string]any{
-		"to_uid": bobAcc.UID, "asset_id": "USDT", "amount": "1", "idempotency_key": "t-1"}, true); code != 422 {
+		"to_uid": bobAcc.PublicUID, "asset_id": "USDT", "amount": "1", "idempotency_key": "t-1"}, true); code != 422 {
 		t.Fatalf("insufficient transfer %d", code)
 	}
 	if code, body, _ := alice.do("GET", "/api/v1/account/open-orders", nil, false); code != 200 ||
