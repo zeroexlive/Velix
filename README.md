@@ -74,6 +74,15 @@ frontend** until those files are present — copy them from the pack into
 `web/shared/assets/` first. See `docs/verification.md` for the full
 verification record and what is still unrun.
 
+V12 (2026-12-08): `ROADMAP.md` added at the repo root. PostgreSQL
+integration tests were run locally for the first time (PostgreSQL
+16): 143 of 144 tests pass; the one failure is a withdrawals
+PostgreSQL read bug, and fresh-database migrations fail at 0016
+(`email_outbox` created twice with incompatible schemas) — both
+recorded in `docs/verification.md`, not fixed yet. CI is not live:
+`.github/workflows/ci.yml` was refused on push (GitHub App 403)
+and is not in `main`.
+
 ## Run (local sandbox)
 ```sh
 go run ./cmd/api            # 127.0.0.1:8080, in-memory store (sandbox dev)

@@ -1136,5 +1136,36 @@ cell; PG tests skip locally, CI-wired), GitHub CI (no run yet —
 GitHub App workflow permission may block pushing .yml workflows;
 confirm in Actions tab after merge, do not claim CI is live until
 a run appears), live Custodium/Ourbit/SMTP, 9-locale E2E, native
-review. Gates BLOCKED, pilot NO-GO. Not pushed; push/merge awaits
-user approval (one commit, push, merge).
+review. Gates BLOCKED, pilot NO-GO. Update: pushed 2026-12-08 as
+remote commit `aac7509` on branch `v11-verification`, PR #2 merged
+to main as `7ee7af1` — but `.github/workflows/ci.yml` could NOT be
+pushed (GitHub App 403 "Resource not accessible by integration"),
+so only 5 files merged; CI is NOT live. Local commit `57041a3`
+still contains ci.yml and diverges from merged main.
+
+## V12 close-out + PostgreSQL verification (local branch v12-closeout, not pushed)
+Delivered: `ROADMAP.md` at repo root (updated for V10+V11 merged,
+CI not live, PG defects — no dates, no Phase 10 invented);
+`docs/verification.md` now records the CI 403 refusal in-file and
+the V12 PostgreSQL run; this AGENTS.md V12 section.
+PostgreSQL 16.16 installed locally via apt (`pg_ctlcluster 16
+main start`) — first live PG run for Velix. Verified: go vet pass;
+gofmt clean; go test ./... pass without PG (144 tests, PG tests
+skip); with `VELIX_TEST_DATABASE_URL` (PG16, migrations applied
+after a test-DB-only workaround) **143 pass, 1 FAIL** —
+`TestPostgresWithdrawalRoundTrip` (wdCols selects 29 cols,
+scanWithdrawal scans 23; fee columns from migration 0015 never
+read — see docs/verification.md). Fresh-database migrations fail
+at 0016: `0002_auth.sql` already creates `email_outbox`, and
+`0016_email_outbox.sql` creates it again with an incompatible
+schema (auth store uses v1 columns, email store v2). Neither
+defect is fixed here (close-out scope; no migration/schema change
+in V12) — recorded as the next fix. govulncheck "No
+vulnerabilities found". Screenshots re-captured on this branch
+(vanilla Chrome Headless Shell 161, /tmp/chs) in
+~/workspace/your_files/velix-v12-screenshots/ — no visual
+regression vs V10 (no UI code changed in V11/V12). Unrun: live
+PostgreSQL 17, GitHub CI (workflow file refused on push, not in
+main), live Custodium/Ourbit/SMTP, 9-locale E2E, native review.
+Gates BLOCKED, pilot NO-GO. Not pushed; push/merge awaits user
+approval (one commit, push, merge).
