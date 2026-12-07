@@ -62,6 +62,18 @@ used. See `AGENTS.md` for phase evidence/limitations,
 `docs/runbooks.md`, `docs/phase9-launch-gates.md`, `sdk/README.md`, `docs/withdrawals-treasury.md`, `docs/trading.md`,
 `docs/custody-deposits.md`, `docs/auth.md`, and `docs/ledger.md`.
 
+Build note (2026-12-08, v11-verification): V10 public site is merged
+to `main` (`feb4eb1`, PR #1). The frontend build needs 8 brand-art
+`.webp` files in `web/shared/assets/` (`identity`, `identity-small`,
+`security`, `security-small`, `trade`, `trade-small`, `wallet`,
+`wallet-small`) that are **not tracked in this repo**: they come from
+the Velix agent pack ("original static Chrome & Glass renders retained
+from V7") and no licence covering them was found in the pack, so they
+are deliberately not committed here. A fresh clone **cannot build the
+frontend** until those files are present — copy them from the pack into
+`web/shared/assets/` first. See `docs/verification.md` for the full
+verification record and what is still unrun.
+
 ## Run (local sandbox)
 ```sh
 go run ./cmd/api            # 127.0.0.1:8080, in-memory store (sandbox dev)

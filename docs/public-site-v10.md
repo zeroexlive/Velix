@@ -1,10 +1,12 @@
-# V10 public site — 2026-12-08 (branch `v10-public-site`, not pushed)
+# V10 public site — 2026-12-08 (merged: PR #1, main `feb4eb1`)
 
 Sandbox only. Launch gates BLOCKED, pilot NO-GO, markets/deposits/
-withdrawals/copy/DCA disabled by default. This branch implements the
+withdrawals/copy/DCA disabled by default. This implements the
 pack v10 public-site contract (`PUBLIC-SITE-V10.md`) on top of HEAD
-`1448e2f`. It does not change custody, matching, ledger, RBAC, or any
-launch gate, and it does not enable production.
+`1448e2f`, merged to `main` as `feb4eb1` via PR #1 (branch
+`v10-public-site`, remote commit `754e0dd`). It does not change
+custody, matching, ledger, RBAC, or any launch gate, and it does
+not enable production.
 
 ## Gap analysis (what the repo already had vs what V10 required)
 
