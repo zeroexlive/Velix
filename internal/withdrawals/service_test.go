@@ -46,6 +46,17 @@ func newFixture(t *testing.T) *fixture {
 		[]string{"ethereum:ETH"}, map[string]string{"ethereum": payoutID},
 		"whsec_sandbox_0123456789", "sandbox")
 	f := &fixture{svc: svc, led: led, double: double, now: time.Now().UTC()}
+	// Approved network-fee policy (maker-checker): flat 0.001 ETH.
+	pol, err := svc.ProposeFeePolicy(context.Background(),
+		staff("staff_op", rbac.RoleFinanceOperator), withdrawals.FeePolicyInput{
+			Network: "ethereum", AssetID: "ETH", Flat: "0.001", Reason: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DecideFeePolicy(context.Background(),
+		staff("staff_ap", rbac.RoleFinanceApprover), pol.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
 	svc.Now = func() time.Time { return f.now }
 	double.Now = func() time.Time { return f.now }
 	client.Now = func() time.Time { return f.now }
@@ -61,7 +72,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) allowlist(t *testing.T) {
 	t.Helper()
-	if _, err := f.svc.AddAddressBookEntry(context.Background(), uid, "ethereum", "ETH", dest, "main"); err != nil {
+	if _, err := f.svc.AddAddressBookEntry(context.Background(), uid, "ethereum", "ETH", dest, "", "main"); err != nil {
 		t.Fatal(err)
 	}
 	// Move past the 24h cooling period.
@@ -98,7 +109,7 @@ func TestDisabledByDefaultAndAllowlistCooling(t *testing.T) {
 		t.Fatalf("allowlist: %v", err)
 	}
 	// Added but still cooling.
-	if _, err := f.svc.AddAddressBookEntry(ctx, uid, "ethereum", "ETH", dest, ""); err != nil {
+	if _, err := f.svc.AddAddressBookEntry(ctx, uid, "ethereum", "ETH", dest, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = f.svc.Request(ctx, uid, withdrawals.RequestInput{

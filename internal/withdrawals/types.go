@@ -63,27 +63,37 @@ func (s Status) Terminal() bool {
 // asset, destination, net amount, external reference) are immutable after
 // request; dispatch presents exactly these to Custodium.
 type Withdrawal struct {
-	ID                 string    `json:"id"`
-	OwnerUID           string    `json:"owner_uid"`
-	Network            string    `json:"network"`
-	AssetID            string    `json:"asset_id"`
-	DestinationAddress string    `json:"destination_address"`
-	Memo               string    `json:"memo,omitempty"`
-	GrossAtomic        string    `json:"gross_atomic"`
-	FeeAtomic          string    `json:"fee_atomic"`
-	NetAtomic          string    `json:"net_atomic"`
-	Status             Status    `json:"status"`
-	HoldID             string    `json:"hold_id,omitempty"`
-	JournalID          string    `json:"journal_id,omitempty"` // settlement or release journal
-	CustodyID          string    `json:"custody_withdrawal_id,omitempty"`
-	CustodyStatus      string    `json:"custody_status,omitempty"`
-	ChainTxHash        string    `json:"chain_tx_hash,omitempty"`
-	IdempotencyKey     string    `json:"idempotency_key"`
-	PayloadHash        string    `json:"-"`
-	ReviewedBy         string    `json:"reviewed_by,omitempty"`
-	ApprovedBy         string    `json:"approved_by,omitempty"`
-	Reason             string    `json:"reason,omitempty"`
-	DispatchAttempts   int       `json:"dispatch_attempts"`
+	ID                 string `json:"id"`
+	OwnerUID           string `json:"owner_uid"`
+	Network            string `json:"network"`
+	AssetID            string `json:"asset_id"`
+	DestinationAddress string `json:"destination_address"`
+	Memo               string `json:"memo,omitempty"`
+	GrossAtomic        string `json:"gross_atomic"`
+	FeeAtomic          string `json:"fee_atomic"`
+	NetAtomic          string `json:"net_atomic"`
+	Status             Status `json:"status"`
+	HoldID             string `json:"hold_id,omitempty"`
+	JournalID          string `json:"journal_id,omitempty"` // settlement or release journal
+	CustodyID          string `json:"custody_withdrawal_id,omitempty"`
+	CustodyStatus      string `json:"custody_status,omitempty"`
+	ChainTxHash        string `json:"chain_tx_hash,omitempty"`
+	IdempotencyKey     string `json:"idempotency_key"`
+	PayloadHash        string `json:"-"`
+	ReviewedBy         string `json:"reviewed_by,omitempty"`
+	ApprovedBy         string `json:"approved_by,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	DispatchAttempts   int    `json:"dispatch_attempts"`
+	// Fee snapshot at request: the approved network-fee policy version
+	// and estimated fee actually charged (FeeAtomic). ActualFeeAtomic is
+	// Custodium-reported after dispatch (canonical units); variance is
+	// actual-estimated. FeeReconStatus: pending|unavailable|matched|variance.
+	FeePolicyID        string    `json:"fee_policy_id,omitempty"`
+	FeePolicyVersion   int       `json:"fee_policy_version,omitempty"`
+	EstimatedFeeAtomic string    `json:"estimated_fee_atomic,omitempty"`
+	ActualFeeAtomic    string    `json:"actual_fee_atomic,omitempty"`
+	FeeVarianceAtomic  string    `json:"fee_variance_atomic,omitempty"`
+	FeeReconStatus     string    `json:"fee_recon_status,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }
@@ -95,7 +105,8 @@ type AddressBookEntry struct {
 	OwnerUID  string    `json:"owner_uid"`
 	Network   string    `json:"network"`
 	AssetID   string    `json:"asset_id"`
-	Address   string    `json:"address"`
+	Address   string    `json:"address"`        // canonical normalized form
+	Memo      string    `json:"memo,omitempty"` // bound memo/tag, part of allowlist identity
 	Label     string    `json:"label,omitempty"`
 	UsableAt  time.Time `json:"usable_at"`
 	CreatedAt time.Time `json:"created_at"`
@@ -172,4 +183,40 @@ type ReconSnapshot struct {
 	Day       string     `json:"day"` // UTC YYYY-MM-DD
 	Rows      []ReconRow `json:"rows"`
 	CreatedAt time.Time  `json:"created_at"`
+}
+
+// NetworkFeePolicy is one versioned, maker-checker network-fee policy
+// for a variant. Amounts are canonical atomic units. Fee charged is
+// clamp(Flat + ceil(gross*Bps/10000), Min, Max); MaxAtomic "0" means
+// uncapped. No approved policy = fee estimate unavailable, never
+// invented, and withdrawal requests refuse.
+type NetworkFeePolicy struct {
+	ID         string    `json:"id"`
+	Network    string    `json:"network"`
+	AssetID    string    `json:"asset_id"`
+	Version    int       `json:"version"`
+	FlatAtomic string    `json:"flat_atomic"`
+	Bps        int       `json:"bps"`
+	MinAtomic  string    `json:"min_atomic"`
+	MaxAtomic  string    `json:"max_atomic"`
+	Status     string    `json:"status"` // proposed|approved|rejected|superseded
+	ProposedBy string    `json:"proposed_by"`
+	ApprovedBy string    `json:"approved_by,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	DecidedAt  time.Time `json:"decided_at,omitempty"`
+}
+
+// FeeEstimate is the pre-confirmation fee preview. Status unavailable
+// (no approved policy / identity unverified) carries no fee numbers.
+type FeeEstimate struct {
+	Status        string `json:"status"` // available|unavailable
+	Reason        string `json:"reason,omitempty"`
+	Network       string `json:"network"`
+	AssetID       string `json:"asset_id"`
+	Gross         string `json:"gross,omitempty"`
+	Fee           string `json:"fee,omitempty"`
+	Net           string `json:"net,omitempty"`
+	PolicyID      string `json:"policy_id,omitempty"`
+	PolicyVersion int    `json:"policy_version,omitempty"`
 }

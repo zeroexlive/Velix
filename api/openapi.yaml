@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.4.0-sandbox
+  version: 1.5.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -132,7 +132,11 @@ paths:
   /staff/v1/admin/markets/{symbol}/orders:
     get: { summary: Staff market orders read (finance.read or market.list; CS denied), responses: { '200': { description: Orders }, '403': { description: Forbidden } } }
   /api/v1/wallet/withdrawal-quote:
-    post: { summary: Withdrawal fee/net quote (409 when disabled), responses: { '200': { description: Quote }, '409': { description: Withdrawals disabled } } }
+    post: { summary: Withdrawal fee/net quote (409 when disabled; fee_estimate_status unavailable without approved policy), responses: { '200': { description: Quote }, '409': { description: Withdrawals disabled } } }
+  /api/v1/wallet/fee-estimate:
+    post: { summary: Network fee estimate from approved policy (unavailable, no invented numbers, when unset), responses: { '200': { description: Estimate }, '400': { description: Validation } } }
+  /api/v1/wallet/address-validate:
+    post: { summary: Checksum-validate destination + memo, returns canonical form (nothing stored), responses: { '200': { description: Valid canonical destination }, '400': { description: Invalid address/memo } } }
   /api/v1/wallet/withdrawals:
     post: { summary: Request own withdrawal (verified + step-up, allowlist cooling, hold at request, idempotency_key), responses: { '201': { description: Withdrawal held/under_review }, '200': { description: Replayed }, '403': { description: Unverified/step-up/frozen }, '409': { description: Disabled or idempotency clash }, '422': { description: Policy/insufficient funds } } }
     get: { summary: List own withdrawals, responses: { '200': { description: Withdrawals } } }
@@ -142,7 +146,7 @@ paths:
     post: { summary: Cancel own withdrawal before dispatch (step-up), responses: { '200': { description: Cancelled, hold released }, '409': { description: Already dispatched/unknown } } }
   /api/v1/wallet/address-book:
     get: { summary: Own address book, responses: { '200': { description: Entries } } }
-    post: { summary: Add allowlisted destination (verified + step-up, 24h cooling), responses: { '201': { description: Entry with usable_at } } }
+    post: { summary: Add allowlisted destination+memo (checksum-validated canonical, verified + step-up, 24h cooling), responses: { '201': { description: Entry with usable_at } } }
   /api/v1/wallet/address-book/{id}:
     delete: { summary: Remove own address-book entry (step-up), responses: { '200': { description: Deleted } } }
   /staff/v1/admin/finance/withdrawals:
@@ -169,6 +173,13 @@ paths:
   /staff/v1/admin/users/{uid}/withdrawal-freeze:
     post: { summary: Freeze account withdrawals (admin.user.restrict.approve + step-up), responses: { '200': { description: Frozen } } }
     delete: { summary: Clear withdrawal freeze (step-up), responses: { '200': { description: Unfrozen } } }
+  /staff/v1/admin/finance/fee-policies:
+    get: { summary: List network-fee policies (finance.read; CS denied), responses: { '200': { description: Policies }, '403': { description: Forbidden } } }
+    post: { summary: Propose network-fee policy version (finance.payout.review + step-up), responses: { '201': { description: Proposed policy } } }
+  /staff/v1/admin/finance/fee-policies/{id}/approve:
+    post: { summary: Approve fee policy (finance.payout.approve + step-up, maker != approver, supersedes prior), responses: { '200': { description: Approved policy } } }
+  /staff/v1/admin/finance/fee-policies/{id}/reject:
+    post: { summary: Reject fee policy (finance.payout.approve + step-up, maker != approver), responses: { '200': { description: Rejected policy } } }
   /staff/v1/cs/withdrawals/{id}:
     get: { summary: CS redacted withdrawal read (no actions), responses: { '200': { description: Redacted withdrawal }, '403': { description: Forbidden } } }
   /api/v1/account/overview:

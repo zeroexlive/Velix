@@ -350,11 +350,15 @@ func (c *Client) CreateWithdrawal(ctx context.Context, req WithdrawalRequest) (W
 	if err != nil {
 		return Withdrawal{}, err
 	}
-	body, _ := json.Marshal(map[string]string{
+	payload := map[string]string{
 		"wallet_id": req.WalletID, "network": slug, "asset_id": req.AssetID,
 		"destination_address": req.DestinationAddress, "amount": req.AmountAtomic,
 		"external_reference": req.ExternalReference,
-	})
+	}
+	if req.Memo != "" {
+		payload["memo"] = req.Memo
+	}
+	body, _ := json.Marshal(payload)
 	status, data, err := c.doH(ctx, http.MethodPost, "/api/v1/withdrawals", body,
 		map[string]string{"Idempotency-Key": req.IdempotencyKey})
 	if err != nil {

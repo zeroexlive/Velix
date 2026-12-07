@@ -208,7 +208,15 @@
   "draftNotice": "Draft only — not approved.",
   "submit": "Submit",
   "consent": "I consent to storing this submission.",
-  "referenceOnly": "Reference only — not execution."
+  "referenceOnly": "Reference only — not execution.",
+  "memoTag": "Memo / tag",
+  "validateAddress": "Validate address",
+  "addressValid": "Address valid",
+  "feeEstimate": "Fee estimate",
+  "feeUnavailable": "Fee estimate unavailable (no approved policy)",
+  "confirmWithdrawal": "Confirm withdrawal",
+  "addAddress": "Add address",
+  "netAmount": "Net amount"
  },
  "fa": {
   "language": "زبان",
@@ -419,7 +427,15 @@
   "draftNotice": "فقط پیش‌نویس — تأیید نشده است.",
   "submit": "ثبت",
   "consent": "با ذخیره این درخواست موافقم.",
-  "referenceOnly": "فقط مرجع — نه اجرا."
+  "referenceOnly": "فقط مرجع — نه اجرا.",
+  "memoTag": "یادداشت / برچسب",
+  "validateAddress": "بررسی نشانی",
+  "addressValid": "نشانی معتبر است",
+  "feeEstimate": "برآورد کارمزد",
+  "feeUnavailable": "برآورد کارمزد در دسترس نیست (سیاست تأییدشده‌ای نیست)",
+  "confirmWithdrawal": "تأیید برداشت",
+  "addAddress": "افزودن نشانی",
+  "netAmount": "مبلغ خالص"
  },
  "zh-CN": {
   "language": "语言",
@@ -630,7 +646,15 @@
   "draftNotice": "仅为草稿——未获批准。",
   "submit": "提交",
   "consent": "我同意存储此提交内容。",
-  "referenceOnly": "仅供参考——非执行价格。"
+  "referenceOnly": "仅供参考——非执行价格。",
+  "memoTag": "备注 / 标签",
+  "validateAddress": "验证地址",
+  "addressValid": "地址有效",
+  "feeEstimate": "费用估算",
+  "feeUnavailable": "费用估算不可用（无已批准政策）",
+  "confirmWithdrawal": "确认提现",
+  "addAddress": "添加地址",
+  "netAmount": "净额"
  },
  "ar": {
   "language": "اللغة",
@@ -841,7 +865,15 @@
   "draftNotice": "مسودة فقط — غير معتمدة.",
   "submit": "إرسال",
   "consent": "أوافق على تخزين هذا الإرسال.",
-  "referenceOnly": "مرجعي فقط — ليس تنفيذًا."
+  "referenceOnly": "مرجعي فقط — ليس تنفيذًا.",
+  "memoTag": "مذكرة / علامة",
+  "validateAddress": "التحقق من العنوان",
+  "addressValid": "العنوان صالح",
+  "feeEstimate": "تقدير الرسوم",
+  "feeUnavailable": "تقدير الرسوم غير متاح (لا سياسة معتمدة)",
+  "confirmWithdrawal": "تأكيد السحب",
+  "addAddress": "إضافة عنوان",
+  "netAmount": "المبلغ الصافي"
  },
  "tr": {
   "language": "Dil",
@@ -1052,7 +1084,15 @@
   "draftNotice": "Yalnızca taslak — onaylanmadı.",
   "submit": "Gönder",
   "consent": "Bu gönderimin saklanmasına onay veriyorum.",
-  "referenceOnly": "Yalnızca referans — yürütme değil."
+  "referenceOnly": "Yalnızca referans — yürütme değil.",
+  "memoTag": "Not / etiket",
+  "validateAddress": "Adresi doğrula",
+  "addressValid": "Adres geçerli",
+  "feeEstimate": "Ücret tahmini",
+  "feeUnavailable": "Ücret tahmini yok (onaylı politika yok)",
+  "confirmWithdrawal": "Çekimi onayla",
+  "addAddress": "Adres ekle",
+  "netAmount": "Net tutar"
  },
  "ru": {
   "language": "Язык",
@@ -1263,7 +1303,15 @@
   "draftNotice": "Только черновик — не утверждено.",
   "submit": "Отправить",
   "consent": "Я согласен на хранение этого обращения.",
-  "referenceOnly": "Только справочно — не исполнение."
+  "referenceOnly": "Только справочно — не исполнение.",
+  "memoTag": "Memo / тег",
+  "validateAddress": "Проверить адрес",
+  "addressValid": "Адрес действителен",
+  "feeEstimate": "Оценка комиссии",
+  "feeUnavailable": "Оценка комиссии недоступна (нет утверждённой политики)",
+  "confirmWithdrawal": "Подтвердить вывод",
+  "addAddress": "Добавить адрес",
+  "netAmount": "Сумма к получению"
  },
  "de": {
   "language": "Sprache",
@@ -1474,7 +1522,15 @@
   "draftNotice": "Nur Entwurf — nicht genehmigt.",
   "submit": "Absenden",
   "consent": "Ich stimme der Speicherung zu.",
-  "referenceOnly": "Nur Referenz — keine Ausführung."
+  "referenceOnly": "Nur Referenz — keine Ausführung.",
+  "memoTag": "Memo / Tag",
+  "validateAddress": "Adresse prüfen",
+  "addressValid": "Adresse gültig",
+  "feeEstimate": "Gebührenschätzung",
+  "feeUnavailable": "Gebührenschätzung nicht verfügbar (keine genehmigte Richtlinie)",
+  "confirmWithdrawal": "Auszahlung bestätigen",
+  "addAddress": "Adresse hinzufügen",
+  "netAmount": "Nettobetrag"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1685,7 +1741,15 @@
   "draftNotice": "Chỉ là bản nháp — chưa được phê duyệt.",
   "submit": "Gửi",
   "consent": "Tôi đồng ý lưu nội dung gửi này.",
-  "referenceOnly": "Chỉ tham khảo — không phải khớp lệnh."
+  "referenceOnly": "Chỉ tham khảo — không phải khớp lệnh.",
+  "memoTag": "Ghi chú / thẻ",
+  "validateAddress": "Kiểm tra địa chỉ",
+  "addressValid": "Địa chỉ hợp lệ",
+  "feeEstimate": "Ước tính phí",
+  "feeUnavailable": "Ước tính phí không khả dụng (chưa có chính sách được duyệt)",
+  "confirmWithdrawal": "Xác nhận rút tiền",
+  "addAddress": "Thêm địa chỉ",
+  "netAmount": "Số tiền thực nhận"
  },
  "ja": {
   "language": "言語",
@@ -1896,6 +1960,14 @@
   "draftNotice": "草案のみ — 未承認。",
   "submit": "送信",
   "consent": "この送信内容の保存に同意します。",
-  "referenceOnly": "参考のみ — 約定ではありません。"
+  "referenceOnly": "参考のみ — 約定ではありません。",
+  "memoTag": "メモ / タグ",
+  "validateAddress": "アドレスを確認",
+  "addressValid": "アドレスは有効です",
+  "feeEstimate": "手数料の見積もり",
+  "feeUnavailable": "手数料の見積もりは利用できません（承認済みポリシーなし）",
+  "confirmWithdrawal": "出金を確認",
+  "addAddress": "アドレスを追加",
+  "netAmount": "受取額"
  }
 }

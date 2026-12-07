@@ -72,12 +72,31 @@ func TestWithdrawalHTTPDenyMatrixDisabledByDefault(t *testing.T) {
 	if code, b, _ := cust.do("GET", "/api/v1/wallet/withdrawals", nil, false); code != 200 || len(b["withdrawals"].([]any)) != 0 {
 		t.Fatalf("own withdrawals %d %v", code, b)
 	}
+	// Address validation: EIP-55 checksum mismatch refused; valid
+	// lower-case normalized. Fee estimate unavailable (no policy).
+	if code, _, _ := cust.do("POST", "/api/v1/wallet/address-validate", map[string]any{
+		"network": "ethereum", "asset_id": "ETH",
+		"destination_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD",
+	}, true); code != 400 {
+		t.Fatalf("checksum validate %d", code)
+	}
+	code, b, _ := cust.do("POST", "/api/v1/wallet/address-validate", map[string]any{
+		"network": "ethereum", "asset_id": "ETH",
+		"destination_address": "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed",
+	}, true)
+	if code != 200 || b["destination_address"] != "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" {
+		t.Fatalf("validate canonical %d %v", code, b)
+	}
+	code, b, _ = cust.do("POST", "/api/v1/wallet/fee-estimate", body, true)
+	if code != 200 || b["estimate"].(map[string]any)["status"] != "unavailable" {
+		t.Fatalf("fee estimate unavailable %d %v", code, b)
+	}
 	// Customer denied staff finance routes.
 	if code, _, _ := cust.do("GET", "/staff/v1/admin/finance/withdrawals", nil, false); code != 401 {
 		t.Fatalf("customer on staff route %d", code)
 	}
 	// Network status: withdrawal unavailable everywhere by default.
-	code, b, _ := anon.do("GET", "/api/v1/public/network-status", nil, false)
+	code, b, _ = anon.do("GET", "/api/v1/public/network-status", nil, false)
 	if code != 200 {
 		t.Fatalf("network status %d", code)
 	}
@@ -102,6 +121,12 @@ func TestWithdrawalHTTPDenyMatrixDisabledByDefault(t *testing.T) {
 	cs.do("POST", "/staff/v1/auth/step-up", map[string]any{"password": pw}, true)
 	if code, _, _ := cs.do("POST", "/staff/v1/admin/finance/withdrawals/wd_x/approve", map[string]any{}, true); code != 403 {
 		t.Fatalf("cs approve %d", code)
+	}
+	if code, _, _ := cs.do("GET", "/staff/v1/admin/finance/fee-policies", nil, false); code != 403 {
+		t.Fatalf("cs fee policies %d", code)
+	}
+	if code, _, _ := cs.do("POST", "/staff/v1/admin/finance/fee-policies", map[string]any{}, true); code != 403 {
+		t.Fatalf("cs propose fee policy %d", code)
 	}
 	if code, _, _ := cs.do("GET", "/staff/v1/cs/withdrawals/wd_missing", nil, false); code != 404 {
 		t.Fatalf("cs redacted read missing %d", code)

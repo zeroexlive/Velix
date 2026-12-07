@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -143,41 +142,33 @@ func (s *Service) variant(network, assetID string) (assets.NetworkAsset, error) 
 	return v, nil
 }
 
-var (
-	evmAddress  = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
-	tronAddress = regexp.MustCompile(`^T[1-9A-HJ-NP-Za-km-z]{33}$`)
-	solAddress  = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{32,44}$`)
-	tonAddress  = regexp.MustCompile(`^(EQ|UQ|kQ|0Q)[A-Za-z0-9_-]{46}$`)
-)
-
-// ValidateAddress checks destination format per network. Format only:
-// checksum verification per chain remains a listing-gate item and is
-// disclosed in docs; a malformed address is always refused.
+// ValidateAddress checks destination checksum/format per network
+// (EIP-55, Tron base58check, Solana 32-byte base58, TON CRC16/raw).
 func ValidateAddress(network, address string) error {
-	address = strings.TrimSpace(address)
-	ok := false
-	switch network {
-	case "ethereum", "bsc":
-		ok = evmAddress.MatchString(address)
-	case "tron":
-		ok = tronAddress.MatchString(address)
-	case "solana":
-		ok = solAddress.MatchString(address)
-	case "ton":
-		ok = tonAddress.MatchString(address)
-	default:
-		return fmt.Errorf("%w: unknown network %q", ErrUnsupported, network)
-	}
-	if !ok {
-		return fmt.Errorf("%w: destination address format invalid for %s", ErrValidation, network)
+	_, err := assets.NormalizeAddress(network, address)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	return nil
 }
 
-func (s *Service) policyAmounts(assetID string) (fee, min, max, review, daily *big.Int, count int, err error) {
+// NormalizeDestination returns canonical destination + memo or refuses.
+func NormalizeDestination(network, address, memo string) (string, string, error) {
+	canonical, err := assets.NormalizeAddress(network, address)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	memo, err = assets.ValidateMemo(network, memo)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return canonical, memo, nil
+}
+
+func (s *Service) policyAmounts(assetID string) (min, max, review, daily *big.Int, count int, err error) {
 	p, ok := s.Policies[assetID]
 	if !ok {
-		return nil, nil, nil, nil, nil, 0, fmt.Errorf("%w: no withdrawal policy for %s", ErrUnsupported, assetID)
+		return nil, nil, nil, nil, 0, fmt.Errorf("%w: no withdrawal policy for %s", ErrUnsupported, assetID)
 	}
 	a, _ := assets.Lookup(assetID)
 	parse := func(v string) *big.Int {
@@ -187,13 +178,15 @@ func (s *Service) policyAmounts(assetID string) (fee, min, max, review, daily *b
 		}
 		return n
 	}
-	fee, min, max, review, daily = parse(p.Fee), parse(p.Min), parse(p.Max), parse(p.ReviewAbove), parse(p.DailyLimit)
-	return fee, min, max, review, daily, p.MaxPerDayCount, err
+	min, max, review, daily = parse(p.Min), parse(p.Max), parse(p.ReviewAbove), parse(p.DailyLimit)
+	return min, max, review, daily, p.MaxPerDayCount, err
 }
 
 // Quote previews fee/net for a gross decimal amount without creating
-// anything. Disabled variants refuse honestly.
-func (s *Service) Quote(network, assetID, grossDecimal string) (map[string]string, error) {
+// anything. Disabled variants refuse honestly; without an approved
+// network-fee policy the quote reports fee_estimate_status=unavailable
+// with no invented fee/net.
+func (s *Service) Quote(ctx context.Context, network, assetID, grossDecimal string) (map[string]string, error) {
 	if _, err := s.variant(network, assetID); err != nil {
 		return nil, err
 	}
@@ -202,38 +195,49 @@ func (s *Service) Quote(network, assetID, grossDecimal string) (map[string]strin
 	if err != nil {
 		return nil, fmt.Errorf("%w: amount", ErrValidation)
 	}
-	fee, min, max, _, _, _, err := s.policyAmounts(assetID)
+	min, max, _, _, _, err := s.policyAmounts(assetID)
 	if err != nil {
 		return nil, err
 	}
-	if gross.Cmp(min) < 0 || gross.Cmp(max) > 0 || gross.Cmp(fee) <= 0 {
-		return nil, fmt.Errorf("%w: amount outside min/max or below fee", ErrLimit)
+	if gross.Cmp(min) < 0 || gross.Cmp(max) > 0 {
+		return nil, fmt.Errorf("%w: amount outside min/max", ErrLimit)
 	}
-	net := new(big.Int).Sub(gross, fee)
-	return map[string]string{
+	est, err := s.EstimateFee(ctx, network, assetID, grossDecimal)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{
 		"network": network, "asset_id": assetID,
-		"gross": assets.FormatDecimal(gross, a.Decimals),
-		"fee":   assets.FormatDecimal(fee, a.Decimals),
-		"net":   assets.FormatDecimal(net, a.Decimals),
-	}, nil
+		"gross":               assets.FormatDecimal(gross, a.Decimals),
+		"fee_estimate_status": est.Status,
+	}
+	if est.Status == "available" {
+		out["fee"], out["net"] = est.Fee, est.Net
+		out["fee_policy_id"] = est.PolicyID
+		out["fee_policy_version"] = fmt.Sprint(est.PolicyVersion)
+	} else {
+		out["fee_estimate_reason"] = est.Reason
+	}
+	return out, nil
 }
 
 // --- Address book ---
 
-func (s *Service) AddAddressBookEntry(ctx context.Context, uid, network, assetID, address, label string) (AddressBookEntry, error) {
+func (s *Service) AddAddressBookEntry(ctx context.Context, uid, network, assetID, address, memo, label string) (AddressBookEntry, error) {
 	if _, ok := assets.LookupVariant(network, assetID); !ok {
 		return AddressBookEntry{}, fmt.Errorf("%w: %s:%s", ErrUnsupported, network, assetID)
 	}
-	if err := ValidateAddress(network, address); err != nil {
+	canonical, memo, err := NormalizeDestination(network, address, memo)
+	if err != nil {
 		return AddressBookEntry{}, err
 	}
-	if existing, err := s.Store.AddressBookLookup(ctx, uid, network, assetID, address); err == nil {
+	if existing, err := s.Store.AddressBookLookup(ctx, uid, network, assetID, canonical, memo); err == nil {
 		return existing, nil // re-adding never resets the cooling clock
 	}
 	now := s.now()
 	entry := AddressBookEntry{
 		ID: newID("addrbk_"), OwnerUID: uid, Network: network, AssetID: assetID,
-		Address: strings.TrimSpace(address), Label: strings.TrimSpace(label),
+		Address: canonical, Memo: memo, Label: strings.TrimSpace(label),
 		UsableAt: now.Add(s.CoolingPeriod), CreatedAt: now,
 	}
 	if err := s.Store.CreateAddressBookEntry(ctx, entry); err != nil {
@@ -302,8 +306,15 @@ func (s *Service) Request(ctx context.Context, uid string, in RequestInput) (Wit
 	if len(strings.TrimSpace(in.IdempotencyKey)) < 8 || len(in.IdempotencyKey) > 200 {
 		return Withdrawal{}, false, fmt.Errorf("%w: idempotency key required (8-200 chars)", ErrValidation)
 	}
+	canonicalDest, canonicalMemo, normErr := NormalizeDestination(in.Network, in.Destination, in.Memo)
+	if normErr != nil {
+		// Still check idempotency first for exact replays of accepted
+		// requests; a malformed new request refuses below via variant/
+		// validation ordering. Use raw values for the hash lookup only.
+		canonicalDest, canonicalMemo = strings.TrimSpace(in.Destination), in.Memo
+	}
 	hash := payloadHash("withdrawal", uid, in.Network, in.AssetID,
-		strings.TrimSpace(in.Destination), in.Memo, in.GrossDecimal)
+		canonicalDest, canonicalMemo, in.GrossDecimal)
 	if existing, err := s.Store.WithdrawalByIdempotencyKey(ctx, uid, in.IdempotencyKey); err == nil {
 		if existing.PayloadHash != hash {
 			return Withdrawal{}, false, ErrConflict
@@ -318,13 +329,14 @@ func (s *Service) Request(ctx context.Context, uid string, in RequestInput) (Wit
 	if s.frozen(ctx, uid) {
 		return Withdrawal{}, false, ErrFrozen
 	}
-	if err := ValidateAddress(in.Network, in.Destination); err != nil {
-		return Withdrawal{}, false, err
+	if normErr != nil {
+		return Withdrawal{}, false, normErr
 	}
+	in.Destination, in.Memo = canonicalDest, canonicalMemo
 	if s.RequireAllowlist {
-		entry, err := s.Store.AddressBookLookup(ctx, uid, in.Network, in.AssetID, in.Destination)
+		entry, err := s.Store.AddressBookLookup(ctx, uid, in.Network, in.AssetID, in.Destination, in.Memo)
 		if err != nil {
-			return Withdrawal{}, false, fmt.Errorf("%w: destination is not in the address book", ErrAllowlist)
+			return Withdrawal{}, false, fmt.Errorf("%w: destination+memo is not in the address book", ErrAllowlist)
 		}
 		if s.now().Before(entry.UsableAt) {
 			return Withdrawal{}, false, fmt.Errorf("%w: destination cooling until %s", ErrAllowlist, entry.UsableAt.Format(time.RFC3339))
@@ -335,13 +347,21 @@ func (s *Service) Request(ctx context.Context, uid string, in RequestInput) (Wit
 	if err != nil || gross.Sign() <= 0 {
 		return Withdrawal{}, false, fmt.Errorf("%w: amount must be a positive exact decimal", ErrValidation)
 	}
-	fee, min, max, reviewAbove, daily, maxCount, err := s.policyAmounts(in.AssetID)
+	min, max, reviewAbove, daily, maxCount, err := s.policyAmounts(in.AssetID)
 	if err != nil {
 		return Withdrawal{}, false, err
 	}
 	if gross.Cmp(min) < 0 || gross.Cmp(max) > 0 {
 		return Withdrawal{}, false, fmt.Errorf("%w: amount outside min/max", ErrLimit)
 	}
+	feePolicy, err := s.Store.ActiveFeePolicy(ctx, in.Network, in.AssetID)
+	if errors.Is(err, ErrNotFound) {
+		return Withdrawal{}, false, fmt.Errorf("%w: no approved network-fee policy for %s:%s; fee estimate unavailable", ErrDisabled, in.Network, in.AssetID)
+	}
+	if err != nil {
+		return Withdrawal{}, false, err
+	}
+	fee := computeFee(feePolicy, gross)
 	if gross.Cmp(fee) <= 0 {
 		return Withdrawal{}, false, fmt.Errorf("%w: amount does not cover fee", ErrLimit)
 	}
@@ -373,9 +393,11 @@ func (s *Service) Request(ctx context.Context, uid string, in RequestInput) (Wit
 	now := s.now()
 	w := Withdrawal{
 		ID: newID("wd_"), OwnerUID: uid, Network: in.Network, AssetID: in.AssetID,
-		DestinationAddress: strings.TrimSpace(in.Destination), Memo: in.Memo,
+		DestinationAddress: in.Destination, Memo: in.Memo,
 		GrossAtomic: gross.String(), FeeAtomic: fee.String(), NetAtomic: net.String(),
 		Status: StatusRequested, IdempotencyKey: in.IdempotencyKey, PayloadHash: hash,
+		FeePolicyID: feePolicy.ID, FeePolicyVersion: feePolicy.Version,
+		EstimatedFeeAtomic: fee.String(), FeeReconStatus: "pending",
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.Store.CreateWithdrawal(ctx, w); err != nil {
@@ -621,9 +643,9 @@ func (s *Service) dispatchLocked(ctx context.Context, w Withdrawal) (Withdrawal,
 		Network:            w.Network,
 		AssetID:            assetID,
 		AmountAtomic:       netNetwork.String(),
-		DestinationAddress: w.DestinationAddress,
-		ExternalReference:  w.ID,
-		IdempotencyKey:     "velix-wd-" + w.ID,
+		DestinationAddress: w.DestinationAddress, Memo: w.Memo,
+		ExternalReference: w.ID,
+		IdempotencyKey:    "velix-wd-" + w.ID,
 	})
 	if err != nil {
 		var upErr *custody.UpstreamError
@@ -659,8 +681,13 @@ func (s *Service) applyCustodyLocked(ctx context.Context, w Withdrawal, up custo
 			netNetwork = n.String()
 		}
 	}
+	upDest := up.DestinationAddress
+	if normalized, err := assets.NormalizeAddress(w.Network, upDest); err == nil {
+		upDest = normalized
+	}
 	if up.ExternalReference != "" && up.ExternalReference != w.ID ||
-		!strings.EqualFold(up.DestinationAddress, w.DestinationAddress) ||
+		upDest != w.DestinationAddress ||
+		(up.Memo != "" && up.Memo != w.Memo) ||
 		(netNetwork != "" && up.AmountAtomic != netNetwork) {
 		w.Status, w.Reason, w.UpdatedAt = StatusUnknown,
 			"custody record does not match bound intent", s.now()
@@ -669,6 +696,7 @@ func (s *Service) applyCustodyLocked(ctx context.Context, w Withdrawal, up custo
 		return w, nil
 	}
 	w.CustodyID, w.CustodyStatus, w.ChainTxHash = up.ID, up.Status, up.ChainTxHash
+	recordActualFee(&w, v, up)
 	switch up.Status {
 	case "completed":
 		gross, _ := ledger.ParseAtomic(w.GrossAtomic)

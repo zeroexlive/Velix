@@ -728,3 +728,33 @@ Failed/unrun: live PostgreSQL NOT run (no server/Docker on cell;
 migration 0014 + search_path pool compile-reviewed). GitHub CI not run.
 Authenticated demo order flow verified by API tests, not screenshot
 (screenshot shows pre-start state). Nothing pushed for this tranche.
+
+## Address/memo/fee tranche — 2026-12-07 (local only, not pushed)
+Delivered: checksum address validators (`internal/assets/address.go`):
+EIP-55 (mixed-case enforced, canonical checksummed), Tron base58check,
+Solana base58 32-byte, TON friendly CRC16 + raw; applied at address-book
+add, withdrawal request, and custody deposit-address activation; no BTC,
+USDT variants still enable-refused. Memo/tag policy per network (TON
+comment <=128, Solana/Tron <=256, EVM memo refused not dropped), bound
+into address-book identity + withdrawal intent + Custodium payload
+(contract-double echoes; live field name unverified), shown in GUI
+confirmation, CS sees memo_present only. Versioned maker-checker
+network-fee policies (flat+bps clamped min/max, migration 0015, no seed
+rows): no approved policy = estimate unavailable + requests refuse (no
+invented fee); estimate/address-validate endpoints, staff fee-policy
+routes (CS denied), fee snapshot + estimated-vs-actual reconciliation
+on Custodium report. GUI validation feedback + fee preview + confirm
+step, 8 keys x 9 locales (unreviewed). OpenAPI v1.5.0-sandbox (252 paths).
+Verified: `go vet ./...`, `go test ./...` pass; race withdrawals/assets
+pass; validator vectors (EIP-55 spec, Tron/Solana/TON known-good/bad),
+fee clamp/supersede/maker-checker, memo binding, actual-fee variance
+tests; frontend build pass; smoke readyz launch_gates=blocked
+pilot_decision=no_go trade_ready=false withdrawals=disabled, anon
+fee-estimate/address-validate 401, production refused exit 2.
+Screenshots vanilla Chrome Headless Shell in
+`~/workspace/your_files/velix-address/` (withdrawal panel 1440, mobile
+390, fa RTL), visually inspected: honest disabled state.
+Failed/unrun: live PostgreSQL NOT run (migration 0015 compile-reviewed);
+GitHub CI not run; live Custodium memo/actual-fee fields unverified;
+fee estimation is policy-based, not live network conditions; gas
+expense journals still open. Nothing pushed for this tranche.

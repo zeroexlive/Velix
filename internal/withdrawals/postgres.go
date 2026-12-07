@@ -22,7 +22,9 @@ const wdCols = `id, owner_uid, network, asset_id, destination_address, memo,
 	gross_atomic::text, fee_atomic::text, net_atomic::text, status,
 	COALESCE(hold_id,''), COALESCE(journal_id,''), custody_id, custody_status,
 	chain_tx_hash, idempotency_key, payload_hash, reviewed_by, approved_by,
-	reason, dispatch_attempts, created_at, updated_at`
+	reason, dispatch_attempts, fee_policy_id, fee_policy_version,
+	COALESCE(estimated_fee_atomic::text,''), COALESCE(actual_fee_atomic::text,''), COALESCE(fee_variance_atomic::text,''),
+	fee_recon_status, created_at, updated_at`
 
 func scanWithdrawal(row pgx.Row) (Withdrawal, error) {
 	var w Withdrawal
@@ -51,13 +53,17 @@ func (s *PostgresStore) CreateWithdrawal(ctx context.Context, w Withdrawal) erro
 		 gross_atomic, fee_atomic, net_atomic, status, hold_id, journal_id,
 		 custody_id, custody_status, chain_tx_hash, idempotency_key,
 		 payload_hash, reviewed_by, approved_by, reason, dispatch_attempts,
+		 fee_policy_id, fee_policy_version, estimated_fee_atomic,
+		 actual_fee_atomic, fee_variance_atomic, fee_recon_status,
 		 created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
 		w.ID, w.OwnerUID, w.Network, w.AssetID, w.DestinationAddress, w.Memo,
 		w.GrossAtomic, w.FeeAtomic, w.NetAtomic, w.Status, orNil(w.HoldID),
 		orNil(w.JournalID), w.CustodyID, w.CustodyStatus, w.ChainTxHash,
 		w.IdempotencyKey, w.PayloadHash, w.ReviewedBy, w.ApprovedBy, w.Reason,
-		w.DispatchAttempts, w.CreatedAt, w.UpdatedAt)
+		w.DispatchAttempts, w.FeePolicyID, w.FeePolicyVersion,
+		orNil(w.EstimatedFeeAtomic), orNil(w.ActualFeeAtomic),
+		orNil(w.FeeVarianceAtomic), w.FeeReconStatus, w.CreatedAt, w.UpdatedAt)
 	return err
 }
 
@@ -65,10 +71,12 @@ func (s *PostgresStore) UpdateWithdrawal(ctx context.Context, w Withdrawal) erro
 	tag, err := s.Pool.Exec(ctx, `UPDATE withdrawals SET
 		status=$2, hold_id=$3, journal_id=$4, custody_id=$5, custody_status=$6,
 		chain_tx_hash=$7, reviewed_by=$8, approved_by=$9, reason=$10,
-		dispatch_attempts=$11, updated_at=$12 WHERE id=$1`,
+		dispatch_attempts=$11, actual_fee_atomic=$12, fee_variance_atomic=$13,
+		fee_recon_status=$14, updated_at=$15 WHERE id=$1`,
 		w.ID, w.Status, orNil(w.HoldID), orNil(w.JournalID), w.CustodyID,
 		w.CustodyStatus, w.ChainTxHash, w.ReviewedBy, w.ApprovedBy, w.Reason,
-		w.DispatchAttempts, w.UpdatedAt)
+		w.DispatchAttempts, orNil(w.ActualFeeAtomic), orNil(w.FeeVarianceAtomic),
+		w.FeeReconStatus, w.UpdatedAt)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
@@ -139,12 +147,12 @@ func (s *PostgresStore) ListAllWithdrawals(ctx context.Context, limit int) ([]Wi
 		ORDER BY created_at DESC LIMIT $1`, limit)
 }
 
-const abCols = `id, owner_uid, network, asset_id, address, label, usable_at, created_at`
+const abCols = `id, owner_uid, network, asset_id, address, memo, label, usable_at, created_at`
 
 func scanAddressBook(row pgx.Row) (AddressBookEntry, error) {
 	var e AddressBookEntry
 	err := row.Scan(&e.ID, &e.OwnerUID, &e.Network, &e.AssetID, &e.Address,
-		&e.Label, &e.UsableAt, &e.CreatedAt)
+		&e.Memo, &e.Label, &e.UsableAt, &e.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -153,9 +161,9 @@ func scanAddressBook(row pgx.Row) (AddressBookEntry, error) {
 
 func (s *PostgresStore) CreateAddressBookEntry(ctx context.Context, e AddressBookEntry) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO address_book (`+abCols+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-		ON CONFLICT (owner_uid, network, asset_id, address) DO NOTHING`,
-		e.ID, e.OwnerUID, e.Network, e.AssetID, e.Address, e.Label, e.UsableAt, e.CreatedAt)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (owner_uid, network, asset_id, address, memo) DO NOTHING`,
+		e.ID, e.OwnerUID, e.Network, e.AssetID, e.Address, e.Memo, e.Label, e.UsableAt, e.CreatedAt)
 	return err
 }
 
@@ -185,10 +193,81 @@ func (s *PostgresStore) DeleteAddressBookEntry(ctx context.Context, uid, id stri
 	return err
 }
 
-func (s *PostgresStore) AddressBookLookup(ctx context.Context, uid, network, assetID, address string) (AddressBookEntry, error) {
+func (s *PostgresStore) AddressBookLookup(ctx context.Context, uid, network, assetID, address, memo string) (AddressBookEntry, error) {
 	return scanAddressBook(s.Pool.QueryRow(ctx, `SELECT `+abCols+` FROM address_book
-		WHERE owner_uid=$1 AND network=$2 AND asset_id=$3 AND lower(address)=lower($4)`,
-		uid, network, assetID, address))
+		WHERE owner_uid=$1 AND network=$2 AND asset_id=$3 AND address=$4 AND memo=$5`,
+		uid, network, assetID, address, memo))
+}
+
+const feeCols = `id, network, asset_id, version, flat_atomic::text, bps,
+	min_atomic::text, max_atomic::text, status, proposed_by, approved_by,
+	reason, created_at, COALESCE(decided_at, 'epoch'::timestamptz)`
+
+func scanFeePolicy(row pgx.Row) (NetworkFeePolicy, error) {
+	var p NetworkFeePolicy
+	err := row.Scan(&p.ID, &p.Network, &p.AssetID, &p.Version, &p.FlatAtomic,
+		&p.Bps, &p.MinAtomic, &p.MaxAtomic, &p.Status, &p.ProposedBy,
+		&p.ApprovedBy, &p.Reason, &p.CreatedAt, &p.DecidedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+func (s *PostgresStore) CreateFeePolicy(ctx context.Context, p NetworkFeePolicy) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO network_fee_policies
+		(id, network, asset_id, version, flat_atomic, bps, min_atomic,
+		 max_atomic, status, proposed_by, approved_by, reason, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		p.ID, p.Network, p.AssetID, p.Version, p.FlatAtomic, p.Bps,
+		p.MinAtomic, p.MaxAtomic, p.Status, p.ProposedBy, p.ApprovedBy,
+		p.Reason, p.CreatedAt)
+	return err
+}
+
+func (s *PostgresStore) UpdateFeePolicy(ctx context.Context, p NetworkFeePolicy) error {
+	var decided any
+	if !p.DecidedAt.IsZero() {
+		decided = p.DecidedAt
+	}
+	tag, err := s.Pool.Exec(ctx, `UPDATE network_fee_policies SET
+		status=$2, approved_by=$3, reason=$4, decided_at=$5 WHERE id=$1`,
+		p.ID, p.Status, p.ApprovedBy, p.Reason, decided)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+func (s *PostgresStore) FeePolicyByID(ctx context.Context, id string) (NetworkFeePolicy, error) {
+	return scanFeePolicy(s.Pool.QueryRow(ctx,
+		`SELECT `+feeCols+` FROM network_fee_policies WHERE id=$1`, id))
+}
+
+func (s *PostgresStore) ListFeePolicies(ctx context.Context, network, assetID string) ([]NetworkFeePolicy, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+feeCols+` FROM network_fee_policies
+		WHERE ($1='' OR network=$1) AND ($2='' OR asset_id=$2)
+		ORDER BY network, asset_id, version DESC LIMIT 500`, network, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NetworkFeePolicy
+	for rows.Next() {
+		p, err := scanFeePolicy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ActiveFeePolicy(ctx context.Context, network, assetID string) (NetworkFeePolicy, error) {
+	return scanFeePolicy(s.Pool.QueryRow(ctx, `SELECT `+feeCols+`
+		FROM network_fee_policies
+		WHERE network=$1 AND asset_id=$2 AND status='approved'
+		ORDER BY version DESC LIMIT 1`, network, assetID))
 }
 
 func (s *PostgresStore) SetFreeze(ctx context.Context, f Freeze) error {

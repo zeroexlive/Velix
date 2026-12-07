@@ -241,7 +241,7 @@ func (d *Double) createDepositAddress(w http.ResponseWriter, r *http.Request, bo
 	addr := custody.Address{
 		ID: "addr_" + walletID + "_" + in.Network, WalletID: walletID,
 		Network: in.Network, Status: "active", WalletStatus: "active", Created: true,
-		Address: "sandbox_" + in.Network + "_" + walletID,
+		Address: sandboxAddress(in.Network),
 	}
 	d.addresses[key] = addr
 	writeJSON(w, 201, addr)
@@ -373,6 +373,7 @@ func (d *Double) createWithdrawal(w http.ResponseWriter, r *http.Request, body [
 		Network            string `json:"network"`
 		AssetID            string `json:"asset_id"`
 		DestinationAddress string `json:"destination_address"`
+		Memo               string `json:"memo"`
 		Amount             string `json:"amount"`
 		ExternalReference  string `json:"external_reference"`
 	}
@@ -388,7 +389,7 @@ func (d *Double) createWithdrawal(w http.ResponseWriter, r *http.Request, body [
 		existing := d.withdrawals[existingID]
 		d.mu.Unlock()
 		if existing.DestinationAddress != in.DestinationAddress ||
-			existing.AmountAtomic != in.Amount || existing.WalletID != in.WalletID {
+			existing.AmountAtomic != in.Amount || existing.WalletID != in.WalletID || existing.Memo != in.Memo {
 			writeJSON(w, 409, map[string]any{"detail": "idempotency_conflict"})
 			return
 		}
@@ -416,7 +417,7 @@ func (d *Double) createWithdrawal(w http.ResponseWriter, r *http.Request, body [
 	wd := custody.Withdrawal{
 		ID: fmt.Sprintf("cwd_%d", d.wdSeq), WalletID: in.WalletID,
 		Network: in.Network, AssetSymbol: symbol, AssetID: in.AssetID,
-		DestinationAddress: in.DestinationAddress, AmountAtomic: in.Amount,
+		DestinationAddress: in.DestinationAddress, Memo: in.Memo, AmountAtomic: in.Amount,
 		Status: status, ExternalReference: in.ExternalReference,
 		CreatedAt: d.Now().Format(time.RFC3339),
 	}
@@ -529,4 +530,31 @@ func (d *Double) walletBalances(w http.ResponseWriter, r *http.Request, _ []byte
 		items = []custody.WalletBalance{}
 	}
 	writeJSON(w, 200, map[string]any{"wallet_id": r.PathValue("id"), "items": items, "total": len(items)})
+}
+
+// sandboxAddress returns a checksum-valid synthetic address per network
+// slug so deposit-address validation exercises the real validators.
+func sandboxAddress(slug string) string {
+	switch {
+	case strings.HasPrefix(slug, "ethereum"), strings.HasPrefix(slug, "bsc"):
+		return "0x1111111111111111111111111111111111111111"
+	case strings.HasPrefix(slug, "tron"):
+		return "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	case strings.HasPrefix(slug, "solana"):
+		return "11111111111111111111111111111111"
+	case strings.HasPrefix(slug, "ton"):
+		return "EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N"
+	}
+	return "sandbox_" + slug
+}
+
+// SetWithdrawalActualFee sets the Custodium-reported actual fee
+// (network-precision atomic) + fee asset on a recorded withdrawal.
+func (d *Double) SetWithdrawalActualFee(id, actualFeeAtomic, feeAsset string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if wd, ok := d.withdrawals[id]; ok {
+		wd.ActualFeeAtomic, wd.FeeAssetSymbol = actualFeeAtomic, feeAsset
+		d.withdrawals[id] = wd
+	}
 }

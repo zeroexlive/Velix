@@ -10,10 +10,19 @@ No real funds, mainnet, funded testnet or production signing.
 
 1. Verified-active customer, step-up, rate limit (10/min).
 2. Destination must be in the address book and past the 24h cooling
-   period; address format is validated per network (EVM/Tron/Solana/TON
-   format only — per-chain checksum verification is a listing-gate item).
-3. Exact decimal gross amount; flat fee per asset (sandbox policy v1);
-   min/max, daily velocity sum + count, freeze flag checks.
+   period. Addresses are checksum-validated and stored canonical:
+   EIP-55 (mixed-case enforced), Tron base58check, Solana 32-byte
+   base58, TON friendly CRC16/raw. Custody-returned deposit addresses
+   pass the same validators before activation. Memo/tag policy per
+   network (TON comment ≤128, Solana/Tron ≤256, EVM memo refused rather
+   than dropped); memo is bound into the address-book identity and the
+   Custodium intent payload.
+3. Exact decimal gross amount; fee from the approved versioned
+   network-fee policy (maker-checker, flat + bps clamped min/max).
+   No approved policy = fee estimate unavailable and requests refuse;
+   no fee is ever invented. Estimate/actual/variance are snapshotted
+   and reconciled against Custodium-reported actual fee. Min/max,
+   daily velocity sum + count, freeze flag checks.
 4. Gross held at request (`available -> hold`). Above the review
    threshold the withdrawal is `under_review`: finance operator reviews
    (maker), a different finance approver approves (checker), both with
@@ -63,7 +72,7 @@ the existing maker-checker adjustment path. Daily snapshots are stored
 - Funded testnet qualification, pooled-funding proof against live
   Custodium, and production signing remain gated (pack Phase 5 gate not
   met by sandbox/double evidence).
-- Address checksum validation, memo/tag enforcement per chain, fee
-  estimation from network conditions, and gas expense journals are not
-  implemented; flat sandbox fees are disclosed in quotes.
+- Fee estimation is policy-based, not live network-condition based;
+  gas expense journals are not implemented. Custodium memo field name
+  is contract-double verified only, not live-verified.
 - Live PostgreSQL/CI not run on the build cell (see AGENTS.md).

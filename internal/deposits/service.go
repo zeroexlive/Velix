@@ -120,7 +120,25 @@ func (s *Service) attemptProvision(ctx context.Context, rec AddressRecord) (Addr
 		}
 		return rec, err
 	}
-	rec.WalletID, rec.Address, rec.Memo = addr.WalletID, addr.Address, addr.Memo
+	// Custody-returned deposit address must pass the same checksum
+	// validators as withdrawal destinations before it is shown active.
+	canonical, err := assets.NormalizeAddress(rec.Network, addr.Address)
+	if err == nil {
+		var memo string
+		memo, err = assets.ValidateMemo(rec.Network, addr.Memo)
+		if err == nil {
+			rec.WalletID, rec.Address, rec.Memo = addr.WalletID, canonical, memo
+		}
+	}
+	if err != nil {
+		rec.Status = AddressProvisioning
+		rec.LastError = "custody returned invalid deposit address/memo: " + err.Error()
+		backoff := 30 * time.Second << min(rec.Attempts-1, 5)
+		next := s.now().Add(backoff)
+		rec.NextRetryAt = &next
+		_ = s.Store.UpsertAddress(ctx, rec)
+		return rec, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
 	rec.Status, rec.LastError, rec.NextRetryAt = AddressActive, "", nil
 	if err := s.Store.UpsertAddress(ctx, rec); err != nil {
 		return AddressRecord{}, err

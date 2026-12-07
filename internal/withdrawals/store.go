@@ -23,7 +23,7 @@ type Store interface {
 	CreateAddressBookEntry(ctx context.Context, e AddressBookEntry) error
 	ListAddressBook(ctx context.Context, uid string) ([]AddressBookEntry, error)
 	DeleteAddressBookEntry(ctx context.Context, uid, id string) error
-	AddressBookLookup(ctx context.Context, uid, network, assetID, address string) (AddressBookEntry, error)
+	AddressBookLookup(ctx context.Context, uid, network, assetID, address, memo string) (AddressBookEntry, error)
 
 	SetFreeze(ctx context.Context, f Freeze) error
 	ClearFreeze(ctx context.Context, uid string) error
@@ -40,6 +40,12 @@ type Store interface {
 	SaveReconSnapshot(ctx context.Context, s ReconSnapshot) error
 	LatestReconSnapshot(ctx context.Context) (ReconSnapshot, error)
 	ListReconSnapshots(ctx context.Context, limit int) ([]ReconSnapshot, error)
+
+	CreateFeePolicy(ctx context.Context, p NetworkFeePolicy) error
+	UpdateFeePolicy(ctx context.Context, p NetworkFeePolicy) error
+	FeePolicyByID(ctx context.Context, id string) (NetworkFeePolicy, error)
+	ListFeePolicies(ctx context.Context, network, assetID string) ([]NetworkFeePolicy, error)
+	ActiveFeePolicy(ctx context.Context, network, assetID string) (NetworkFeePolicy, error)
 
 	// Custody webhook event linkage (shared custody_events table).
 	InsertCustodyEvent(ctx context.Context, eventID, eventType string, body []byte, now time.Time) error

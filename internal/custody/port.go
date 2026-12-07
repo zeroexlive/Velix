@@ -133,6 +133,7 @@ type WithdrawalRequest struct {
 	AssetID            string // custody asset id
 	AmountAtomic       string // network-precision integer string
 	DestinationAddress string
+	Memo               string // bound memo/tag, empty when network carries none
 	ExternalReference  string
 	IdempotencyKey     string
 }
@@ -148,6 +149,7 @@ type Withdrawal struct {
 	AssetSymbol        string `json:"asset"`
 	AssetID            string `json:"asset_id,omitempty"`
 	DestinationAddress string `json:"destination_address"`
+	Memo               string `json:"memo,omitempty"`
 	AmountAtomic       string `json:"amount"`
 	Status             string `json:"status"`
 	StatusReason       string `json:"status_reason,omitempty"`

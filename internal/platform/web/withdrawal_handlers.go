@@ -23,6 +23,8 @@ func (s *Server) registerWithdrawalRoutes() {
 		return s.authed(identity.RealmCustomer, s.requirePerm(rbac.PermCustomerWalletOwn, h))
 	}
 	s.mux.HandleFunc("POST /api/v1/wallet/withdrawal-quote", cust(s.handleWithdrawalQuote))
+	s.mux.HandleFunc("POST /api/v1/wallet/fee-estimate", cust(s.handleFeeEstimate))
+	s.mux.HandleFunc("POST /api/v1/wallet/address-validate", cust(s.handleAddressValidate))
 	s.mux.HandleFunc("POST /api/v1/wallet/withdrawals", cust(s.requireStepUp(s.handleRequestWithdrawal)))
 	s.mux.HandleFunc("GET /api/v1/wallet/withdrawals", s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleListWithdrawals))
 	s.mux.HandleFunc("GET /api/v1/wallet/withdrawals/{id}", s.customerAuth("read", rbac.PermCustomerWalletOwn, s.handleGetWithdrawal))
@@ -62,6 +64,14 @@ func (s *Server) registerWithdrawalRoutes() {
 		staff(rbac.PermUserRestrictApprove, s.requireStepUp(s.handleFreeze)))
 	s.mux.HandleFunc("DELETE /staff/v1/admin/users/{uid}/withdrawal-freeze",
 		staff(rbac.PermUserRestrictApprove, s.requireStepUp(s.handleUnfreeze)))
+	s.mux.HandleFunc("GET /staff/v1/admin/finance/fee-policies",
+		staff(rbac.PermFinanceRead, s.handleListFeePolicies))
+	s.mux.HandleFunc("POST /staff/v1/admin/finance/fee-policies",
+		staff(rbac.PermPayoutReview, s.requireStepUp(s.handleProposeFeePolicy)))
+	s.mux.HandleFunc("POST /staff/v1/admin/finance/fee-policies/{id}/approve",
+		staff(rbac.PermPayoutApprove, s.requireStepUp(s.handleDecideFeePolicy(true))))
+	s.mux.HandleFunc("POST /staff/v1/admin/finance/fee-policies/{id}/reject",
+		staff(rbac.PermPayoutApprove, s.requireStepUp(s.handleDecideFeePolicy(false))))
 	s.mux.HandleFunc("GET /staff/v1/cs/withdrawals/{id}",
 		staff(rbac.PermSupportCaseRead, s.handleCSWithdrawal))
 }
@@ -77,6 +87,10 @@ type withdrawalBody struct {
 	Reason         string `json:"reason"`
 	Note           string `json:"note"`
 	WalletID       string `json:"wallet_id"`
+	Flat           string `json:"flat"`
+	Min            string `json:"min"`
+	Max            string `json:"max"`
+	Bps            int    `json:"bps"`
 }
 
 func (b *withdrawalBody) normalize() {
@@ -101,7 +115,7 @@ func (s *Server) handleWithdrawalQuote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.normalize()
-	quote, err := s.withdrawals.Quote(body.Network, body.AssetID, body.Amount)
+	quote, err := s.withdrawals.Quote(r.Context(), body.Network, body.AssetID, body.Amount)
 	if err != nil {
 		s.withdrawalError(w, r, err)
 		return
@@ -211,7 +225,7 @@ func (s *Server) handleAddAddressBook(w http.ResponseWriter, r *http.Request) {
 	}
 	body.normalize()
 	entry, err := s.withdrawals.AddAddressBookEntry(r.Context(), authFrom(r).Account.UID,
-		body.Network, body.AssetID, body.Destination, body.Label)
+		body.Network, body.AssetID, body.Destination, body.Memo, body.Label)
 	if err != nil {
 		s.withdrawalError(w, r, err)
 		return
@@ -405,6 +419,7 @@ func (s *Server) handleCSWithdrawal(w http.ResponseWriter, r *http.Request) {
 		"asset_id": wd.AssetID, "destination_address": maskMiddle(wd.DestinationAddress),
 		"gross_atomic": wd.GrossAtomic, "fee_atomic": wd.FeeAtomic,
 		"net_atomic": wd.NetAtomic, "status": wd.Status,
+		"memo_present": wd.Memo != "", "fee_recon_status": wd.FeeReconStatus,
 		"custody_status": wd.CustodyStatus, "chain_tx_hash": maskMiddle(wd.ChainTxHash),
 		"reason": wd.Reason, "created_at": wd.CreatedAt, "updated_at": wd.UpdatedAt,
 	}})
@@ -434,5 +449,86 @@ func (s *Server) withdrawalError(w http.ResponseWriter, r *http.Request, err err
 	default:
 		s.log.Error("withdrawal handler", "request_id", idFrom(r), "error", err.Error())
 		writeError(w, idFrom(r), http.StatusBadGateway, "custody_error", "custody upstream error")
+	}
+}
+
+// handleFeeEstimate previews the network fee; unavailable (no approved
+// policy) is a 200 with status unavailable and no invented numbers.
+func (s *Server) handleFeeEstimate(w http.ResponseWriter, r *http.Request) {
+	var body withdrawalBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	body.normalize()
+	est, err := s.withdrawals.EstimateFee(r.Context(), body.Network, body.AssetID, body.Amount)
+	if err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"estimate": est})
+}
+
+// handleAddressValidate gives GUI feedback: canonical normalized
+// destination + memo, or a validation error. Nothing is stored.
+func (s *Server) handleAddressValidate(w http.ResponseWriter, r *http.Request) {
+	var body withdrawalBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	body.normalize()
+	canonical, memo, err := withdrawals.NormalizeDestination(body.Network, body.Destination, body.Memo)
+	if err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid": true, "network": body.Network, "asset_id": body.AssetID,
+		"destination_address": canonical, "memo": memo,
+	})
+}
+
+func (s *Server) handleListFeePolicies(w http.ResponseWriter, r *http.Request) {
+	list, err := s.withdrawals.ListFeePolicies(r.Context(),
+		authFrom(r).Account.Principal(),
+		r.URL.Query().Get("network"), r.URL.Query().Get("asset_id"))
+	if err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	if list == nil {
+		list = []withdrawals.NetworkFeePolicy{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"fee_policies": list})
+}
+
+func (s *Server) handleProposeFeePolicy(w http.ResponseWriter, r *http.Request) {
+	var body withdrawalBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	body.normalize()
+	pol, err := s.withdrawals.ProposeFeePolicy(r.Context(),
+		authFrom(r).Account.Principal(), withdrawals.FeePolicyInput{
+			Network: body.Network, AssetID: body.AssetID, Flat: body.Flat,
+			Min: body.Min, Max: body.Max, Bps: body.Bps, Reason: body.Reason,
+		})
+	if err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"fee_policy": pol})
+}
+
+func (s *Server) handleDecideFeePolicy(approve bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body withdrawalBody
+		_ = decodeJSON(w, r, &body)
+		pol, err := s.withdrawals.DecideFeePolicy(r.Context(),
+			authFrom(r).Account.Principal(), r.PathValue("id"), approve, body.Reason)
+		if err != nil {
+			s.withdrawalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"fee_policy": pol})
 	}
 }

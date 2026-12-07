@@ -3,7 +3,6 @@ package withdrawals
 import (
 	"context"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -17,6 +16,7 @@ type MemoryStore struct {
 	sweeps      map[string]SweepJob
 	snapshots   []ReconSnapshot
 	events      map[string]CustodyEvent
+	feePolicies map[string]NetworkFeePolicy
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -26,6 +26,7 @@ func NewMemoryStore() *MemoryStore {
 		freezes:     map[string]Freeze{},
 		sweeps:      map[string]SweepJob{},
 		events:      map[string]CustodyEvent{},
+		feePolicies: map[string]NetworkFeePolicy{},
 	}
 }
 
@@ -175,16 +176,82 @@ func (s *MemoryStore) DeleteAddressBookEntry(_ context.Context, uid, id string) 
 	return nil
 }
 
-func (s *MemoryStore) AddressBookLookup(_ context.Context, uid, network, assetID, address string) (AddressBookEntry, error) {
+func (s *MemoryStore) AddressBookLookup(_ context.Context, uid, network, assetID, address, memo string) (AddressBookEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.addressBook {
 		if e.OwnerUID == uid && e.Network == network && e.AssetID == assetID &&
-			strings.EqualFold(e.Address, address) {
+			e.Address == address && e.Memo == memo {
 			return e, nil
 		}
 	}
 	return AddressBookEntry{}, ErrNotFound
+}
+
+func (s *MemoryStore) CreateFeePolicy(_ context.Context, p NetworkFeePolicy) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.feePolicies[p.ID]; ok {
+		return ErrConflict
+	}
+	s.feePolicies[p.ID] = p
+	return nil
+}
+
+func (s *MemoryStore) UpdateFeePolicy(_ context.Context, p NetworkFeePolicy) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.feePolicies[p.ID]; !ok {
+		return ErrNotFound
+	}
+	s.feePolicies[p.ID] = p
+	return nil
+}
+
+func (s *MemoryStore) FeePolicyByID(_ context.Context, id string) (NetworkFeePolicy, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.feePolicies[id]
+	if !ok {
+		return NetworkFeePolicy{}, ErrNotFound
+	}
+	return p, nil
+}
+
+func (s *MemoryStore) ListFeePolicies(_ context.Context, network, assetID string) ([]NetworkFeePolicy, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []NetworkFeePolicy
+	for _, p := range s.feePolicies {
+		if (network == "" || p.Network == network) && (assetID == "" || p.AssetID == assetID) {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Network != out[j].Network {
+			return out[i].Network < out[j].Network
+		}
+		return out[i].Version > out[j].Version
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) ActiveFeePolicy(_ context.Context, network, assetID string) (NetworkFeePolicy, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *NetworkFeePolicy
+	for _, p := range s.feePolicies {
+		if p.Network == network && p.AssetID == assetID && p.Status == "approved" {
+			if best == nil || p.Version > best.Version {
+				cp := p
+				best = &cp
+			}
+		}
+	}
+	if best == nil {
+		return NetworkFeePolicy{}, ErrNotFound
+	}
+	return *best, nil
 }
 
 func (s *MemoryStore) SetFreeze(_ context.Context, f Freeze) error {
