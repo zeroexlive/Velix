@@ -17,9 +17,9 @@ func TestPublicSiteHonestSurfaces(t *testing.T) {
 	seedStaff(t, svc, mailer, "opspub2@example.com", []string{rbac.RoleAdminOperations})
 	base := &client{t: t, h: h}
 
-	// Coverage now scores public 34/6/0.
+	// Coverage now scores public 35/5/0 (demo implemented).
 	code, body, _ := base.do("GET", "/api/v1/public/coverage", nil, false)
-	if code != 200 || body["public"].(map[string]any)["implemented"].(float64) != 34 {
+	if code != 200 || body["public"].(map[string]any)["implemented"].(float64) != 35 {
 		t.Fatalf("coverage %d %v", code, body)
 	}
 	// Fees from market policy; commission default off.
@@ -49,7 +49,7 @@ func TestPublicSiteHonestSurfaces(t *testing.T) {
 		t.Fatalf("reserves %d %v", code, body)
 	}
 	if code, body, _ := base.do("GET", "/api/v1/public/pages/demo-trading", nil, false); code != 200 ||
-		body["page"].(map[string]any)["status"] != "unavailable" {
+		body["page"].(map[string]any)["status"] != "isolated_synthetic" {
 		t.Fatalf("demo %d %v", code, body)
 	}
 	if code, _, _ := base.do("GET", "/api/v1/public/pages/nope", nil, false); code != 404 {

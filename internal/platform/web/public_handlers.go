@@ -4,7 +4,7 @@ package web
 // only. No fake prices, volume, users, testimonials, events, jobs,
 // channels or downloads; empty means none published. Legal documents are
 // drafts (not approved/published law), reserves have no external
-// evidence, demo trading is unavailable (never routed to live spot),
+// evidence, demo trading is isolated synthetic (never routed to live spot),
 // Ourbit is reference-only. Intake is rate-limited, consent-gated and
 // returns only an opaque receipt; it never discloses account data.
 
@@ -209,7 +209,7 @@ func (s *Server) handlePublicPage(w http.ResponseWriter, r *http.Request) {
 		"developer":     {"status": "sandbox", "summary": "REST + WebSocket API and Go/TypeScript SDKs in-repo; OpenAPI describes the sandbox surface. API keys are read/trade scoped, never withdraw."},
 		"listing":       {"status": "intake_open_sandbox", "summary": "Submit a listing application for review. Submission is not a listing promise; assets stay disabled until custody verification."},
 		"buy-crypto":    {"status": "crypto_deposit_only", "summary": "Fund with a supported crypto deposit after sign-in, then trade spot. Fiat/card/P2P are not offered; deposits disabled by default."},
-		"demo-trading":  {"status": "unavailable", "summary": "Isolated demo trading is not implemented yet and is never routed to live spot."},
+		"demo-trading":  {"status": "isolated_synthetic", "summary": "Isolated demo trading with synthetic virtual balances in a separate demo ledger/book; never routed to live spot, never withdrawable or counted in real volume."},
 		"copy-trading":  {"status": "disabled_by_default", "summary": "Spot copy trading is gated and disabled by default. Leader stats use actual local fills only; performance unavailable."},
 		"dca":           {"status": "disabled_by_default", "summary": "Recurring buys are gated and disabled by default; no return is promised."},
 		"strategy-risk": {"status": "risk_disclosure_draft", "summary": "Copy trading and DCA can lose money; outcomes differ from leaders; fees apply; no profit share by default."},

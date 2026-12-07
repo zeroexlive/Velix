@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Public site)
-  version: 1.3.0-sandbox
+  title: Velix API (Isolated demo)
+  version: 1.4.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -14,7 +14,7 @@ info:
     notes never customer-visible, announcements; CS denied financial
     mutations; Phase 8 advanced orders triggered by local last trade
     only, MM controls, gated copy/DCA disabled by default, SDK/ops
-    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout; Public site fees from policy, FAQ/events/careers/community/downloads published-records only, legal drafts not approved, reserves evidence unavailable, demo unavailable, intake consent-gated rate-limited opaque receipt, verify-channel exact-match never fetched, sitemap/robots); readiness trade_ready=false). Errors use
+    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout; Public site fees from policy, FAQ/events/careers/community/downloads published-records only, legal drafts not approved, reserves evidence unavailable, isolated demo synthetic separate ledger/book never real volume, intake consent-gated rate-limited opaque receipt, verify-channel exact-match never fetched, sitemap/robots); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -522,3 +522,28 @@ paths:
     post: { summary: Publish or reject CMS record, maker cannot review own, step-up (content.manage), responses: { '200': { description: Record } } }
   /staff/v1/admin/listing-applications:
     get: { summary: Listing applications (content.manage), responses: { '200': { description: Applications } } }
+  /api/v1/demo/session:
+    post: { summary: Start or resume isolated demo session, guest cookie or customer-scoped (customer.demo.own), rate-limited, responses: { '200': { description: Demo account }, '201': { description: Guest demo account }, '429': { description: Rate limited } } }
+  /api/v1/demo/account:
+    get: { summary: Own demo account, synthetic notice, responses: { '200': { description: Demo account }, '401': { description: Demo session required } } }
+  /api/v1/demo/balances:
+    get: { summary: Own synthetic demo balances, never withdrawable or convertible, responses: { '200': { description: Demo balances } } }
+  /api/v1/demo/reset:
+    post: { summary: Reset demo balance with confirm true, cancels demo orders, fresh generation, responses: { '200': { description: Demo account } } }
+  /api/v1/demo/orders:
+    get: { summary: Own demo orders only, responses: { '200': { description: Demo orders } } }
+    post: { summary: Place plain limit or market demo order on demo book only, advanced refused, rate-limited, responses: { '201': { description: Demo order }, '429': { description: Rate limited } } }
+  /api/v1/demo/orders/{id}/cancel:
+    post: { summary: Cancel own demo order, responses: { '200': { description: Demo order } } }
+  /api/v1/demo/trades:
+    get: { summary: Own demo fills only, never real volume or stats, responses: { '200': { description: Demo trades } } }
+  /api/v1/demo/markets:
+    get: { summary: Demo markets labelled demo, separate book, responses: { '200': { description: Demo markets } } }
+  /api/v1/demo/markets/{symbol}/ticker:
+    get: { summary: Demo ticker from demo fills only, responses: { '200': { description: Demo ticker } } }
+  /api/v1/demo/markets/{symbol}/depth:
+    get: { summary: Demo depth from demo book only, responses: { '200': { description: Demo depth } } }
+  /api/v1/demo/markets/{symbol}/trades:
+    get: { summary: Recent demo trades labelled demo, responses: { '200': { description: Demo trades } } }
+  /api/v1/demo/markets/{symbol}/reference:
+    get: { summary: Ourbit reference price reference-only, never demo or real execution, responses: { '200': { description: Reference price }, '503': { description: Reference unavailable } } }

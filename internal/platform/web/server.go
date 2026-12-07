@@ -23,6 +23,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/coverage"
 	"github.com/zeroexlive/Velix/internal/custody"
+	"github.com/zeroexlive/Velix/internal/demo"
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/launchgate"
@@ -51,6 +52,9 @@ type Server struct {
 	launchgate            *launchgate.Service
 	coverage              *coverage.Service
 	referral              *referral.Service
+	demo                  *demo.Service
+	demoSessionLimiter    *auth.Limiter
+	demoOrderLimiter      *auth.Limiter
 	referralVerifyLimiter *auth.Limiter
 	publicIntakeLimiter   *auth.Limiter
 	mmOrderLimiter        *auth.Limiter
@@ -86,6 +90,15 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 	}
 	return NewWithTrading(cfg, log, svc, storeKind, led, dep,
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
+}
+
+// NewWithDemo is the isolated-demo constructor.
+func NewWithDemo(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service, sup *support.Service, strat *strategy.Service, gates *launchgate.Service, cov *coverage.Service, refSvc *referral.Service, demoSvc *demo.Service) *Server {
+	s := NewWithReferral(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct, sup, strat, gates, cov, refSvc)
+	if demoSvc != nil {
+		s.demo = demoSvc
+	}
+	return s
 }
 
 // NewWithReferral is the referral/affiliate constructor.
@@ -164,6 +177,9 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		launchgate:            launchgate.NewService(launchgate.NewMemoryStore()),
 		coverage:              coverage.NewService(coverage.NewMemoryStore()),
 		referral:              referral.NewService(referral.NewMemoryStore(), led),
+		demo:                  demo.NewMemoryService(),
+		demoSessionLimiter:    auth.NewLimiter(10, time.Minute, nil),
+		demoOrderLimiter:      auth.NewLimiter(60, time.Minute, nil),
 		referralVerifyLimiter: auth.NewLimiter(30, time.Minute, nil),
 		publicIntakeLimiter:   auth.NewLimiter(30, time.Minute, nil),
 		mmOrderLimiter:        auth.NewLimiter(600, time.Minute, nil),
@@ -189,6 +205,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerCoverageRoutes()
 	s.registerReferralRoutes()
 	s.registerPublicRoutes()
+	s.registerDemoRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
@@ -385,7 +402,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"notifications": "in_app", "support": "tickets",
 			"admin": "console", "strategies": strategiesState,
 			"advanced_orders": "sandbox", "sdk": "in_repo",
-			"launch_gates": "blocked", "pilot_decision": "no_go", "coverage": "sandbox_records", "referral": "sandbox_default_off",
+			"launch_gates": "blocked", "pilot_decision": "no_go", "coverage": "sandbox_records", "referral": "sandbox_default_off", "demo": "isolated_synthetic",
 		},
 	})
 }

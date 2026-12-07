@@ -16,6 +16,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/coverage"
 	"github.com/zeroexlive/Velix/internal/custody"
+	"github.com/zeroexlive/Velix/internal/demo"
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
@@ -25,6 +26,9 @@ import (
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
 	"github.com/zeroexlive/Velix/internal/withdrawals"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -46,6 +50,7 @@ func main() {
 	var gateStore launchgate.Store
 	var covStore coverage.Store
 	var refStore referral.Store
+	var demoSvc *demo.Service
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -67,6 +72,23 @@ func main() {
 		gateStore = launchgate.NewPostgresStore(store.Pool)
 		covStore = coverage.NewPostgresStore(store.Pool)
 		refStore = referral.NewPostgresStore(store.Pool)
+		// Isolated demo: separate demo schema via search_path pool, so
+		// demo ledger/engine rows never touch real tables.
+		demoPoolCfg := store.Pool.Config().Copy()
+		demoPoolCfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET search_path TO demo, public")
+			return err
+		}
+		demoPool, err := pgxpool.NewWithConfig(context.Background(), demoPoolCfg)
+		if err != nil {
+			log.Error("demo database pool refused", "error", err.Error())
+			os.Exit(1)
+		}
+		defer demoPool.Close()
+		demoLedger := ledger.NewService(ledger.NewPostgresStore(demoPool), true)
+		demoSvc = demo.NewService(demo.NewPostgresStore(store.Pool), demoLedger,
+			trading.NewService(trading.NewPostgresStore(demoPool), demoLedger,
+				[]string{"ETHUSDT", "SOLUSDT"}))
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -112,10 +134,13 @@ func main() {
 	strat := strategy.NewService(stratStore, trd, led, cfg.StrategiesEnabled)
 	// Phase 9: launch gates start BLOCKED with zero external evidence;
 	// production stays refused in config regardless of evidence records.
-	webSrv := web.NewWithReferral(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+	if demoSvc == nil {
+		demoSvc = demo.NewMemoryService()
+	}
+	webSrv := web.NewWithDemo(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
 		account.NewService(acctStore), support.NewService(supStore), strat,
 		launchgate.NewService(gateStore), coverage.NewService(covStore),
-		referral.NewService(refStore, led))
+		referral.NewService(refStore, led), demoSvc)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),

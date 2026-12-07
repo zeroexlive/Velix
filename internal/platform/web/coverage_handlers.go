@@ -214,7 +214,7 @@ func (s *Server) handlePublicCoverage(w http.ResponseWriter, r *http.Request) {
 		"trader": map[string]any{"implemented": 38, "partial": 1, "pending": 1, "total": 40},
 		"admin":  map[string]any{"implemented": 33, "partial": 2, "pending": 0, "total": 35},
 		"cs":     map[string]any{"implemented": 16, "partial": 0, "pending": 0, "total": 16},
-		"public": map[string]any{"implemented": 34, "partial": 6, "pending": 0, "total": 40},
+		"public": map[string]any{"implemented": 35, "partial": 5, "pending": 0, "total": 40},
 		"remaining": map[string]string{
 			"trader.verification":      "records only; KYC provider/legal decision undecided",
 			"trader.reserve-inclusion": "requires custody reserve evidence (external)",
@@ -224,7 +224,6 @@ func (s *Server) handlePublicCoverage(w http.ResponseWriter, r *http.Request) {
 			"public.privacy":           "draft only; legal approval blocked",
 			"public.risk-disclosure":   "draft only; legal approval blocked",
 			"public.reserves":          "no custody reserve evidence (external gate)",
-			"public.demo-trading":      "isolated demo unavailable, never routed to live spot",
 			"public.download":          "no native release published",
 		},
 		"launch_gates": "blocked", "pilot_decision": "no_go", "trade_ready": false,

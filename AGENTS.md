@@ -700,3 +700,31 @@ fa RTL fees), visually inspected.
 Failed/unrun: live PostgreSQL NOT run (no server/Docker; bounded apt
 update timed out, no package lists; migration 0013 compile-reviewed).
 GitHub CI not run. Nothing pushed for this tranche.
+
+## Demo tranche — 2026-12-07 (local only, not pushed)
+Delivered: isolated demo trading (`internal/demo`, `docs/demo-trading.md`):
+separate demo ledger + matching-engine instance (own book/log/snapshots),
+guest (HttpOnly cookie + CSRF, hashed token, 10/min/IP session limit) or
+customer-scoped (`customer.demo.own`; staff/CS no demo permission)
+accounts, synthetic virtual balance 100k USDT + 10 ETH + 100 SOL labelled
+DEMO, reset = cancel demo orders + generation advance + fresh virtual
+balance, plain limit/market only (advanced refused), 60/min order limit,
+demo market data labelled demo_internal_execution, Ourbit reference-only.
+PG: `demo` schema tables (migration 0014, no FKs to real rows) via
+search_path=demo,public pool. DemoPanel with persistent DEMO banner,
+5 keys x 9 locales (unreviewed). OpenAPI v1.4.0-sandbox (247 paths).
+Coverage public 34/6/0 -> 35/5/0 (demo-trading implemented).
+Verified: `go vet ./...`, `go test ./...` pass; race demo/trading pass;
+isolation tests (demo buy does not fill real resting sell, demo fill
+leaves real trades/volume/trial balance untouched, demo session cannot
+reach real orders/balances, CSRF deny, reset restores virtual balance,
+customer demo separate from real balances); frontend build pass; smoke
+readyz demo=isolated_synthetic launch_gates=blocked pilot_decision=no_go
+trade_ready=false, coverage public 35/5/0, guest session+balances honest,
+production refused exit 2. Screenshots vanilla Chrome Headless Shell in
+`~/workspace/your_files/velix-demo/` (demo panel crop 1440, mobile 390,
+fa RTL), visually inspected: persistent DEMO banner.
+Failed/unrun: live PostgreSQL NOT run (no server/Docker on cell;
+migration 0014 + search_path pool compile-reviewed). GitHub CI not run.
+Authenticated demo order flow verified by API tests, not screenshot
+(screenshot shows pre-start state). Nothing pushed for this tranche.

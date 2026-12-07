@@ -20,6 +20,7 @@ const (
 	PermCustomerWalletOwn  Permission = "customer.wallet.own"
 	PermCustomerTicketOwn  Permission = "customer.ticket.own"
 	PermCustomerProfileOwn Permission = "customer.profile.own"
+	PermCustomerDemoOwn    Permission = "customer.demo.own" // isolated demo only, never real funds
 	// Support (CS realm roles).
 	PermSupportCaseRead        Permission = "support.case.read"
 	PermSupportTicketReply     Permission = "support.ticket.reply"
@@ -104,7 +105,7 @@ func def(realm identity.Realm, perms ...Permission) roleDef {
 
 var roles = map[string]roleDef{
 	RoleCustomer: def(identity.RealmCustomer,
-		PermCustomerTradeOwn, PermCustomerWalletOwn, PermCustomerTicketOwn, PermCustomerProfileOwn),
+		PermCustomerTradeOwn, PermCustomerWalletOwn, PermCustomerTicketOwn, PermCustomerProfileOwn, PermCustomerDemoOwn),
 	RoleCSAgent: def(identity.RealmStaff,
 		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest, PermSupportKnowledgeRead, PermSupportReferralRead),
 	RoleCSLead: def(identity.RealmStaff,

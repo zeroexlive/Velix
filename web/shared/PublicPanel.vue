@@ -4,7 +4,7 @@ import { api, ApiFailure } from './api'
 
 // Public-site panel: hash-routed public concepts (#/markets, #/fees, …)
 // rendered from real public APIs only. Empty lists stay empty, legal is
-// draft-only, reserves/demo/download show unavailable honestly, and
+// draft-only, reserves/download show unavailable honestly, demo is isolated synthetic, and
 // Ourbit reference is labelled reference-only. No fake prices, volume,
 // users, testimonials, events, jobs, channels or downloads.
 const props = defineProps<{ t: Record<string, string>; locale: string }>()

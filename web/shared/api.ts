@@ -16,8 +16,8 @@ export class ApiFailure extends Error {
   }
 }
 
-function csrfToken(staff: boolean): string | null {
-  const name = staff ? 'velix_staff_csrf' : 'velix_csrf'
+function csrfToken(staff: boolean, demo = false): string | null {
+  const name = staff ? 'velix_staff_csrf' : demo ? 'velix_demo_csrf' : 'velix_csrf'
   for (const part of document.cookie.split(';')) {
     const [k, ...rest] = part.trim().split('=')
     if (k === name) return decodeURIComponent(rest.join('='))
@@ -30,7 +30,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Content-Type', 'application/json')
   if (init.method && init.method !== 'GET') {
-    const csrf = csrfToken(staff)
+    const csrf =
+      (path.startsWith('/api/v1/demo') ? csrfToken(false, true) : null) ?? csrfToken(staff)
     if (csrf) headers.set('X-CSRF-Token', csrf)
   }
   const res = await fetch(path, { ...init, headers, credentials: 'same-origin' })

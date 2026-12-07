@@ -5,7 +5,9 @@ withdrawals/copy/DCA disabled by default, commission default-off.
 No fake prices/volume/users/testimonials/events/jobs/channels/downloads.
 Ourbit is reference price/klines only and labelled reference-only.
 Legal documents are drafts; reserves have no external evidence; demo
-trading is unavailable and never routed to live spot.
+trading was unavailable at this tranche and never routed to live spot
+(implemented isolated in the demo tranche, see docs/demo-trading.md;
+public coverage then 35/5/0).
 
 ## Score
 
@@ -50,7 +52,7 @@ external-evidence-dependent.
 | privacy | pending | partial | draft only, legal gate blocked |
 | risk-disclosure | pending | partial | draft only, legal gate blocked |
 | buy-crypto | partial | implemented | assets/networks disabled honesty, no fiat |
-| demo-trading | pending | partial | isolated demo unavailable, never live spot |
+| demo-trading | pending | partial | isolated demo unavailable then; implemented later (docs/demo-trading.md) |
 | careers | pending | implemented | CMS published jobs only, empty honest |
 | network-status | partial | implemented | `/public/network-status` in panel, unknown never green |
 | official-verify | pending | implemented | exact-match directory, identifier never fetched |
