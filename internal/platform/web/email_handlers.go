@@ -42,4 +42,3 @@ func (s *Server) emailNotice(ctx context.Context, uid string, kind email.Kind, d
 	}
 	_ = s.email.Notice(ctx, kind, acc, detail, dedup)
 }
-

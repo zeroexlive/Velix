@@ -1077,7 +1077,7 @@ docs/custodium-contract.md); gas_station_status stays unknown.
 OpenAPI v1.10.0-sandbox, 10 new i18n keys x9 (419/locale,
 unreviewed; fa translated).
 
-## V10 public site (local branch v10-public-site, not pushed)
+## V10 public site (merged: PR #1, main `feb4eb1`)
 Implements pack PUBLIC-SITE-V10.md on HEAD 1448e2f. Gap found first:
 the 9 routes + all V10 public APIs already existed (public-site +
 demo tranches, public 35/5/0); missing was the V10 contract fidelity
@@ -1106,4 +1106,35 @@ CI, live Custodium/Ourbit, browser screenshots, 9-locale E2E,
 native-speaker review. Frontend build needed pack .webp art copied
 in locally (untracked, removed before commit); clean clone still
 cannot build frontend until art is present (pre-existing). Gates
-BLOCKED, pilot NO-GO. Not pushed; push awaits user approval.
+BLOCKED, pilot NO-GO. Update: pushed 2026-12-08 as remote commit
+`754e0dd` on branch `v10-public-site`, PR #1 merged to main as
+`feb4eb1` (one commit, per user rule: one commit, push, merge).
+
+## V11 verification (local branch v11-verification, not pushed)
+Close-out after V10 merged. Delivered: stale "not pushed" headers
+fixed in docs/public-site-v10.md + this file (V10 section);
+.github/workflows/ci.yml (go vet/test with postgres:17 service +
+migrations applied twice, govulncheck, web npm ci + build, OpenAPI
+parse — see warning below); gofmt fix (email_handlers.go trailing
+blank line, pre-existing); docs/verification.md (exact run record +
+screenshot record + art decision); README build note on art.
+Verified: go vet pass; go test ./... pass (23 pkgs, 144 tests);
+gofmt clean; govulncheck ./... "No vulnerabilities found" (first
+run for Velix); npm run build pass; API smoke (home/faq/markets,
+readyz blocked/no_go/trade_ready=false); OpenAPI parses.
+Screenshots (real app, vanilla Chrome Headless Shell 161 from
+Chrome for Testing in /tmp/chs — Hatch Chromium refuses to start,
+"WebGL domain policy is required"): 1440x900 home + markets/faq/
+network-status crops from taller full-page captures (single long
+page; panels below the fold) in
+~/workspace/your_files/velix-v10-screenshots/. Art decision: 8
+.webp files NOT tracked (no licence found in pack; only Tailwind
+MIT, which does not cover art) — fresh clone cannot build frontend
+until art is copied from the pack; documented in README +
+docs/verification.md. Unrun: live PostgreSQL (no psql/Docker on
+cell; PG tests skip locally, CI-wired), GitHub CI (no run yet —
+GitHub App workflow permission may block pushing .yml workflows;
+confirm in Actions tab after merge, do not claim CI is live until
+a run appears), live Custodium/Ourbit/SMTP, 9-locale E2E, native
+review. Gates BLOCKED, pilot NO-GO. Not pushed; push/merge awaits
+user approval (one commit, push, merge).
