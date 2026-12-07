@@ -55,21 +55,23 @@ record. Read/unread + mark-all-read. Email channel reports
 
 ## Trader route coverage (40 concepts)
 
-Implemented (16): overview, spot, order-history, trade-history,
+Implemented (18): overview, spot, order-history, trade-history,
 balances, deposit, withdraw, deposit-history, withdrawal-history,
 address-book, statements, profile, security, sessions, api-keys,
-notifications.
+notifications, tickets, ticket-detail (Phase 7).
 
 Partial (5): open-orders (in orders history, no dedicated view),
 order-detail / deposit-detail / withdrawal-detail (API detail exists,
 UI shows lists), verification (status shown; no verification flow
 beyond email).
 
-Pending (19): transfers, tickets, ticket-detail, help, copy-setup,
+Pending (17): transfers, help, copy-setup,
 copy-portfolio, copy-detail, copy-history, lead-apply, lead-dashboard,
 lead-earnings, dca-create, dca-plans, dca-detail, dca-history,
 reserve-inclusion, referral-dashboard, rewards, account-closure.
 Copy trading and DCA remain gated workstreams after core phases.
+Phase 7 added customer support tickets (create/list/view/reply;
+internal CS notes never customer-visible).
 
 Trader UI: navigation tabs across the implemented surfaces, wired to
 the real APIs, honest empty/disabled states, new strings in 9 locales

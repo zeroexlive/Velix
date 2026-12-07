@@ -363,3 +363,26 @@ func (s *PostgresStore) Audit(ctx context.Context, realm identity.Realm, actorUI
 		VALUES ($1,$2,$3,$4,NULLIF($5,''))`, realm, actorUID, action, resource, requestID)
 	return err
 }
+
+func (s *PostgresStore) ListAudit(ctx context.Context, actorUID, action, query string, limit int) ([]AuditEvent, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id::text, actor_realm, actor_id, action,
+		resource, COALESCE(request_id,''), created_at FROM audit_events
+		WHERE ($1='' OR actor_id=$1) AND ($2='' OR action=$2)
+		  AND ($3='' OR action ILIKE '%'||$3||'%' OR resource ILIKE '%'||$3||'%'
+		       OR actor_id ILIKE '%'||$3||'%')
+		ORDER BY created_at DESC LIMIT $4`, actorUID, action, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEvent
+	for rows.Next() {
+		var e AuditEvent
+		if err := rows.Scan(&e.ID, &e.ActorRealm, &e.ActorUID, &e.Action,
+			&e.Resource, &e.RequestID, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

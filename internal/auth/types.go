@@ -144,4 +144,18 @@ type Store interface {
 
 	CreateOutbox(ctx context.Context, o OutboxIntent) error
 	Audit(ctx context.Context, realm identity.Realm, actorUID, action, resource, requestID string) error
+	// ListAudit searches the append-only audit trail (newest first).
+	// Empty filters match all; query matches action/resource/actor.
+	ListAudit(ctx context.Context, actorUID, action, query string, limit int) ([]AuditEvent, error)
+}
+
+// AuditEvent is one append-only audit record (Phase 7 admin search).
+type AuditEvent struct {
+	ID         string    `json:"id"`
+	ActorRealm string    `json:"actor_realm"`
+	ActorUID   string    `json:"actor_uid"`
+	Action     string    `json:"action"`
+	Resource   string    `json:"resource"`
+	RequestID  string    `json:"request_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
 }

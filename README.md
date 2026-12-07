@@ -1,12 +1,12 @@
 # Velix
 
-Independent crypto-to-crypto spot exchange (in development, Phase 6
-trader UI/private API/WebSocket). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
+Independent crypto-to-crypto spot exchange (in development, Phase 7
+admin/CS surfaces). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
 Custodium as sole MPC custody provider, Ourbit for reference price/candles
 only. Sandbox/testnet only: no real funds, mainnet signing or public
 launch before independent security/legal review and written sign-off.
 
-Current state: Phase 6 complete locally (not pushed) — fail-closed config, nine-locale
+Current state: Phase 7 complete locally (not pushed) — fail-closed config, nine-locale
 and 131-route registries, customer+staff auth (Argon2id, email-verification
 and reset tokens, TOTP MFA + recovery codes, hashed sessions, CSRF, rate
 limits, step-up, mandatory staff MFA), default-deny RBAC, PostgreSQL
@@ -31,12 +31,17 @@ reconciliation, exactly-once settlement/release), treasury sweep jobs
 Phase 6 trader surface (navigation UI over implemented surfaces,
 private history/statement/PnL reports, scoped API keys, in-app
 notifications from real events, security/login history, public +
-private WebSocket with seq/resync; 16 of 40 trader route concepts
-implemented, 5 partial, 19 pending). Email
+private WebSocket with seq/resync; 18 of 40 trader route concepts
+implemented, 5 partial, 17 pending), and the Phase 7 admin/CS
+surfaces (operations overview from real aggregates, user
+freeze/unfreeze, market halt/resume, staff/role SoD, audit search,
+announcements, support tickets with internal notes never
+customer-visible, redacted CS lookup, macros/escalations; admin
+20/35, CS 12/16 concepts implemented). Email
 delivery is honestly unavailable (outbox intent only). Readiness
 reports `trade_ready: false`; live Custodium/testnet funds were not
 used. See `AGENTS.md` for phase evidence/limitations,
-`docs/trader.md`, `docs/withdrawals-treasury.md`, `docs/trading.md`,
+`docs/admin-cs.md`, `docs/trader.md`, `docs/withdrawals-treasury.md`, `docs/trading.md`,
 `docs/custody-deposits.md`, `docs/auth.md`, and `docs/ledger.md`.
 
 ## Run (local sandbox)

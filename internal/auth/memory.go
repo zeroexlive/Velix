@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +21,7 @@ type MemoryStore struct {
 	tokens   map[string]*memToken // purpose|hash -> token
 	recovery map[string][][]byte  // realm|uid -> hashes (consumed = nil entry)
 	outbox   []OutboxIntent
-	audit    []string
+	audit    []AuditEvent
 }
 
 type memToken struct {
@@ -247,9 +248,40 @@ func (s *MemoryStore) CreateOutbox(_ context.Context, o OutboxIntent) error {
 	s.outbox = append(s.outbox, o)
 	return nil
 }
-func (s *MemoryStore) Audit(_ context.Context, realm identity.Realm, actorUID, action, resource, _ string) error {
+func (s *MemoryStore) Audit(_ context.Context, realm identity.Realm, actorUID, action, resource, requestID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.audit = append(s.audit, string(realm)+"|"+actorUID+"|"+action+"|"+resource)
+	s.audit = append(s.audit, AuditEvent{
+		ID: "aud_mem_" + resource, ActorRealm: string(realm), ActorUID: actorUID,
+		Action: action, Resource: resource, RequestID: requestID,
+		CreatedAt: time.Now().UTC(),
+	})
 	return nil
+}
+
+func (s *MemoryStore) ListAudit(_ context.Context, actorUID, action, query string, limit int) ([]AuditEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []AuditEvent
+	for i := len(s.audit) - 1; i >= 0; i-- {
+		e := s.audit[i]
+		if actorUID != "" && e.ActorUID != actorUID {
+			continue
+		}
+		if action != "" && e.Action != action {
+			continue
+		}
+		if query != "" && !containsFold(e.Action+" "+e.Resource+" "+e.ActorUID, query) {
+			continue
+		}
+		out = append(out, e)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }

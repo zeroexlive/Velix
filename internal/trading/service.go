@@ -77,6 +77,42 @@ func (s *Service) marketStatus(symbol string) MarketStatus {
 	return MarketDisabled
 }
 
+// SetHalted halts/resumes a market (Phase 7 admin control). Halting
+// blocks new orders (ErrMarketHalted); resuming returns the market to
+// its configured status — it never enables a market that config has
+// not enabled for sandbox.
+func (s *Service) SetHalted(symbol string, halted bool) (Market, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return Market{}, err
+	}
+	s.mu.Lock()
+	if s.Halted == nil {
+		s.Halted = map[string]bool{}
+	}
+	s.Halted[m.Symbol] = halted
+	s.mu.Unlock()
+	return s.Market(symbol)
+}
+
+// AllTrades returns recent local fills across markets (admin/CS
+// surveillance read; local fills only, empty = empty).
+func (s *Service) AllTrades(ctx context.Context, limit int) ([]Trade, error) {
+	var out []Trade
+	for _, m := range s.Markets() {
+		trades, _, err := s.RecentTrades(ctx, m.Symbol, limit)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, trades...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *Service) Market(symbol string) (Market, error) {
 	m, ok := lookupMarket(strings.ToUpper(symbol))
 	if !ok {

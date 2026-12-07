@@ -18,6 +18,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/web"
+	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
 	"github.com/zeroexlive/Velix/internal/withdrawals"
 )
@@ -36,6 +37,7 @@ func main() {
 	var trdStore trading.Store
 	var wdStore withdrawals.Store
 	var acctStore account.Store
+	var supStore support.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -52,6 +54,7 @@ func main() {
 		trdStore = trading.NewPostgresStore(store.Pool)
 		wdStore = withdrawals.NewPostgresStore(store.Pool)
 		acctStore = account.NewPostgresStore(store.Pool)
+		supStore = support.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -62,6 +65,7 @@ func main() {
 		trdStore = trading.NewMemoryStore()
 		wdStore = withdrawals.NewMemoryStore()
 		acctStore = account.NewMemoryStore()
+		supStore = support.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -84,8 +88,8 @@ func main() {
 		ref = trading.NewReferenceClient("")
 	}
 
-	webSrv := web.NewWithAccount(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
-		account.NewService(acctStore))
+	webSrv := web.NewWithSupport(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+		account.NewService(acctStore), support.NewService(supStore))
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),

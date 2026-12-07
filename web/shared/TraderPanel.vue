@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
+import TicketsPanel from './TicketsPanel.vue'
 
 // Phase 6 trader shell: navigation across implemented surfaces, wired to
 // real private APIs. Honest empty/disabled states only — no fake
@@ -12,7 +13,7 @@ const props = defineProps<{ t: Record<string, string> }>()
 
 type Tab =
   | 'dashboard' | 'spot' | 'balances' | 'deposits' | 'withdrawals'
-  | 'orders' | 'reports' | 'security' | 'apiKeys' | 'notifications' | 'settings'
+  | 'orders' | 'reports' | 'security' | 'apiKeys' | 'notifications' | 'tickets' | 'settings'
 const tab = ref<Tab>('dashboard')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'dashboard', key: 'dashboard' },
@@ -25,6 +26,7 @@ const tabs: { id: Tab; key: string }[] = [
   { id: 'security', key: 'securityCenter' },
   { id: 'apiKeys', key: 'apiKeys' },
   { id: 'notifications', key: 'notifications' },
+  { id: 'tickets', key: 'tickets' },
   { id: 'settings', key: 'settings' },
 ]
 
@@ -230,6 +232,9 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
     </div>
     <div v-else-if="tab === 'withdrawals'" class="mt-4">
       <WithdrawalPanel :t="props.t" />
+    </div>
+    <div v-else-if="tab === 'tickets'" class="mt-4">
+      <TicketsPanel :t="props.t" />
     </div>
 
     <template v-else-if="authed">

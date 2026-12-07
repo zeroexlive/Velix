@@ -26,6 +26,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/routes"
+	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
 	"github.com/zeroexlive/Velix/internal/withdrawals"
 )
@@ -41,6 +42,7 @@ type Server struct {
 	reference         *trading.ReferenceClient
 	withdrawals       *withdrawals.Service
 	account           *account.Service
+	support           *support.Service
 	wsMu              sync.Mutex
 	wsClients         map[*wsClient]bool
 	orderLimiter      *auth.Limiter
@@ -75,6 +77,15 @@ func NewWithDeposits(cfg config.Config, log *slog.Logger, svc *auth.Service, sto
 		trading.NewService(trading.NewMemoryStore(), led, cfg.SandboxMarkets), ref)
 }
 
+// NewWithSupport is the full Phase 7 constructor.
+func NewWithSupport(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service, sup *support.Service) *Server {
+	s := NewWithAccount(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct)
+	if sup != nil {
+		s.support = sup
+	}
+	return s
+}
+
 // NewWithAccount is the full Phase 6 constructor.
 func NewWithAccount(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service) *Server {
 	s := NewWithWithdrawals(cfg, log, svc, storeKind, led, dep, trd, ref, wd)
@@ -101,6 +112,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s := &Server{cfg: cfg, log: log, mux: http.NewServeMux(), auth: svc, ledger: led, deposits: dep,
 		trading: trd, reference: ref, withdrawals: wd,
 		account:           account.NewService(account.NewMemoryStore()),
+		support:           support.NewService(support.NewMemoryStore()),
 		wsClients:         map[*wsClient]bool{},
 		orderLimiter:      auth.NewLimiter(60, time.Minute, nil),
 		withdrawalLimiter: auth.NewLimiter(10, time.Minute, nil),
@@ -116,6 +128,8 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerTradingRoutes()
 	s.registerWithdrawalRoutes()
 	s.registerAccountRoutes()
+	s.registerAdminRoutes()
+	s.registerSupportRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
@@ -305,7 +319,8 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			"custody": custodyState, "ledger": "foundation",
 			"matching": matchingState, "database": dbState,
 			"withdrawals": withdrawalsState, "websocket": "ok",
-			"notifications": "in_app",
+			"notifications": "in_app", "support": "tickets",
+			"admin": "console",
 		},
 	})
 }

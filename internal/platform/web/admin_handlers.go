@@ -1,0 +1,657 @@
+package web
+
+import (
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zeroexlive/Velix/internal/assets"
+	"github.com/zeroexlive/Velix/internal/auth"
+	"github.com/zeroexlive/Velix/internal/deposits"
+	"github.com/zeroexlive/Velix/internal/identity"
+	"github.com/zeroexlive/Velix/internal/rbac"
+	"github.com/zeroexlive/Velix/internal/support"
+	"github.com/zeroexlive/Velix/internal/trading"
+	"github.com/zeroexlive/Velix/internal/withdrawals"
+)
+
+// Phase 7 admin surface: operations overview from real aggregates, user
+// management (freeze/unfreeze, session revoke; no balance editing —
+// adjustments stay maker-checker), market/asset/fee config reads with
+// halt/resume, order/trade/deposit surveillance, staff/role management
+// with separation of duties, audit search, risk limits and content.
+// Default-deny RBAC on every route; sensitive actions need step-up and
+// write audit events. Markets/deposits/withdrawals stay disabled by
+// default; enabling remains operator config, never an admin click.
+func (s *Server) registerAdminRoutes() {
+	staff := func(perm rbac.Permission, h http.HandlerFunc) http.HandlerFunc {
+		return s.authed(identity.RealmStaff, s.requirePerm(perm, h))
+	}
+	anyOf := func(perms []rbac.Permission, h http.HandlerFunc) http.HandlerFunc {
+		return s.authed(identity.RealmStaff, s.requireAnyPerm(perms, h))
+	}
+	s.mux.HandleFunc("GET /staff/v1/admin/overview",
+		staff(rbac.PermAdminUserRead, s.handleAdminOverview))
+	s.mux.HandleFunc("GET /staff/v1/admin/users/{uid}",
+		staff(rbac.PermAdminUserRead, s.handleAdminUserDetail))
+	s.mux.HandleFunc("POST /staff/v1/admin/users/{uid}/freeze",
+		staff(rbac.PermUserRestrictApprove, s.requireStepUp(s.handleAdminFreezeUser)))
+	s.mux.HandleFunc("POST /staff/v1/admin/users/{uid}/unfreeze",
+		staff(rbac.PermUserRestrictApprove, s.requireStepUp(s.handleAdminUnfreezeUser)))
+	s.mux.HandleFunc("POST /staff/v1/admin/users/{uid}/sessions/revoke",
+		staff(rbac.PermUserRestrictApprove, s.requireStepUp(s.handleAdminRevokeUserSessions)))
+	s.mux.HandleFunc("GET /staff/v1/admin/markets",
+		anyOf([]rbac.Permission{rbac.PermAdminUserRead, rbac.PermMarketList}, s.handleAdminMarkets))
+	s.mux.HandleFunc("POST /staff/v1/admin/markets/{symbol}/halt",
+		staff(rbac.PermMarketPauseEmergency, s.requireStepUp(s.handleAdminMarketHalt(true))))
+	s.mux.HandleFunc("POST /staff/v1/admin/markets/{symbol}/resume",
+		staff(rbac.PermEmergencyResumeApprove, s.requireStepUp(s.handleAdminMarketHalt(false))))
+	s.mux.HandleFunc("GET /staff/v1/admin/assets",
+		anyOf([]rbac.Permission{rbac.PermAdminUserRead, rbac.PermMarketList}, s.handleAdminAssets))
+	s.mux.HandleFunc("GET /staff/v1/admin/fees",
+		anyOf([]rbac.Permission{rbac.PermAdminUserRead, rbac.PermMarketList, rbac.PermFinanceRead}, s.handleAdminFees))
+	s.mux.HandleFunc("GET /staff/v1/admin/orders",
+		staff(rbac.PermFinanceRead, s.handleAdminOrders))
+	s.mux.HandleFunc("GET /staff/v1/admin/trades",
+		staff(rbac.PermFinanceRead, s.handleAdminTrades))
+	s.mux.HandleFunc("GET /staff/v1/admin/deposits",
+		staff(rbac.PermFinanceRead, s.handleAdminDeposits))
+	s.mux.HandleFunc("GET /staff/v1/admin/deposits/{id}",
+		staff(rbac.PermFinanceRead, s.handleAdminDeposit))
+	s.mux.HandleFunc("GET /staff/v1/admin/staff",
+		anyOf([]rbac.Permission{rbac.PermStaffProvision, rbac.PermAdminUserRead}, s.handleAdminStaffList))
+	s.mux.HandleFunc("GET /staff/v1/admin/roles",
+		staff(rbac.PermAdminUserRead, s.handleAdminRoles))
+	s.mux.HandleFunc("POST /staff/v1/admin/staff/{uid}/roles",
+		staff(rbac.PermStaffProvision, s.requireStepUp(s.handleAdminSetStaffRoles)))
+	s.mux.HandleFunc("GET /staff/v1/admin/audit",
+		staff(rbac.PermAuditRead, s.handleAdminAudit))
+	s.mux.HandleFunc("GET /staff/v1/admin/risk-limits",
+		anyOf([]rbac.Permission{rbac.PermFinanceRead, rbac.PermPolicyPropose, rbac.PermPolicyApprove}, s.handleAdminRiskLimits))
+	s.mux.HandleFunc("GET /staff/v1/admin/content/announcements",
+		staff(rbac.PermContentManage, s.handleAdminAnnouncements))
+	s.mux.HandleFunc("POST /staff/v1/admin/content/announcements",
+		staff(rbac.PermContentManage, s.requireStepUp(s.handleAdminCreateAnnouncement)))
+	s.mux.HandleFunc("POST /staff/v1/admin/content/announcements/{id}/status",
+		staff(rbac.PermContentManage, s.requireStepUp(s.handleAdminAnnouncementStatus)))
+	s.mux.HandleFunc("GET /api/v1/public/announcements", s.handlePublicAnnouncements)
+}
+
+func (s *Server) requireAnyPerm(perms []rbac.Permission, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ac := authFrom(r)
+		for _, perm := range perms {
+			if rbac.Authorize(ac.Account.Principal(), perm) {
+				next(w, r)
+				return
+			}
+		}
+		writeError(w, idFrom(r), http.StatusForbidden, "forbidden", "permission denied")
+	}
+}
+
+func (s *Server) auditStaff(r *http.Request, action, resource string) {
+	ac := authFrom(r)
+	_ = s.auth.Store.Audit(r.Context(), identity.RealmStaff, ac.Account.UID,
+		action, resource, idFrom(r))
+}
+
+func countByStatus[T any](items []T, status func(T) string) map[string]int {
+	out := map[string]int{}
+	for _, it := range items {
+		out[status(it)]++
+	}
+	return out
+}
+
+// handleAdminOverview aggregates real state only. Empty systems report
+// honest zeros and unknown reconciliation; nothing is estimated.
+func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	customers, err := s.auth.Store.ListAccounts(ctx, identity.RealmCustomer, 10000)
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	staffAccs, err := s.auth.Store.ListAccounts(ctx, identity.RealmStaff, 10000)
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	deps, err := s.deposits.Store.ListAllDeposits(ctx, 10000)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	wds, err := s.withdrawals.StaffList(ctx, "", 10000)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	orderCounts := map[string]int{}
+	tradeCount := 0
+	for _, m := range s.trading.Markets() {
+		orders, err := s.trading.Orders(ctx, m.Symbol, "")
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+			return
+		}
+		for status, n := range countByStatus(orders, func(o *trading.Order) string { return string(o.Status) }) {
+			orderCounts[status] += n
+		}
+		trades, _, err := s.trading.RecentTrades(ctx, m.Symbol, 10000)
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+			return
+		}
+		tradeCount += len(trades)
+	}
+	recon, err := s.withdrawals.Reconcile(ctx)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	tickets, err := s.support.Queue(ctx, "", "", "", 200)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	markets := s.trading.Markets()
+	marketStates := make([]map[string]any, 0, len(markets))
+	for _, m := range markets {
+		marketStates = append(marketStates, map[string]any{
+			"symbol": m.Symbol, "display": m.Display, "status": m.Status,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"environment": s.cfg.Env,
+		"trade_ready": false,
+		"users": map[string]any{
+			"customers": len(customers),
+			"by_status": countByStatus(customers, func(a auth.Account) string { return a.Status }),
+			"staff":     len(staffAccs),
+		},
+		"orders_by_status":      orderCounts,
+		"trades":                tradeCount,
+		"deposits_by_status":    countByStatus(deps, func(d deposits.Deposit) string { return string(d.Status) }),
+		"withdrawals_by_status": countByStatus(wds, func(wd withdrawals.Withdrawal) string { return string(wd.Status) }),
+		"tickets_by_status":     countByStatus(tickets, func(t support.Ticket) string { return t.Status }),
+		"reconciliation":        recon,
+		"markets":               marketStates,
+		"components": map[string]string{
+			"matching":    matchingStateOf(s),
+			"withdrawals": withdrawalsStateOf(s),
+			"custody":     custodyStateOf(s),
+			"database":    s.storeKind,
+		},
+	})
+}
+
+func matchingStateOf(s *Server) string {
+	if len(s.cfg.SandboxMarkets) > 0 {
+		return "enabled_sandbox"
+	}
+	return "disabled"
+}
+func withdrawalsStateOf(s *Server) string {
+	if len(s.cfg.WithdrawalNetworks) > 0 {
+		return "enabled_sandbox"
+	}
+	return "disabled"
+}
+func custodyStateOf(s *Server) string {
+	if s.cfg.CustodyEnabled {
+		return "configured_sandbox"
+	}
+	return "not_configured"
+}
+
+func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	sessions, _ := s.auth.Store.ListSessions(r.Context(), identity.RealmCustomer, uid)
+	active := 0
+	now := time.Now().UTC()
+	for _, sess := range sessions {
+		if sess.Active(now) {
+			active++
+		}
+	}
+	balances, _ := s.ledger.UserBalances(r.Context(), uid)
+	deps, _ := s.deposits.ListDeposits(r.Context(), uid)
+	wds, _ := s.withdrawals.ListOwn(r.Context(), uid)
+	tickets, _ := s.support.CustomerTickets(r.Context(), uid, 50)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"customer":        accountView(acc),
+		"active_sessions": active,
+		"balances":        balances,
+		"deposits":        len(deps),
+		"withdrawals":     len(wds),
+		"tickets":         len(tickets),
+		"note":            "balances change only via maker-checker adjustments",
+	})
+}
+
+type reasonBody struct {
+	Reason string `json:"reason"`
+}
+
+// handleAdminFreezeUser restricts the account, freezes withdrawals and
+// revokes sessions. Reason + step-up + audit are mandatory.
+func (s *Server) handleAdminFreezeUser(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	var req reasonBody
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "freeze reason required")
+		return
+	}
+	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	ac := authFrom(r)
+	if err := s.withdrawals.SetFreeze(r.Context(), ac.Account.Principal(), uid, req.Reason); err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	if err := s.auth.Store.UpdateStatus(r.Context(), identity.RealmCustomer, uid, "restricted", nil); err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	_ = s.auth.Store.RevokeSessionsForSubject(r.Context(), identity.RealmCustomer, uid, "", time.Now().UTC())
+	s.auditStaff(r, "admin.user.freeze", uid)
+	acc.Status = "restricted"
+	writeJSON(w, http.StatusOK, map[string]any{"customer": accountView(acc), "status": "restricted"})
+}
+
+func (s *Server) handleAdminUnfreezeUser(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	var req reasonBody
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	acc, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	ac := authFrom(r)
+	if err := s.withdrawals.ClearFreeze(r.Context(), ac.Account.Principal(), uid); err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	status := "pending_verification"
+	if acc.EmailVerifiedAt != nil {
+		status = "active"
+	}
+	if err := s.auth.Store.UpdateStatus(r.Context(), identity.RealmCustomer, uid, status, nil); err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.user.unfreeze", uid)
+	acc.Status = status
+	writeJSON(w, http.StatusOK, map[string]any{"customer": accountView(acc), "status": status})
+}
+
+func (s *Server) handleAdminRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	if _, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmCustomer, uid); err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	if err := s.auth.Store.RevokeSessionsForSubject(r.Context(), identity.RealmCustomer, uid, "", time.Now().UTC()); err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.user.sessions_revoke", uid)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "sessions_revoked"})
+}
+
+func (s *Server) handleAdminMarkets(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"markets": s.trading.Markets(),
+		"note":    "enabling is operator sandbox config; halt/resume only here",
+	})
+}
+
+func (s *Server) handleAdminMarketHalt(halt bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req reasonBody
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "reason required")
+			return
+		}
+		m, err := s.trading.SetHalted(r.PathValue("symbol"), halt)
+		if err != nil {
+			s.tradingError(w, r, err)
+			return
+		}
+		action := "admin.market.resume"
+		if halt {
+			action = "admin.market.halt"
+		}
+		s.auditStaff(r, action, m.Symbol)
+		writeJSON(w, http.StatusOK, map[string]any{"market": m})
+	}
+}
+
+func (s *Server) handleAdminAssets(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"assets":          assets.All(),
+		"network_assets":  assets.Variants(),
+		"network_status":  s.deposits.NetworkStatuses(r.Context()),
+		"usdt_identity":   "unverified; enable-refused until pinned from Custodium",
+		"enabling_policy": "operator config after funded testnet + listing decision",
+	})
+}
+
+func (s *Server) handleAdminFees(w http.ResponseWriter, r *http.Request) {
+	type feeRow struct {
+		Symbol      string `json:"symbol"`
+		Schedule    string `json:"fee_schedule_version"`
+		MakerFeeBps int64  `json:"maker_fee_bps"`
+		TakerFeeBps int64  `json:"taker_fee_bps"`
+		Status      string `json:"status"`
+	}
+	var rows []feeRow
+	for _, m := range s.trading.Markets() {
+		rows = append(rows, feeRow{m.Symbol, m.FeeSchedule, m.MakerFeeBps, m.TakerFeeBps, string(m.Status)})
+	}
+	policies := map[string]any{}
+	for assetID, p := range s.withdrawals.Policies {
+		policies[assetID] = map[string]any{
+			"fee": p.Fee, "min": p.Min, "max": p.Max,
+			"review_above": p.ReviewAbove, "daily_limit": p.DailyLimit,
+			"max_per_day_count": p.MaxPerDayCount,
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"trading_fees": rows, "withdrawal_policies": policies,
+		"policy_version": "sandbox-v1",
+	})
+}
+
+func (s *Server) handleAdminOrders(w http.ResponseWriter, r *http.Request) {
+	symbol := strings.ToUpper(r.URL.Query().Get("symbol"))
+	uid := r.URL.Query().Get("uid")
+	var out []*trading.Order
+	for _, m := range s.trading.Markets() {
+		if symbol != "" && m.Symbol != symbol {
+			continue
+		}
+		orders, err := s.trading.Orders(r.Context(), m.Symbol, uid)
+		if err != nil {
+			s.tradingError(w, r, err)
+			return
+		}
+		out = append(out, orders...)
+	}
+	if out == nil {
+		out = []*trading.Order{}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	writeJSON(w, http.StatusOK, map[string]any{"orders": out})
+}
+
+func (s *Server) handleAdminTrades(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	trades, err := s.trading.AllTrades(r.Context(), limit)
+	if err != nil {
+		s.tradingError(w, r, err)
+		return
+	}
+	if trades == nil {
+		trades = []trading.Trade{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trades": trades, "source": "internal_execution"})
+}
+
+func (s *Server) handleAdminDeposits(w http.ResponseWriter, r *http.Request) {
+	deps, err := s.deposits.Store.ListAllDeposits(r.Context(), 500)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	status := r.URL.Query().Get("status")
+	out := deps[:0]
+	for _, d := range deps {
+		if status == "" || string(d.Status) == status {
+			out = append(out, d)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deposits": out})
+}
+
+func (s *Server) handleAdminDeposit(w http.ResponseWriter, r *http.Request) {
+	d, err := s.deposits.GetDepositStaff(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.depositError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deposit": d})
+}
+
+func (s *Server) handleAdminStaffList(w http.ResponseWriter, r *http.Request) {
+	staffAccs, err := s.auth.Store.ListAccounts(r.Context(), identity.RealmStaff, 1000)
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, a := range staffAccs {
+		out = append(out, accountView(a))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"staff": out})
+}
+
+func (s *Server) handleAdminRoles(w http.ResponseWriter, r *http.Request) {
+	type roleRow struct {
+		Role        string   `json:"role"`
+		Realm       string   `json:"realm"`
+		Permissions []string `json:"permissions"`
+	}
+	var rows []roleRow
+	for role, realm := range rbac.AllRoles() {
+		perms := []string{}
+		for _, p := range rbac.RolePermissions(role) {
+			perms = append(perms, string(p))
+		}
+		rows = append(rows, roleRow{role, string(realm), perms})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Role < rows[j].Role })
+	writeJSON(w, http.StatusOK, map[string]any{
+		"roles": rows,
+		"never_granted": []string{
+			string(rbac.PermBalanceDirectUpdate), string(rbac.PermSecretsReveal),
+			string(rbac.PermCustodySign),
+		},
+	})
+}
+
+// handleAdminSetStaffRoles assigns/revokes staff roles with SoD: nobody
+// changes their own roles; only a platform owner may grant platform_owner;
+// roles must be staff-realm. Sessions of the target are revoked so new
+// permissions take effect on next sign-in.
+func (s *Server) handleAdminSetStaffRoles(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	ac := authFrom(r)
+	if uid == ac.Account.UID {
+		writeError(w, idFrom(r), http.StatusForbidden, "separation_of_duties",
+			"you cannot change your own roles")
+		return
+	}
+	var req struct {
+		Roles  []string `json:"roles"`
+		Reason string   `json:"reason"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "reason required")
+		return
+	}
+	actorIsOwner := false
+	for _, role := range ac.Account.Roles {
+		if role == rbac.RolePlatformOwner {
+			actorIsOwner = true
+		}
+	}
+	for _, role := range req.Roles {
+		realm, ok := rbac.RoleRealm(role)
+		if !ok || realm != identity.RealmStaff {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+				"roles must be staff roles")
+			return
+		}
+		if role == rbac.RolePlatformOwner && !actorIsOwner {
+			writeError(w, idFrom(r), http.StatusForbidden, "separation_of_duties",
+				"only a platform owner may grant platform_owner")
+			return
+		}
+	}
+	if _, err := s.auth.Store.AccountByUID(r.Context(), identity.RealmStaff, uid); err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "staff account not found")
+		return
+	}
+	if err := s.auth.Store.SetStaffRoles(r.Context(), uid, req.Roles, ac.Account.UID); err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	_ = s.auth.Store.RevokeSessionsForSubject(r.Context(), identity.RealmStaff, uid, "", time.Now().UTC())
+	s.auditStaff(r, "admin.staff.roles", uid)
+	acc, _ := s.auth.Store.AccountByUID(r.Context(), identity.RealmStaff, uid)
+	writeJSON(w, http.StatusOK, map[string]any{"staff": accountView(acc)})
+}
+
+func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	events, err := s.auth.Store.ListAudit(r.Context(),
+		r.URL.Query().Get("actor"), r.URL.Query().Get("action"),
+		r.URL.Query().Get("q"), limit)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	if events == nil {
+		events = []auth.AuditEvent{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit_events": events})
+}
+
+func (s *Server) handleAdminRiskLimits(w http.ResponseWriter, r *http.Request) {
+	policies := map[string]any{}
+	for assetID, p := range s.withdrawals.Policies {
+		policies[assetID] = map[string]any{
+			"fee": p.Fee, "min": p.Min, "max": p.Max,
+			"review_above": p.ReviewAbove, "daily_limit": p.DailyLimit,
+			"max_per_day_count": p.MaxPerDayCount,
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"withdrawal_policies":   policies,
+		"address_book_cooling":  s.withdrawals.CoolingPeriod.String(),
+		"require_allowlist":     s.withdrawals.RequireAllowlist,
+		"treasury_policy":       s.withdrawals.TreasuryPolicy(),
+		"withdrawals_enabled":   len(s.cfg.WithdrawalNetworks) > 0,
+		"deposits_enabled":      len(s.cfg.DepositNetworks) > 0,
+		"sandbox_markets":       s.cfg.SandboxMarkets,
+		"policy_change_process": "operator config + maker-checker policy approval (not a UI toggle)",
+	})
+}
+
+func (s *Server) handleAdminAnnouncements(w http.ResponseWriter, r *http.Request) {
+	list, err := s.support.Announcements(r.Context(), r.URL.Query().Get("status"), 200)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	if list == nil {
+		list = []support.Announcement{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"announcements": list})
+}
+
+func (s *Server) handleAdminCreateAnnouncement(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Slug   string            `json:"slug"`
+		Titles map[string]string `json:"titles"`
+		Bodies map[string]string `json:"bodies"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ac := authFrom(r)
+	a, err := s.support.CreateAnnouncement(r.Context(), ac.Account.UID, req.Slug, req.Titles, req.Bodies)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.content.announcement_create", a.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"announcement": a})
+}
+
+func (s *Server) handleAdminAnnouncementStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status string `json:"status"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ac := authFrom(r)
+	a, err := s.support.SetAnnouncementStatus(r.Context(), ac.Account.UID, r.PathValue("id"), req.Status)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.content.announcement_"+req.Status, a.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"announcement": a})
+}
+
+// handlePublicAnnouncements serves published announcements only, in the
+// requested locale with honest en fallback marking.
+func (s *Server) handlePublicAnnouncements(w http.ResponseWriter, r *http.Request) {
+	locale := r.URL.Query().Get("locale")
+	if locale == "" {
+		locale = "en"
+	}
+	list, err := s.support.Announcements(r.Context(), "published", 100)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, a := range list {
+		title, tok := a.Titles[locale]
+		body, bok := a.Bodies[locale]
+		fallback := false
+		if !tok || !bok {
+			title, body, fallback = a.Titles["en"], a.Bodies["en"], locale != "en"
+		}
+		out = append(out, map[string]any{
+			"id": a.ID, "slug": a.Slug, "title": title, "body": body,
+			"locale": locale, "locale_fallback_en": fallback,
+			"published_at": a.PublishedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"announcements": out})
+}

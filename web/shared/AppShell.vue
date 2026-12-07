@@ -7,6 +7,8 @@ import tradeArt from './assets/trade.webp'
 import AuthPanel from './AuthPanel.vue'
 import TraderPanel from './TraderPanel.vue'
 import FinancePanel from './FinancePanel.vue'
+import AdminPanel from './AdminPanel.vue'
+import SupportPanel from './SupportPanel.vue'
 
 // Shell: navigation chrome, locale/RTL switching, auth, trader spot +
 // withdrawal panels and the admin finance panel, wired to real APIs.
@@ -77,6 +79,10 @@ watchEffect(() => {
       </div>
     </main>
     <TraderPanel v-if="props.workspace === 'trader'" :t="t" />
-    <FinancePanel v-if="props.workspace === 'admin'" :t="t" class="mb-10" />
+    <template v-if="props.workspace === 'admin'">
+      <AdminPanel :t="t" class="mb-6" />
+      <FinancePanel :t="t" class="mb-10" />
+    </template>
+    <SupportPanel v-if="props.workspace === 'support'" :t="t" class="mb-10" />
   </div>
 </template>

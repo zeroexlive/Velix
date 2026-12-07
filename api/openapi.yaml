@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 6)
-  version: 0.7.0
+  title: Velix API (Phase 7)
+  version: 0.8.0
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -10,7 +10,9 @@ info:
     disabled by default, sandbox/contract-double only; no live
     Custodium/testnet funds; Phase 6 trader private API, WebSocket,
     notifications/reports/security, scoped API keys (read/trade, never
-    withdraw); readiness trade_ready=false). Errors use
+    withdraw; Phase 7 admin/CS surfaces, support tickets with internal
+    notes never customer-visible, announcements; CS denied financial
+    mutations); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -212,3 +214,85 @@ paths:
     get: { summary: Public WebSocket (ticker/depth/trades/candles topics, seq snapshot/update, resync), responses: { '101': { description: Switching Protocols } } }
   /api/v1/ws/private:
     get: { summary: Private WebSocket (session auth; orders/fills/balances/deposits/withdrawals/notifications, own UID only), responses: { '101': { description: Switching Protocols }, '401': { description: Sign in required } } }
+  /api/v1/support/tickets:
+    get: { summary: Own support tickets, responses: { '200': { description: Tickets } } }
+    post: { summary: Create support ticket, responses: { '201': { description: Ticket } } }
+  /api/v1/support/tickets/{id}:
+    get: { summary: Own ticket + customer-visible messages (internal notes excluded), responses: { '200': { description: Ticket }, '404': { description: Not found or not owned } } }
+  /api/v1/support/tickets/{id}/reply:
+    post: { summary: Reply to own ticket (reopens resolved/closed), responses: { '200': { description: Ticket } } }
+  /api/v1/public/announcements:
+    get: { summary: Published announcements (locale param, honest en fallback), responses: { '200': { description: Announcements } } }
+  /staff/v1/admin/overview:
+    get: { summary: Operations overview from real aggregates (admin.user.read), responses: { '200': { description: Overview } } }
+  /staff/v1/admin/users:
+    get: { summary: Search/list customers+staff (search/status filters), responses: { '200': { description: Users } } }
+  /staff/v1/admin/users/{uid}:
+    get: { summary: Customer detail (balances read-only; adjustments maker-checker), responses: { '200': { description: Customer } } }
+  /staff/v1/admin/users/{uid}/freeze:
+    post: { summary: Freeze customer (reason+step-up+audit; revokes sessions), responses: { '200': { description: Restricted } } }
+  /staff/v1/admin/users/{uid}/unfreeze:
+    post: { summary: Unfreeze customer (step-up+audit), responses: { '200': { description: Restored status } } }
+  /staff/v1/admin/users/{uid}/sessions/revoke:
+    post: { summary: Revoke customer sessions (step-up+audit), responses: { '200': { description: Revoked } } }
+  /staff/v1/admin/markets:
+    get: { summary: Market config + status (enabling is operator config), responses: { '200': { description: Markets } } }
+  /staff/v1/admin/markets/{symbol}/halt:
+    post: { summary: Halt market (emergency perm+step-up+reason), responses: { '200': { description: Halted market } } }
+  /staff/v1/admin/markets/{symbol}/resume:
+    post: { summary: Resume market to configured status (never enables), responses: { '200': { description: Market } } }
+  /staff/v1/admin/assets:
+    get: { summary: Asset/network registry + network status (USDT unverified), responses: { '200': { description: Assets } } }
+  /staff/v1/admin/fees:
+    get: { summary: Trading fee schedules + withdrawal policies, responses: { '200': { description: Fees } } }
+  /staff/v1/admin/orders:
+    get: { summary: Order surveillance (finance.read), responses: { '200': { description: Orders } } }
+  /staff/v1/admin/trades:
+    get: { summary: Trade surveillance, local fills only (finance.read), responses: { '200': { description: Trades } } }
+  /staff/v1/admin/deposits:
+    get: { summary: Deposit operations list (finance.read), responses: { '200': { description: Deposits } } }
+  /staff/v1/admin/staff:
+    get: { summary: Staff accounts, responses: { '200': { description: Staff } } }
+  /staff/v1/admin/roles:
+    get: { summary: Role/permission catalogue incl. never-granted, responses: { '200': { description: Roles } } }
+  /staff/v1/admin/staff/{uid}/roles:
+    post: { summary: Assign staff roles (SoD, step-up, reason; revokes target sessions), responses: { '200': { description: Staff } } }
+  /staff/v1/admin/audit:
+    get: { summary: Audit trail search (audit.read), responses: { '200': { description: Audit events } } }
+  /staff/v1/admin/risk-limits:
+    get: { summary: Withdrawal/treasury risk limits read, responses: { '200': { description: Limits } } }
+  /staff/v1/admin/content/announcements:
+    get: { summary: Announcements incl. drafts (content.manage), responses: { '200': { description: Announcements } } }
+    post: { summary: Create draft announcement (step-up), responses: { '201': { description: Announcement } } }
+  /staff/v1/admin/content/announcements/{id}/status:
+    post: { summary: Publish/archive announcement (step-up+audit), responses: { '200': { description: Announcement } } }
+  /staff/v1/cs/overview:
+    get: { summary: CS queue/SLA counts from real tickets, responses: { '200': { description: Overview } } }
+  /staff/v1/cs/tickets:
+    get: { summary: Ticket queue (status/assignee/escalated_to filters), responses: { '200': { description: Tickets } } }
+    post: { summary: Create case on customer behalf (recorded created_by), responses: { '201': { description: Ticket } } }
+  /staff/v1/cs/tickets/{id}:
+    get: { summary: Case workspace incl. internal notes, responses: { '200': { description: Ticket + messages } } }
+  /staff/v1/cs/tickets/{id}/reply:
+    post: { summary: Customer-visible CS reply, responses: { '200': { description: Ticket } } }
+  /staff/v1/cs/tickets/{id}/note:
+    post: { summary: Internal note (never customer-visible), responses: { '200': { description: Ticket } } }
+  /staff/v1/cs/tickets/{id}/assign:
+    post: { summary: Assign ticket (assignee_uid or me), responses: { '200': { description: Ticket } } }
+  /staff/v1/cs/tickets/{id}/status:
+    post: { summary: Ticket status transition, responses: { '200': { description: Ticket } } }
+  /staff/v1/cs/tickets/{id}/escalate:
+    post: { summary: Escalate to admin/finance/security, responses: { '200': { description: Ticket } } }
+  /staff/v1/cs/tickets/{id}/freeze-request:
+    post: { summary: Request freeze via security escalation (CS cannot freeze), responses: { '200': { description: Pending security decision } } }
+  /staff/v1/cs/escalations:
+    get: { summary: Escalation queue, responses: { '200': { description: Tickets } } }
+  /staff/v1/cs/macros:
+    get: { summary: Canned responses, responses: { '200': { description: Macros } } }
+    post: { summary: Create macro (cs_lead), responses: { '201': { description: Macro } } }
+  /staff/v1/cs/lookup:
+    get: { summary: Redacted lookup by UID/email/ticket/deposit/withdrawal/order id, responses: { '200': { description: Redacted summary }, '404': { description: No match } } }
+  /staff/v1/cs/customers/{uid}:
+    get: { summary: Redacted customer overview (read-only), responses: { '200': { description: Customer } } }
+  /staff/v1/cs/orders/{id}:
+    get: { summary: Redacted order investigation, responses: { '200': { description: Order } } }

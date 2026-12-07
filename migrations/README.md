@@ -28,6 +28,9 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
 - `0007_account.sql` — customer API keys (hashed secrets, read/trade
   scopes), in-app notifications (dedup-keyed), notification
   preferences, own-account login history.
+- `0008_support.sql` — support tickets/messages (internal notes),
+  macros, announcements, Phase 7 RBAC catalogue additions. No seeded
+  tickets/macros/content.
 
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +

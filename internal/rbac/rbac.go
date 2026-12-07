@@ -25,6 +25,7 @@ const (
 	PermSupportTicketReply   Permission = "support.ticket.reply"
 	PermSupportEscalate      Permission = "support.escalate"
 	PermSupportFreezeRequest Permission = "support.freeze.request"
+	PermSupportMacroManage   Permission = "support.macro.manage"
 	// Admin granular.
 	PermAdminUserRead          Permission = "admin.user.read"
 	PermFinanceRead            Permission = "finance.read"
@@ -42,6 +43,7 @@ const (
 	PermUserRestrictApprove    Permission = "admin.user.restrict.approve"
 	PermEmergencyHalt          Permission = "emergency.halt"
 	PermEmergencyResumeApprove Permission = "emergency.resume.approve"
+	PermContentManage          Permission = "content.manage"
 	PermAuditRead              Permission = "audit.read"
 	PermAuditExport            Permission = "audit.export"
 	// Never granted to any human role.
@@ -84,13 +86,14 @@ var roles = map[string]roleDef{
 	RoleCSAgent: def(identity.RealmStaff,
 		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest),
 	RoleCSLead: def(identity.RealmStaff,
-		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest),
+		PermSupportCaseRead, PermSupportTicketReply, PermSupportEscalate, PermSupportFreezeRequest,
+		PermSupportMacroManage),
 	RoleCSSupervisor: def(identity.RealmStaff,
 		PermSupportCaseRead), // read-only supervisor
 	RolePlatformOwner: def(identity.RealmStaff,
-		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead),
+		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead, PermContentManage),
 	RoleAdminOperations: def(identity.RealmStaff,
-		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose),
+		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose, PermContentManage),
 	RoleFinanceOperator: def(identity.RealmStaff,
 		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead),
 	RoleFinanceApprover: def(identity.RealmStaff,
@@ -142,6 +145,27 @@ func AllRoles() map[string]identity.Realm {
 	out := make(map[string]identity.Realm, len(roles))
 	for name, d := range roles {
 		out[name] = d.realm
+	}
+	return out
+}
+
+// RolePermissions lists one role's granted permissions, sorted.
+// Unknown roles return nil (default-deny catalogue read).
+func RolePermissions(role string) []Permission {
+	d, ok := roles[role]
+	if !ok {
+		return nil
+	}
+	out := make([]Permission, 0, len(d.perms))
+	for p := range d.perms {
+		out = append(out, p)
+	}
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j] < out[i] {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
 	}
 	return out
 }

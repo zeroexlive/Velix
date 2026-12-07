@@ -362,6 +362,62 @@ Failed / unrun (honest):
 - Copy trading/DCA and 19 trader concepts pending (see docs/trader.md).
   Email delivery still unavailable. Nothing pushed for Phase 6.
 
+Update: Phase 6 was pushed 2026-12-07 as 34 text files to remote `main`
+`2eec20f3` (`trade.webp` + `ci.yml` remain local-only).
+
+## Phase 7 — 2026-12-07 (local only, not pushed)
+
+Delivered: `internal/support` (tickets with lifecycle open/assigned/
+waiting_customer/waiting_internal/resolved/closed/reopened, internal
+notes excluded at store level from customer reads, macros, announcements
+draft/publish/archive per-locale; migration `0008_support.sql` + PG/memory
+stores, no seeded fixtures); admin APIs/UI (operations overview from real
+aggregates, user search/detail, freeze/unfreeze + session revoke with
+reason/step-up/audit, market/asset/fee config reads, market halt/resume
+returning to configured status — enabling stays operator config, order/
+trade/deposit surveillance, staff list + role catalogue incl. never-granted
+permissions, role assignment SoD (no self-change, platform_owner only by
+owner, target sessions revoked), audit search, risk-limits read, content
+management + public published announcements with honest locale fallback);
+CS APIs/UI (queue, case workspace, assign/reply/internal-note/status/
+escalate/freeze-request-via-escalation, escalations, macros lead-managed,
+redacted lookup/customer/order, SLA counts from real tickets); customer
+tickets in trader shell; RBAC additions content.manage +
+support.macro.manage (CS still denied all financial mutations); OpenAPI
+v0.8.0; 16 new strings x 9 locales (unreviewed); `docs/admin-cs.md`
+coverage: admin 20/35 implemented, 8 partial, 7 pending; CS 12/16
+implemented, 2 partial, 2 pending; trader tickets implemented (18/40).
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages);
+  `go test -race ./internal/support/ ./internal/platform/web/` pass.
+- Support tests: lifecycle, internal-note isolation, cross-customer
+  404, escalation, closed-state guards, macro/announcement draft-publish.
+- HTTP gate test: customer ticket flow + isolation, CS queue/note/reply/
+  freeze-request, CS denied 11 admin/financial/content/macro mutations,
+  redacted lookup masking, lead macros, admin overview/search/roles,
+  role SoD, content draft-not-public then publish + fa fallback,
+  security freeze step-up/reason/session-revoke, market halt/resume to
+  disabled, audit search, unfreeze.
+- Frontend `npm run build` passes. Built API smoke: readyz
+  admin=console support=tickets matching/withdrawals disabled
+  trade_ready=false; public announcements empty; anon admin/CS/customer
+  ticket routes 401.
+- Screenshots via vanilla Chrome Headless Shell outside repo in
+  `~/workspace/your_files/velix-phase7/` (admin/support 1440, full-height,
+  panel crops, mobile 390, support fa RTL), visually inspected: admin
+  console + support queue tabs, honest sign-in-required state. No fake data.
+
+Failed / unrun (honest):
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG support store
+  compile-reviewed, CI-wired via migrations). GitHub CI not run.
+- Authenticated admin/CS panels verified by API tests, not screenshot
+  (screenshot session unauthenticated, same as Phase 6).
+- Attachments, knowledge base, verification/KYC queue, blacklist,
+  incidents, market-maker and strategy (copy/DCA) admin surfaces pending.
+  Email delivery still unavailable. Nothing pushed for Phase 7.
+
 ## Next
-Phase 7: admin/CS full surfaces. Push of Phase 6 awaits Lucas
-(`trade.webp` + `ci.yml` remain local-only).
+Phase 8: advanced orders / market-maker controls / SDK / ops, with
+copy trading + DCA as gated workstreams (pack sequencing). Push of
+Phase 7 awaits Lucas (`trade.webp` + `ci.yml` remain local-only).

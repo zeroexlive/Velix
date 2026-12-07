@@ -515,7 +515,7 @@ func (s *Server) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
-	customers, err := s.auth.Store.ListAccounts(r.Context(), identity.RealmCustomer, 100)
+	customers, err := s.auth.Store.ListAccounts(r.Context(), identity.RealmCustomer, 10000)
 	if err != nil {
 		s.authError(w, r, err)
 		return
@@ -525,9 +525,24 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		s.authError(w, r, err)
 		return
 	}
+	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
+	status := r.URL.Query().Get("status")
+	filter := func(accs []auth.Account) []auth.Account {
+		out := []auth.Account{}
+		for _, a := range accs {
+			if status != "" && a.Status != status {
+				continue
+			}
+			if search != "" && !strings.Contains(strings.ToLower(a.Email+" "+a.UID), search) {
+				continue
+			}
+			out = append(out, a)
+		}
+		return out
+	}
 	view := func(accs []auth.Account) []map[string]any {
 		out := []map[string]any{}
-		for _, a := range accs {
+		for _, a := range filter(accs) {
 			out = append(out, accountView(a))
 		}
 		return out
@@ -559,7 +574,6 @@ func (s *Server) handleProvisionStaff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCSCases(w http.ResponseWriter, r *http.Request) {
-	// Ticket/case storage arrives with the support phase; the permission
-	// gate is real, the list is honestly empty.
-	writeJSON(w, http.StatusOK, map[string]any{"cases": []any{}, "status": "not_implemented"})
+	// Phase 7: real ticket queue (alias of /staff/v1/cs/tickets).
+	s.handleCSQueue(w, r)
 }
