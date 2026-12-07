@@ -494,3 +494,69 @@ Phase 9: DR/security/legal/pilot decision — external gates (independent
 security review, legal/compliance, funded testnet, real restore drill,
 written sign-off) must not be simulated. Push of Phase 8 awaits Lucas
 (`trade.webp` + `ci.yml` remain local-only).
+
+Update: Phase 8 was pushed 2026-12-07 as 40 text files to remote `main`
+`eb15bbfe` (`trade.webp` + `ci.yml` remain local-only).
+
+## Phase 9 — 2026-12-07 (local only, not pushed)
+
+Delivered: `internal/launchgate` registry v1 (8 external mandatory
+gates: independent security review, pentest, custody reconciliation
+evidence, legal/compliance, funded testnet qualification, DR drill on
+real infra, key ceremony/ops readiness, written launch sign-off) with
+fail-closed evaluator (all BLOCKED, decision NO_GO,
+production_allowed=false; only approved external evidence with named
+approver/org/date/reference can satisfy a gate; synthetic/tabletop/
+internal evidence labelled and never satisfies — tested), evidence
+submission/review maker-checker + step-up API
+(`launchgate.read/propose/approve`; CS denied entirely), migration
+`0010_launch_gates.sql` (no seeded evidence) + PG/memory stores, admin
+Launch gates tab (3 new strings x 9 locales, unreviewed), readyz
+`launch_gates=blocked pilot_decision=no_go`, OpenAPI v1.0.0-sandbox;
+DR package (RPO/RTO policy targets, synthetic restore drill script run
+and labelled synthetic, export/erasure procedure); security pass
+(SBOM `docs/sbom.cdx.json` 127 Go+npm components via
+`scripts/generate-sbom.py`, secrets scan clean outside tests/
+placeholders, headers/CORS/rate-limit review, threat model update,
+reviewer RFP prepared unsent); legal package (terms/risk/privacy
+drafts marked DRAFT-not-legal-advice, jurisdiction checklist, KYC/AML
+decision UNDECIDED = blocked, pilot memo NO-GO default);
+`docs/phase9-launch-gates.md`.
+
+Verified:
+- `go vet ./...`, `go test ./...` pass (all packages): gate evaluator
+  all-blocked default, synthetic/tabletop/internal cannot pass,
+  external passes one gate only, maker-checker, validation; HTTP deny
+  matrix (anon 401, CS 403 read+submit, step-up required, ops propose
+  not approve, security approves synthetic yet gates stay BLOCKED,
+  auditor read-only); production config refusal (existing test + smoke
+  exit 2).
+- Frontend `npm run build` passes. Built API smoke: readyz
+  launch_gates=blocked pilot_decision=no_go trade_ready=false; anon
+  launch-gates 401; VELIX_ENV=production refused exit 2.
+- Synthetic restore drill script run: checksum-verified fixture
+  restore, labelled synthetic (not DR gate evidence).
+- Screenshots via vanilla Chrome Headless Shell outside repo in
+  `~/workspace/your_files/velix-phase9/` (admin/trader/support 1440,
+  admin full-height + gates-tab crop, admin mobile 390), visually
+  inspected: Launch gates tab present, honest sign-in-required state.
+
+Failed / unrun (honest):
+- ALL external gates BLOCKED: no independent security review, pentest,
+  custody reconciliation evidence, legal approval, funded testnet, real
+  DR drill, key ceremony, or written sign-off has happened. Pilot
+  decision NO-GO. Nothing simulated or marked passed.
+- `npm audit` NOT run (registry policy denied audit endpoint);
+  `govulncheck` not installed/not run — dependency vulnerability
+  status unknown, not clean.
+- Live PostgreSQL NOT run (no PG/Docker on cell; PG launch-gate store
+  compile-reviewed). GitHub CI not run.
+- Authenticated gates panel verified by API tests, not screenshot.
+- Email delivery still unavailable; USDT identity still unverified.
+  Nothing pushed for Phase 9.
+
+## Next
+External gates only (see docs/phase9-launch-gates.md): independent
+review/pentest, legal/KYC-AML decision, funded testnet, real DR drill,
+key ceremony, written sign-off. Push of Phase 9 awaits Lucas
+(`trade.webp` + `ci.yml` remain local-only).

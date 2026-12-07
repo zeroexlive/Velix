@@ -139,7 +139,10 @@
   "lookup": "Lookup",
   "escalations": "Escalations",
   "macros": "Reply templates",
-  "riskLimits": "Risk limits"
+  "riskLimits": "Risk limits",
+  "launchGates": "Launch gates",
+  "gatesBlocked": "All external gates blocked",
+  "pilotNoGo": "Pilot decision: NO-GO"
  },
  "fa": {
   "language": "زبان",
@@ -281,7 +284,10 @@
   "lookup": "جستجو",
   "escalations": "ارجاع‌ها",
   "macros": "قالب‌های پاسخ",
-  "riskLimits": "محدودیت‌های ریسک"
+  "riskLimits": "محدودیت‌های ریسک",
+  "launchGates": "دروازه‌های راه‌اندازی",
+  "gatesBlocked": "همه دروازه‌های خارجی مسدودند",
+  "pilotNoGo": "تصمیم پایلوت: عدم اجرا"
  },
  "zh-CN": {
   "language": "语言",
@@ -423,7 +429,10 @@
   "lookup": "查询",
   "escalations": "升级处理",
   "macros": "回复模板",
-  "riskLimits": "风险限额"
+  "riskLimits": "风险限额",
+  "launchGates": "上线门槛",
+  "gatesBlocked": "所有外部事项均被阻止",
+  "pilotNoGo": "试点决定：不通过"
  },
  "ar": {
   "language": "اللغة",
@@ -565,7 +574,10 @@
   "lookup": "بحث",
   "escalations": "التصعيدات",
   "macros": "قوالب الرد",
-  "riskLimits": "حدود المخاطر"
+  "riskLimits": "حدود المخاطر",
+  "launchGates": "بوابات الإطلاق",
+  "gatesBlocked": "جميع البوابات الخارجية محظورة",
+  "pilotNoGo": "قرار التجربة: لا"
  },
  "tr": {
   "language": "Dil",
@@ -707,7 +719,10 @@
   "lookup": "Sorgula",
   "escalations": "Yükseltmeler",
   "macros": "Yanıt şablonları",
-  "riskLimits": "Risk limitleri"
+  "riskLimits": "Risk limitleri",
+  "launchGates": "Yayın kapıları",
+  "gatesBlocked": "Tüm harici kapılar engelli",
+  "pilotNoGo": "Pilot kararı: HAYIR"
  },
  "ru": {
   "language": "Язык",
@@ -849,7 +864,10 @@
   "lookup": "Поиск",
   "escalations": "Эскалации",
   "macros": "Шаблоны ответов",
-  "riskLimits": "Лимиты риска"
+  "riskLimits": "Лимиты риска",
+  "launchGates": "Пороги запуска",
+  "gatesBlocked": "Все внешние пороги заблокированы",
+  "pilotNoGo": "Решение по пилоту: НЕТ"
  },
  "de": {
   "language": "Sprache",
@@ -991,7 +1009,10 @@
   "lookup": "Suche",
   "escalations": "Eskalationen",
   "macros": "Antwortvorlagen",
-  "riskLimits": "Risikolimits"
+  "riskLimits": "Risikolimits",
+  "launchGates": "Launch-Gates",
+  "gatesBlocked": "Alle externen Gates blockiert",
+  "pilotNoGo": "Pilotentscheidung: NO-GO"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1133,7 +1154,10 @@
   "lookup": "Tra cứu",
   "escalations": "Chuyển cấp",
   "macros": "Mẫu trả lời",
-  "riskLimits": "Giới hạn rủi ro"
+  "riskLimits": "Giới hạn rủi ro",
+  "launchGates": "Cổng ra mắt",
+  "gatesBlocked": "Mọi cổng bên ngoài đều bị chặn",
+  "pilotNoGo": "Quyết định thí điểm: KHÔNG"
  },
  "ja": {
   "language": "言語",
@@ -1275,6 +1299,9 @@
   "lookup": "検索",
   "escalations": "エスカレーション",
   "macros": "返信テンプレート",
-  "riskLimits": "リスク制限"
+  "riskLimits": "リスク制限",
+  "launchGates": "ローンチゲート",
+  "gatesBlocked": "外部ゲートはすべてブロック中",
+  "pilotNoGo": "パイロット判断：NO-GO"
  }
 }

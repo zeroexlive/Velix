@@ -16,6 +16,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/custody"
 	"github.com/zeroexlive/Velix/internal/deposits"
+	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/web"
 	"github.com/zeroexlive/Velix/internal/strategy"
@@ -40,6 +41,7 @@ func main() {
 	var acctStore account.Store
 	var supStore support.Store
 	var stratStore strategy.Store
+	var gateStore launchgate.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -58,6 +60,7 @@ func main() {
 		acctStore = account.NewPostgresStore(store.Pool)
 		supStore = support.NewPostgresStore(store.Pool)
 		stratStore = strategy.NewPostgresStore(store.Pool)
+		gateStore = launchgate.NewPostgresStore(store.Pool)
 		storeKind = "postgres"
 	} else {
 		// Sandbox-dev only; config refuses this for testnet.
@@ -70,6 +73,7 @@ func main() {
 		acctStore = account.NewMemoryStore()
 		supStore = support.NewMemoryStore()
 		stratStore = strategy.NewMemoryStore()
+		gateStore = launchgate.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -95,8 +99,11 @@ func main() {
 	// Phase 8: copy/DCA/MM gated workstreams, disabled unless
 	// VELIX_STRATEGIES=true in sandbox.
 	strat := strategy.NewService(stratStore, trd, led, cfg.StrategiesEnabled)
-	webSrv := web.NewWithStrategy(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
-		account.NewService(acctStore), support.NewService(supStore), strat)
+	// Phase 9: launch gates start BLOCKED with zero external evidence;
+	// production stays refused in config regardless of evidence records.
+	webSrv := web.NewWithLaunchGate(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+		account.NewService(acctStore), support.NewService(supStore), strat,
+		launchgate.NewService(gateStore))
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),

@@ -1,12 +1,12 @@
 # Velix
 
-Independent crypto-to-crypto spot exchange (in development, Phase 8
-advanced orders/MM/copy/DCA/SDK/ops). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
+Independent crypto-to-crypto spot exchange (in development, Phase 9
+DR/security/legal/pilot decision — NO-GO, all external gates BLOCKED). Go backend, Vue 3/TypeScript frontend, PostgreSQL,
 Custodium as sole MPC custody provider, Ourbit for reference price/candles
 only. Sandbox/testnet only: no real funds, mainnet signing or public
 launch before independent security/legal review and written sign-off.
 
-Current state: Phase 8 complete locally (not pushed) — fail-closed config, nine-locale
+Current state: Phase 9 complete locally (not pushed) — fail-closed config, nine-locale
 and 131-route registries, customer+staff auth (Argon2id, email-verification
 and reset tokens, TOTP MFA + recovery codes, hashed sessions, CSRF, rate
 limits, step-up, mandatory staff MFA), default-deny RBAC, PostgreSQL
@@ -44,12 +44,17 @@ tier, quote-obligation monitoring, kill-switch cancel-all), gated
 copy trading + DCA (disabled by default, isolated subaccounts, capped
 IOC child orders, actual-fill stats only, no profit share), Go +
 TypeScript SDKs in `sdk/`, and ops runbooks/status endpoint (admin
-24/35, CS 13/16, trader 26/40 concepts implemented). Email
+24/35, CS 13/16, trader 26/40 concepts implemented), and the Phase 9
+launch-gate registry (8 external gates, all BLOCKED with zero external
+evidence; synthetic/tabletop/internal evidence can never satisfy them;
+maker-checker evidence API; pilot decision NO-GO; SBOM, synthetic
+restore drill, legal drafts and reviewer RFP prepared but unsent/
+unapproved). Email
 delivery is honestly unavailable (outbox intent only). Readiness
 reports `trade_ready: false`; live Custodium/testnet funds were not
 used. See `AGENTS.md` for phase evidence/limitations,
 `docs/admin-cs.md`, `docs/trader.md`, `docs/phase8-strategies.md`,
-`docs/runbooks.md`, `sdk/README.md`, `docs/withdrawals-treasury.md`, `docs/trading.md`,
+`docs/runbooks.md`, `docs/phase9-launch-gates.md`, `sdk/README.md`, `docs/withdrawals-treasury.md`, `docs/trading.md`,
 `docs/custody-deposits.md`, `docs/auth.md`, and `docs/ledger.md`.
 
 ## Run (local sandbox)

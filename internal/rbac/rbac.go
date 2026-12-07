@@ -47,6 +47,9 @@ const (
 	PermStrategyManage         Permission = "strategy.manage"
 	PermStrategyHalt           Permission = "strategy.halt"
 	PermMarketMakerManage      Permission = "marketmaker.manage"
+	PermLaunchGateRead         Permission = "launchgate.read"
+	PermLaunchGatePropose      Permission = "launchgate.evidence.propose"
+	PermLaunchGateApprove      Permission = "launchgate.evidence.approve"
 	PermAuditRead              Permission = "audit.read"
 	PermAuditExport            Permission = "audit.export"
 	// Never granted to any human role.
@@ -94,10 +97,11 @@ var roles = map[string]roleDef{
 	RoleCSSupervisor: def(identity.RealmStaff,
 		PermSupportCaseRead), // read-only supervisor
 	RolePlatformOwner: def(identity.RealmStaff,
-		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead, PermContentManage),
+		PermAdminUserRead, PermStaffProvision, PermPolicyPropose, PermAuditRead, PermContentManage,
+		PermLaunchGateRead, PermLaunchGateApprove),
 	RoleAdminOperations: def(identity.RealmStaff,
 		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose, PermContentManage,
-		PermStrategyManage),
+		PermStrategyManage, PermLaunchGateRead, PermLaunchGatePropose),
 	RoleFinanceOperator: def(identity.RealmStaff,
 		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead),
 	RoleFinanceApprover: def(identity.RealmStaff,
@@ -105,11 +109,11 @@ var roles = map[string]roleDef{
 	RoleSecurityAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
 		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead,
-		PermStrategyHalt),
+		PermStrategyHalt, PermLaunchGateRead, PermLaunchGatePropose, PermLaunchGateApprove),
 	RoleListingAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermMarketList, PermMarketMakerManage),
 	RoleAuditor: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport),
+		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport, PermLaunchGateRead),
 }
 
 // Authorize is default-deny: unknown role, realm mismatch, invalid

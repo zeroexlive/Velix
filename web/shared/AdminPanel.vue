@@ -7,13 +7,14 @@ import { api, ApiFailure } from './api'
 // that need step-up surface the API error instead of faking success.
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'overview' | 'users' | 'markets' | 'strategies' | 'audit' | 'content'
+type Tab = 'overview' | 'users' | 'markets' | 'strategies' | 'gates' | 'audit' | 'content'
 const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'overview', key: 'operationsOverview' },
   { id: 'users', key: 'users' },
   { id: 'markets', key: 'markets' },
   { id: 'strategies', key: 'strategyAdmin' },
+  { id: 'gates', key: 'launchGates' },
   { id: 'audit', key: 'auditTrail' },
   { id: 'content', key: 'announcements' },
 ]
@@ -26,6 +27,7 @@ const markets = ref<{ symbol: string; display: string; status: string }[]>([])
 const audit = ref<{ action: string; actor_uid: string; resource: string; created_at: string }[]>([])
 const strategyOverview = ref<Record<string, unknown> | null>(null)
 const announcements = ref<{ id: string; slug: string; status: string }[]>([])
+const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
@@ -51,6 +53,11 @@ async function load() {
       strategyOverview.value = await api('/staff/v1/admin/strategies/overview')
     } catch {
       strategyOverview.value = null
+    }
+    try {
+      gates.value = await api('/staff/v1/admin/launch-gates')
+    } catch {
+      gates.value = null
     }
   } catch (e) {
     fail(e)
@@ -105,6 +112,16 @@ onMounted(load)
     <div v-else-if="tab === 'strategies'" class="mt-4 text-sm">
       <pre v-if="strategyOverview" class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(strategyOverview, null, 2) }}</pre>
       <p v-else class="text-subdued">{{ props.t.strategiesDisabled }}</p>
+    </div>
+
+    <div v-else-if="tab === 'gates'" class="mt-4 text-sm">
+      <template v-if="gates">
+        <p class="font-semibold">{{ props.t.pilotNoGo }} · {{ props.t.gatesBlocked }} ({{ gates.blocked_count }})</p>
+        <ul class="mt-2 space-y-1">
+          <li v-for="g in gates.gates" :key="g.gate.id">{{ g.gate.title }} · {{ g.status }}</li>
+        </ul>
+      </template>
+      <p v-else class="text-subdued">{{ props.t.signInRequired }}</p>
     </div>
 
     <div v-else-if="tab === 'audit'" class="mt-4 text-sm">

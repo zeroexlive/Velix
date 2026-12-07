@@ -37,6 +37,9 @@ VELIX_DATABASE_URL=postgres://... go run ./cmd/migrate -dir migrations status
   uniqueness indexes, Phase 8 RBAC additions. No seeded programmes,
   leaders, subscriptions or plans.
 
+- `0010_launch_gates.sql` — launch-gate evidence records (no seeded
+  evidence; all external gates BLOCKED), Phase 9 RBAC additions.
+
 Never edit an applied migration; add a new numbered file. Live
 PostgreSQL verification runs in CI (postgres service + apply twice +
 integration tests). It was NOT run on the build cell (no PostgreSQL /

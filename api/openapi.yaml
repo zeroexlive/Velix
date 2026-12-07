@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Velix API (Phase 8)
-  version: 0.9.0
+  title: Velix API (Phase 9)
+  version: 1.0.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -14,7 +14,7 @@ info:
     notes never customer-visible, announcements; CS denied financial
     mutations; Phase 8 advanced orders triggered by local last trade
     only, MM controls, gated copy/DCA disabled by default, SDK/ops
-    status); readiness trade_ready=false). Errors use
+    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -363,3 +363,9 @@ paths:
     post: { summary: Process copy signals and due DCA slots (sandbox), responses: { '200': { description: Counts } } }
   /staff/v1/cs/strategies/{uid}:
     get: { summary: CS redacted strategy counts only, no mutations, responses: { '200': { description: Redacted summary } } }
+  /staff/v1/admin/launch-gates:
+    get: { summary: Launch-gate evaluation, all external gates BLOCKED without approved external evidence (launchgate.read), responses: { '200': { description: Evaluation } } }
+  /staff/v1/admin/launch-gates/evidence:
+    post: { summary: Submit gate evidence, maker-checker, step-up (launchgate.evidence.propose); synthetic/tabletop/internal never satisfies an external gate, responses: { '201': { description: Evidence } } }
+  /staff/v1/admin/launch-gates/evidence/{id}/review:
+    post: { summary: Review gate evidence, maker cannot review own, step-up (launchgate.evidence.approve), responses: { '200': { description: Evidence } } }
