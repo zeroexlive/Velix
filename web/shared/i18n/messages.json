@@ -216,7 +216,8 @@
   "feeUnavailable": "Fee estimate unavailable (no approved policy)",
   "confirmWithdrawal": "Confirm withdrawal",
   "addAddress": "Add address",
-  "netAmount": "Net amount"
+  "netAmount": "Net amount",
+  "emailDelivery": "Email delivery"
  },
  "fa": {
   "language": "زبان",
@@ -435,7 +436,8 @@
   "feeUnavailable": "برآورد کارمزد در دسترس نیست (سیاست تأییدشده‌ای نیست)",
   "confirmWithdrawal": "تأیید برداشت",
   "addAddress": "افزودن نشانی",
-  "netAmount": "مبلغ خالص"
+  "netAmount": "مبلغ خالص",
+  "emailDelivery": "ارسال ایمیل"
  },
  "zh-CN": {
   "language": "语言",
@@ -654,7 +656,8 @@
   "feeUnavailable": "费用估算不可用（无已批准政策）",
   "confirmWithdrawal": "确认提现",
   "addAddress": "添加地址",
-  "netAmount": "净额"
+  "netAmount": "净额",
+  "emailDelivery": "邮件发送"
  },
  "ar": {
   "language": "اللغة",
@@ -873,7 +876,8 @@
   "feeUnavailable": "تقدير الرسوم غير متاح (لا سياسة معتمدة)",
   "confirmWithdrawal": "تأكيد السحب",
   "addAddress": "إضافة عنوان",
-  "netAmount": "المبلغ الصافي"
+  "netAmount": "المبلغ الصافي",
+  "emailDelivery": "إرسال البريد"
  },
  "tr": {
   "language": "Dil",
@@ -1092,7 +1096,8 @@
   "feeUnavailable": "Ücret tahmini yok (onaylı politika yok)",
   "confirmWithdrawal": "Çekimi onayla",
   "addAddress": "Adres ekle",
-  "netAmount": "Net tutar"
+  "netAmount": "Net tutar",
+  "emailDelivery": "E-posta gönderimi"
  },
  "ru": {
   "language": "Язык",
@@ -1311,7 +1316,8 @@
   "feeUnavailable": "Оценка комиссии недоступна (нет утверждённой политики)",
   "confirmWithdrawal": "Подтвердить вывод",
   "addAddress": "Добавить адрес",
-  "netAmount": "Сумма к получению"
+  "netAmount": "Сумма к получению",
+  "emailDelivery": "Отправка email"
  },
  "de": {
   "language": "Sprache",
@@ -1530,7 +1536,8 @@
   "feeUnavailable": "Gebührenschätzung nicht verfügbar (keine genehmigte Richtlinie)",
   "confirmWithdrawal": "Auszahlung bestätigen",
   "addAddress": "Adresse hinzufügen",
-  "netAmount": "Nettobetrag"
+  "netAmount": "Nettobetrag",
+  "emailDelivery": "E-Mail-Versand"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1749,7 +1756,8 @@
   "feeUnavailable": "Ước tính phí không khả dụng (chưa có chính sách được duyệt)",
   "confirmWithdrawal": "Xác nhận rút tiền",
   "addAddress": "Thêm địa chỉ",
-  "netAmount": "Số tiền thực nhận"
+  "netAmount": "Số tiền thực nhận",
+  "emailDelivery": "Gửi email"
  },
  "ja": {
   "language": "言語",
@@ -1968,6 +1976,7 @@
   "feeUnavailable": "手数料の見積もりは利用できません（承認済みポリシーなし）",
   "confirmWithdrawal": "出金を確認",
   "addAddress": "アドレスを追加",
-  "netAmount": "受取額"
+  "netAmount": "受取額",
+  "emailDelivery": "メール送信"
  }
 }

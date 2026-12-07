@@ -217,3 +217,35 @@ func TestWithdrawalConfigGates(t *testing.T) {
 		t.Fatalf("withdrawal config %+v %v", cfg, err)
 	}
 }
+
+func TestEmailSMTPConfigFailClosed(t *testing.T) {
+	key := "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // 32 bytes b64
+	cfg, err := Load(env(map[string]string{
+		"VELIX_SMTP_HOST": "smtp.example.com", "VELIX_SMTP_FROM": "no-reply@example.com",
+		"VELIX_EMAIL_OUTBOX_KEY": key,
+	}))
+	if err != nil || cfg.EmailDelivery != "smtp_configured" || cfg.SMTPPort != 587 || cfg.SMTPTLSMode != "starttls" {
+		t.Fatalf("smtp cfg %+v err=%v", cfg, err)
+	}
+	for name, m := range map[string]map[string]string{
+		"partial":        {"VELIX_SMTP_HOST": "smtp.example.com"},
+		"no key":         {"VELIX_SMTP_HOST": "h", "VELIX_SMTP_FROM": "a@b.co"},
+		"user no pass":   {"VELIX_SMTP_HOST": "h", "VELIX_SMTP_FROM": "a@b.co", "VELIX_EMAIL_OUTBOX_KEY": key, "VELIX_SMTP_USERNAME": "u"},
+		"plain remote":   {"VELIX_SMTP_HOST": "smtp.example.com", "VELIX_SMTP_FROM": "a@b.co", "VELIX_EMAIL_OUTBOX_KEY": key, "VELIX_SMTP_TLS": "none"},
+		"conflict":       {"VELIX_SMTP_HOST": "h", "VELIX_SMTP_FROM": "a@b.co", "VELIX_EMAIL_OUTBOX_KEY": key, "VELIX_EMAIL_DELIVERY": "unavailable"},
+		"delivery alone": {"VELIX_EMAIL_DELIVERY": "smtp"},
+		"bad from":       {"VELIX_SMTP_HOST": "h", "VELIX_SMTP_FROM": "nope", "VELIX_EMAIL_OUTBOX_KEY": key},
+		"bad port":       {"VELIX_SMTP_HOST": "h", "VELIX_SMTP_FROM": "a@b.co", "VELIX_EMAIL_OUTBOX_KEY": key, "VELIX_SMTP_PORT": "99999"},
+	} {
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s: expected refusal", name)
+		}
+	}
+	// Plain only localhost sandbox.
+	if _, err := Load(env(map[string]string{
+		"VELIX_SMTP_HOST": "127.0.0.1", "VELIX_SMTP_FROM": "a@b.co",
+		"VELIX_EMAIL_OUTBOX_KEY": key, "VELIX_SMTP_TLS": "none",
+	})); err != nil {
+		t.Fatalf("localhost plain sandbox: %v", err)
+	}
+}

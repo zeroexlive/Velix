@@ -18,6 +18,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/custody"
 	"github.com/zeroexlive/Velix/internal/demo"
 	"github.com/zeroexlive/Velix/internal/deposits"
+	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/web"
@@ -51,6 +52,7 @@ func main() {
 	var covStore coverage.Store
 	var refStore referral.Store
 	var demoSvc *demo.Service
+	var emailStore email.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -72,6 +74,7 @@ func main() {
 		gateStore = launchgate.NewPostgresStore(store.Pool)
 		covStore = coverage.NewPostgresStore(store.Pool)
 		refStore = referral.NewPostgresStore(store.Pool)
+		emailStore = email.NewPostgresStore(store.Pool)
 		// Isolated demo: separate demo schema via search_path pool, so
 		// demo ledger/engine rows never touch real tables.
 		demoPoolCfg := store.Pool.Config().Copy()
@@ -104,6 +107,7 @@ func main() {
 		gateStore = launchgate.NewMemoryStore()
 		covStore = coverage.NewMemoryStore()
 		refStore = referral.NewMemoryStore()
+		emailStore = email.NewMemoryStore()
 	}
 
 	var port custody.Port = custody.Unavailable{}
@@ -137,10 +141,22 @@ func main() {
 	if demoSvc == nil {
 		demoSvc = demo.NewMemoryService()
 	}
-	webSrv := web.NewWithDemo(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
+	// Email: SMTP only from env config; unconfigured stays unavailable
+	// and the auth mailer remains the honest UnavailableMailer.
+	var emailSvc *email.Service
+	if cfg.EmailDelivery == "smtp_configured" {
+		emailSvc = email.NewService(emailStore, email.NewSMTPSender(email.SMTPConfig{
+			Host: cfg.SMTPHost, Port: cfg.SMTPPort, TLSMode: cfg.SMTPTLSMode,
+			Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
+		}), cfg.SMTPFrom, cfg.PublicBaseURL, cfg.EmailOutboxKey)
+		svc.Mailer = email.TokenMailer{Service: emailSvc, Lookup: svc.Store.AccountByEmail}
+	} else {
+		emailSvc = email.NewService(emailStore, nil, "", "", nil)
+	}
+	webSrv := web.NewWithEmail(cfg, log, svc, storeKind, led, dep, trd, ref, wd,
 		account.NewService(acctStore), support.NewService(supStore), strat,
 		launchgate.NewService(gateStore), coverage.NewService(covStore),
-		referral.NewService(refStore, led), demoSvc)
+		referral.NewService(refStore, led), demoSvc, emailSvc)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),
@@ -203,6 +219,23 @@ func main() {
 			}
 		}
 	}()
+	if emailSvc.Configured() {
+		// Durable outbox drain worker; only runs when SMTP configured.
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					_, _, _, _ = emailSvc.ProcessDue(wctx, 50)
+					cancel()
+				}
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

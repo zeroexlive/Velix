@@ -89,7 +89,7 @@ const register = () =>
       body: JSON.stringify({ email: email.value, password: password.value, locale: props.locale, referral_code: referralCode.value }),
     })
     password.value = ''
-    notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
+    notice.value = (res.email_delivery === 'sent' || res.email_delivery === 'queued') ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
     view.value = 'verify'
   })
 
@@ -106,7 +106,7 @@ const resend = () =>
       method: 'POST',
       body: JSON.stringify({ email: email.value }),
     })
-    notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
+    notice.value = (res.email_delivery === 'sent' || res.email_delivery === 'queued') ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
   })
 
 const requestReset = () =>
@@ -115,7 +115,7 @@ const requestReset = () =>
       method: 'POST',
       body: JSON.stringify({ email: email.value }),
     })
-    notice.value = res.email_delivery === 'sent' ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
+    notice.value = (res.email_delivery === 'sent' || res.email_delivery === 'queued') ? (props.t.checkEmail ?? '') : (props.t.emailDeliveryUnavailable ?? '')
   })
 
 const confirmReset = () =>

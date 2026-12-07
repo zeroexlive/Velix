@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zeroexlive/Velix/internal/auth"
+	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/support"
@@ -271,6 +272,11 @@ func (s *Server) csReply(w http.ResponseWriter, r *http.Request, visibility stri
 		action = "cs.ticket.note"
 	}
 	s.auditStaff(r, action, t.ID)
+	if visibility == support.VisibilityCustomer {
+		// Notice only; ticket body is never copied into email.
+		s.emailNotice(r.Context(), t.OwnerUID, email.KindTicketReply,
+			"ticket "+t.ID, "email:ticket:"+t.ID+":"+t.UpdatedAt.Format("20060102150405.000000000"))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": t})
 }
 

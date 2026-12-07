@@ -24,6 +24,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/assets"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/deposits"
+	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/ledger"
@@ -690,6 +691,7 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) notifySecurity(ctx context.Context, uid, dedup, detail string) {
 	_, _ = s.account.Notify(ctx, uid, account.KindSecurity, "", detail, "security:"+uid+":"+dedup)
+	s.emailNotice(ctx, uid, email.KindSecurityAlert, detail, "email:security:"+uid+":"+dedup)
 	s.publishUser(uid, "notifications")
 }
 
@@ -752,6 +754,8 @@ func (s *Server) notifyWithdrawalState(ctx context.Context, wd withdrawals.Withd
 	_, _ = s.account.Notify(ctx, wd.OwnerUID, account.KindWithdrawalState, wd.ID,
 		"withdrawal "+string(wd.Status),
 		"withdrawal:"+wd.ID+":"+string(wd.Status))
+	s.emailNotice(ctx, wd.OwnerUID, email.KindWithdrawalNotice,
+		"withdrawal "+string(wd.Status), "email:withdrawal:"+wd.ID+":"+string(wd.Status))
 	s.publishUser(wd.OwnerUID, "withdrawals")
 	s.publishUser(wd.OwnerUID, "notifications")
 }

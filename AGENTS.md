@@ -758,3 +758,38 @@ Failed/unrun: live PostgreSQL NOT run (migration 0015 compile-reviewed);
 GitHub CI not run; live Custodium memo/actual-fee fields unverified;
 fee estimation is policy-based, not live network conditions; gas
 expense journals still open. Nothing pushed for this tranche.
+
+## Email tranche — 2026-12-07 (local only, not pushed)
+Delivered: fail-closed SMTP email (`internal/email`, `docs/email.md`).
+Unconfigured = unavailable exactly as Phase 1 (no fake sent). Env-only
+all-or-nothing SMTP config (host/from/outbox-key required together,
+username/password together, plain TLS=none refused except localhost
+sandbox); secrets never in repo/logs (redacted)/API. Durable outbox
+(migration 0016, PG+memory): idempotency key, recipient+params
+AES-256-GCM encrypted at rest (masked recipient only queryable),
+payload wiped on sent/dead, retry backoff 1m/5m/25m/2h, dead-letter
+after 5, classified errors only. Worker drains only when configured.
+Kinds: verify/reset/staff-invite (existing hashed single-use tokens,
+endpoints report `queued` never `sent`), security alerts,
+deposit/withdrawal notices, ticket-reply notice (body never copied).
+Templates 9 locales (unreviewed), text+HTML, RTL fa/ar, no tracking.
+Admin Email delivery tab + `GET /staff/v1/admin/email/health`
+(`admin.email.read`, counts/masked only, CS denied). 1 new GUI key x 9
+locales. OpenAPI v1.6.0-sandbox (253 paths).
+Verified: `go vet ./...`, `go test ./...` pass (all packages); race
+email/config pass; fake-SMTP tests (plain+auth delivery, STARTTLS
+self-signed, auth-failure retry->dead-letter, unconfigured unavailable,
+payload encryption/masking, template RTL/no-tracking), config
+fail-closed tests, HTTP deny matrix (anon 401, CS 403, owner health
+unavailable, readyz email_delivery=unavailable); frontend build pass;
+OpenAPI YAML parses; smoke readyz email_delivery=unavailable
+launch_gates=blocked pilot_decision=no_go trade_ready=false, register
+email_delivery=unavailable, anon email health 401, production refused
+exit 2. Screenshots vanilla Chrome Headless Shell in
+`~/workspace/your_files/velix-email/` (admin 1440 with Email delivery
+tab, admin mobile 390, trader fa RTL), visually inspected.
+Failed/unrun: live PostgreSQL NOT run (migration 0016 compile-reviewed);
+GitHub CI not run; live SMTP provider NOT tested (fake SMTP only) —
+provider/credentials remain Lucas's config decision. Authenticated
+email-health panel verified by API tests, not screenshot. Nothing
+pushed for this tranche.

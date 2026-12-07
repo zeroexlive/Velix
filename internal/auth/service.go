@@ -72,7 +72,7 @@ func HashToken(tok string) []byte {
 
 type RegisterResult struct {
 	Account       Account
-	EmailDelivery string // "sent" | "unavailable"
+	EmailDelivery string // "sent" | "queued" | "unavailable"
 }
 
 // Register creates a customer account (pending verification) and issues a
@@ -117,6 +117,9 @@ func (s *Service) issueToken(ctx context.Context, acc Account, purpose TokenPurp
 	}
 	if err := s.Mailer.SendToken(ctx, acc.Realm, acc.Email, purpose, tok); err != nil {
 		return "unavailable"
+	}
+	if q, ok := s.Mailer.(interface{ Queued() bool }); ok && q.Queued() {
+		return "queued" // durable outbox; not yet delivered, never claimed sent
 	}
 	return "sent"
 }

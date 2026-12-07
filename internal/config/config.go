@@ -10,8 +10,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/zeroexlive/Velix/internal/assets"
@@ -35,7 +37,16 @@ type Config struct {
 	CookieSecure  bool     // default true; sandbox compose may set false
 	MFAKey        []byte   // 32-byte AES key from VELIX_MFA_KEY (base64); never logged
 	StaffHosts    []string // optional Host allowlist for /staff/* routes
-	EmailDelivery string   // only "unavailable" exists in Phase 1
+	EmailDelivery string   // "unavailable" (default) | "smtp_configured"
+	// SMTP email (env only, all-or-nothing). Password/key never logged.
+	SMTPHost       string
+	SMTPPort       int
+	SMTPTLSMode    string // starttls | tls | none (localhost sandbox only)
+	SMTPFrom       string
+	SMTPUsername   string
+	SMTPPassword   string
+	EmailOutboxKey []byte // 32-byte AES key, required with SMTP
+	PublicBaseURL  string // optional, for token links in mail
 	// Custodium sandbox adapter (Phase 3). Disabled unless base URL, API
 	// key id/secret and webhook secret are ALL set. Secrets never logged.
 	CustodyEnabled      bool
@@ -128,11 +139,8 @@ func Load(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
-	if v := strings.TrimSpace(getenv("VELIX_EMAIL_DELIVERY")); v != "" {
-		if v != "unavailable" {
-			return Config{}, fmt.Errorf("config: VELIX_EMAIL_DELIVERY %q not implemented in Phase 1 (only unavailable)", v)
-		}
-		cfg.EmailDelivery = v
+	if err := loadEmail(getenv, &cfg); err != nil {
+		return Config{}, err
 	}
 	if cfg.Env == EnvTestnet && cfg.DatabaseURL == "" {
 		return Config{}, errors.New("config: testnet requires VELIX_DATABASE_URL (in-memory store is sandbox-dev only)")
@@ -262,4 +270,79 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.DefaultLocale = loc.ID
 	}
 	return cfg, nil
+}
+
+// loadEmail parses SMTP config fail-closed: either nothing is set
+// (delivery unavailable, the Phase 1 default) or host+from+outbox key
+// are all set. Username/password must come together. Plain SMTP
+// (TLS none) is refused except localhost in sandbox.
+func loadEmail(getenv func(string) string, cfg *Config) error {
+	delivery := strings.ToLower(strings.TrimSpace(getenv("VELIX_EMAIL_DELIVERY")))
+	cfg.SMTPHost = strings.TrimSpace(getenv("VELIX_SMTP_HOST"))
+	cfg.SMTPFrom = strings.TrimSpace(getenv("VELIX_SMTP_FROM"))
+	cfg.SMTPUsername = strings.TrimSpace(getenv("VELIX_SMTP_USERNAME"))
+	cfg.SMTPPassword = getenv("VELIX_SMTP_PASSWORD")
+	cfg.SMTPTLSMode = strings.ToLower(strings.TrimSpace(getenv("VELIX_SMTP_TLS")))
+	cfg.PublicBaseURL = strings.TrimRight(strings.TrimSpace(getenv("VELIX_PUBLIC_BASE_URL")), "/")
+	if cfg.PublicBaseURL != "" {
+		u, err := url.Parse(cfg.PublicBaseURL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return errors.New("config: VELIX_PUBLIC_BASE_URL must be an absolute http(s) URL")
+		}
+	}
+	if v := strings.TrimSpace(getenv("VELIX_EMAIL_OUTBOX_KEY")); v != "" {
+		key, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(key) != 32 {
+			return errors.New("config: VELIX_EMAIL_OUTBOX_KEY must be base64-encoded 32 bytes")
+		}
+		cfg.EmailOutboxKey = key
+	}
+	set := cfg.SMTPHost != "" || cfg.SMTPFrom != "" || cfg.SMTPUsername != "" ||
+		cfg.SMTPPassword != "" || cfg.SMTPTLSMode != "" || len(cfg.EmailOutboxKey) > 0 ||
+		strings.TrimSpace(getenv("VELIX_SMTP_PORT")) != ""
+	if !set {
+		if delivery != "" && delivery != "unavailable" {
+			return fmt.Errorf("config: VELIX_EMAIL_DELIVERY %q requires SMTP configuration", delivery)
+		}
+		cfg.EmailDelivery = "unavailable"
+		return nil
+	}
+	if delivery == "unavailable" {
+		return errors.New("config: VELIX_EMAIL_DELIVERY=unavailable conflicts with SMTP configuration")
+	}
+	if delivery != "" && delivery != "smtp" && delivery != "smtp_configured" {
+		return fmt.Errorf("config: unknown VELIX_EMAIL_DELIVERY %q", delivery)
+	}
+	if cfg.SMTPHost == "" || cfg.SMTPFrom == "" || len(cfg.EmailOutboxKey) != 32 {
+		return errors.New("config: SMTP requires VELIX_SMTP_HOST, VELIX_SMTP_FROM and VELIX_EMAIL_OUTBOX_KEY together (or none)")
+	}
+	if (cfg.SMTPUsername == "") != (cfg.SMTPPassword == "") {
+		return errors.New("config: VELIX_SMTP_USERNAME and VELIX_SMTP_PASSWORD must be set together")
+	}
+	if _, err := mail.ParseAddress(cfg.SMTPFrom); err != nil {
+		return errors.New("config: VELIX_SMTP_FROM must be an email address")
+	}
+	if cfg.SMTPTLSMode == "" {
+		cfg.SMTPTLSMode = "starttls"
+	}
+	switch cfg.SMTPTLSMode {
+	case "starttls", "tls":
+	case "none":
+		local := cfg.SMTPHost == "localhost" || cfg.SMTPHost == "127.0.0.1" || cfg.SMTPHost == "::1"
+		if !local || cfg.Env != EnvSandbox {
+			return errors.New("config: VELIX_SMTP_TLS=none refused except localhost sandbox")
+		}
+	default:
+		return fmt.Errorf("config: unknown VELIX_SMTP_TLS %q", cfg.SMTPTLSMode)
+	}
+	cfg.SMTPPort = map[string]int{"starttls": 587, "tls": 465, "none": 25}[cfg.SMTPTLSMode]
+	if v := strings.TrimSpace(getenv("VELIX_SMTP_PORT")); v != "" {
+		port, err := strconv.Atoi(v)
+		if err != nil || port < 1 || port > 65535 {
+			return errors.New("config: VELIX_SMTP_PORT must be 1-65535")
+		}
+		cfg.SMTPPort = port
+	}
+	cfg.EmailDelivery = "smtp_configured"
+	return nil
 }

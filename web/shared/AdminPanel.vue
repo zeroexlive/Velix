@@ -7,7 +7,7 @@ import { api, ApiFailure } from './api'
 // that need step-up surface the API error instead of faking success.
 const props = defineProps<{ t: Record<string, string> }>()
 
-type Tab = 'overview' | 'users' | 'markets' | 'strategies' | 'gates' | 'audit' | 'content'
+type Tab = 'overview' | 'users' | 'markets' | 'strategies' | 'gates' | 'audit' | 'content' | 'email'
 const tab = ref<Tab>('overview')
 const tabs: { id: Tab; key: string }[] = [
   { id: 'overview', key: 'operationsOverview' },
@@ -17,6 +17,7 @@ const tabs: { id: Tab; key: string }[] = [
   { id: 'gates', key: 'launchGates' },
   { id: 'audit', key: 'auditTrail' },
   { id: 'content', key: 'announcements' },
+  { id: 'email', key: 'emailDelivery' },
 ]
 
 const error = ref('')
@@ -27,6 +28,7 @@ const markets = ref<{ symbol: string; display: string; status: string }[]>([])
 const audit = ref<{ action: string; actor_uid: string; resource: string; created_at: string }[]>([])
 const strategyOverview = ref<Record<string, unknown> | null>(null)
 const announcements = ref<{ id: string; slug: string; status: string }[]>([])
+const emailHealth = ref<Record<string, unknown> | null>(null)
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
 
 function fail(e: unknown) {
@@ -53,6 +55,11 @@ async function load() {
       strategyOverview.value = await api('/staff/v1/admin/strategies/overview')
     } catch {
       strategyOverview.value = null
+    }
+    try {
+      emailHealth.value = await api('/staff/v1/admin/email/health')
+    } catch {
+      emailHealth.value = null
     }
     try {
       gates.value = await api('/staff/v1/admin/launch-gates')
@@ -129,6 +136,14 @@ onMounted(load)
         <li v-for="(e, i) in audit" :key="i">{{ e.created_at }} · {{ e.action }} · {{ e.resource }}</li>
       </ul>
       <p v-if="audit.length === 0" class="text-subdued">{{ props.t.noResults }}</p>
+    </div>
+
+    <div v-else-if="tab === 'email'" class="mt-4 text-sm">
+      <template v-if="emailHealth">
+        <p class="font-semibold">{{ props.t.emailDelivery }} · {{ emailHealth.state }}</p>
+        <pre class="mt-2 overflow-auto whitespace-pre-wrap">{{ JSON.stringify(emailHealth, null, 2) }}</pre>
+      </template>
+      <p v-else class="text-subdued">{{ props.t.emailDeliveryUnavailable }}</p>
     </div>
 
     <div v-else class="mt-4 text-sm">

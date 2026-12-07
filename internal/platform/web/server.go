@@ -25,6 +25,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/custody"
 	"github.com/zeroexlive/Velix/internal/demo"
 	"github.com/zeroexlive/Velix/internal/deposits"
+	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/i18n"
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
@@ -53,6 +54,7 @@ type Server struct {
 	coverage              *coverage.Service
 	referral              *referral.Service
 	demo                  *demo.Service
+	email                 *email.Service
 	demoSessionLimiter    *auth.Limiter
 	demoOrderLimiter      *auth.Limiter
 	referralVerifyLimiter *auth.Limiter
@@ -97,6 +99,15 @@ func NewWithDemo(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKi
 	s := NewWithReferral(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct, sup, strat, gates, cov, refSvc)
 	if demoSvc != nil {
 		s.demo = demoSvc
+	}
+	return s
+}
+
+// NewWithEmail is the email-tranche constructor.
+func NewWithEmail(cfg config.Config, log *slog.Logger, svc *auth.Service, storeKind string, led *ledger.Service, dep *deposits.Service, trd *trading.Service, ref *trading.ReferenceClient, wd *withdrawals.Service, acct *account.Service, sup *support.Service, strat *strategy.Service, gates *launchgate.Service, cov *coverage.Service, refSvc *referral.Service, demoSvc *demo.Service, emailSvc *email.Service) *Server {
+	s := NewWithDemo(cfg, log, svc, storeKind, led, dep, trd, ref, wd, acct, sup, strat, gates, cov, refSvc, demoSvc)
+	if emailSvc != nil {
+		s.email = emailSvc
 	}
 	return s
 }
@@ -178,6 +189,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		coverage:              coverage.NewService(coverage.NewMemoryStore()),
 		referral:              referral.NewService(referral.NewMemoryStore(), led),
 		demo:                  demo.NewMemoryService(),
+		email:                 email.NewService(email.NewMemoryStore(), nil, "", "", nil),
 		demoSessionLimiter:    auth.NewLimiter(10, time.Minute, nil),
 		demoOrderLimiter:      auth.NewLimiter(60, time.Minute, nil),
 		referralVerifyLimiter: auth.NewLimiter(30, time.Minute, nil),
@@ -206,6 +218,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerReferralRoutes()
 	s.registerPublicRoutes()
 	s.registerDemoRoutes()
+	s.registerEmailRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
 	return s
@@ -247,6 +260,7 @@ func redactAttrs(attrs []slog.Attr) []slog.Attr {
 			strings.Contains(k, "secret") || strings.Contains(k, "cookie") ||
 			strings.Contains(k, "authorization") || strings.Contains(k, "email") ||
 			strings.Contains(k, "database_url") || strings.Contains(k, "mfa_key") ||
+			strings.Contains(k, "smtp") || strings.Contains(k, "outbox_key") || strings.Contains(k, "body") ||
 			strings.Contains(k, "signature") || strings.Contains(k, "api_key") {
 			out[i] = slog.String(a.Key, "[redacted]")
 		} else {
@@ -395,7 +409,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		"trade_ready": false,
 		"components": map[string]string{
 			"config": "ok", "locales": "ok", "routes": "ok", "auth": "ok",
-			"mfa": mfa, "email_delivery": s.cfg.EmailDelivery,
+			"mfa": mfa, "email_delivery": s.email.State(),
 			"custody": custodyState, "ledger": "foundation",
 			"matching": matchingState, "database": dbState,
 			"withdrawals": withdrawalsState, "websocket": "ok",
