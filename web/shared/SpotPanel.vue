@@ -17,7 +17,8 @@ interface Ticker {
   last_trade?: string; high_24h?: string; low_24h?: string
   change_24h_bps?: number; volume_base_24h: string; status: string
 }
-interface Candle { open: string; high: string; low: string; close: string }
+interface Candle { open: string; high: string; low: string; close: string; open_time?: string; open_time_ms?: number; volume_base?: string }
+interface Balance { asset_id: string; available_atomic: string; decimals: number }
 
 const markets = ref<Market[]>([])
 const tickers = ref<Record<string, Ticker>>({})
@@ -32,9 +33,19 @@ const candleSource = ref<'local' | 'reference' | ''>('')
 const interval = ref('1h')
 const reference = ref('')
 const error = ref('')
-const side = ref('buy')
-const price = ref('')
-const quantity = ref('')
+// Dual buy/sell panels (preview): each side has own price/quantity and
+// a % slider over the real available balance. No balance (signed out /
+// zero) or disabled market = slider disabled, never a fake amount.
+const buyPrice = ref('')
+const buyQty = ref('')
+const sellPrice = ref('')
+const sellQty = ref('')
+const buyPct = ref(0)
+const sellPct = ref(0)
+const balances = ref<Balance[]>([])
+const favorites = ref<string[]>(JSON.parse(localStorage.getItem('velix-favorites') || '[]'))
+const favOnly = ref(false)
+const depthStep = ref(0)
 const notice = ref('')
 const triggerPrice = ref('')
 const trailingBps = ref('')
@@ -44,21 +55,77 @@ const marketSearch = ref('')
 
 const current = computed(() => markets.value.find((m) => m.symbol === symbol.value))
 const visibleMarkets = computed(() =>
-  markets.value.filter((m) =>
-    m.display.toLowerCase().includes(marketSearch.value.trim().toLowerCase()),
-  ),
+  markets.value
+    .filter((m) => m.display.toLowerCase().includes(marketSearch.value.trim().toLowerCase()))
+    .filter((m) => !favOnly.value || favorites.value.includes(m.symbol))
+    .sort((a, b) => Number(favorites.value.includes(b.symbol)) - Number(favorites.value.includes(a.symbol))),
 )
+function toggleFavorite(sym: string) {
+  favorites.value = favorites.value.includes(sym)
+    ? favorites.value.filter((x) => x !== sym)
+    : [...favorites.value, sym]
+  localStorage.setItem('velix-favorites', JSON.stringify(favorites.value))
+}
+function available(asset?: string): number | null {
+  const b = balances.value.find((x) => x.asset_id === asset)
+  if (!b) return null
+  const neg = b.available_atomic.startsWith('-')
+  const digits = (neg ? b.available_atomic.slice(1) : b.available_atomic).padStart(b.decimals + 1, '0')
+  const whole = b.decimals ? digits.slice(0, -b.decimals) : digits
+  const frac = b.decimals ? digits.slice(-b.decimals) : ''
+  const v = Number(frac ? `${whole}.${frac}` : whole)
+  return neg ? -v : v
+}
+const buyAvail = computed(() => available(current.value?.quote_asset))
+const sellAvail = computed(() => available(current.value?.base_asset))
+const enabled = computed(() => status.value === 'enabled_sandbox')
+function applyBuyPct(pct: number) {
+  buyPct.value = pct
+  const avail = buyAvail.value
+  const px = +buyPrice.value
+  if (avail === null || avail <= 0 || !(px > 0)) return
+  buyQty.value = String(Math.floor(((avail * pct) / 100 / px) * 1e8) / 1e8)
+}
+function applySellPct(pct: number) {
+  sellPct.value = pct
+  const avail = sellAvail.value
+  if (avail === null || avail <= 0) return
+  sellQty.value = String(Math.floor(((avail * pct) / 100) * 1e8) / 1e8)
+}
+// Depth aggregation toggle: group levels to the chosen price step
+// (bids floor, asks ceil), quantities summed. Step 0 = raw book.
+function aggregate(levels: Level[], isBid: boolean): Level[] {
+  if (!depthStep.value) return levels
+  const out = new Map<string, number>()
+  for (const l of levels) {
+    const px = +l.price
+    if (!(px > 0)) continue
+    const grouped = (isBid ? Math.floor(px / depthStep.value) : Math.ceil(px / depthStep.value)) * depthStep.value
+    const key = grouped.toFixed(2)
+    out.set(key, (out.get(key) ?? 0) + (+l.quantity || 0))
+  }
+  return [...out.entries()]
+    .map(([price, quantity]) => ({ price, quantity: String(quantity) }))
+    .sort((a, b) => (isBid ? +b.price - +a.price : +a.price - +b.price))
+}
+const aggBids = computed(() => aggregate(bids.value, true))
+const aggAsks = computed(() => aggregate(asks.value, false))
 const changePct = computed(() => {
   const bps = ticker.value?.change_24h_bps
   if (bps === undefined || bps === null) return ''
   return `${bps >= 0 ? '+' : ''}${(bps / 100).toFixed(2)}%`
 })
 
-// SVG candlesticks from real local candles, or labelled reference
-// candles when the local market has no fills yet. Empty stays empty.
+// SVG candlesticks with price axis (right), time axis (bottom) and
+// volume bars from real local klines only. Reference candles carry no
+// Velix volume, so no volume bars are drawn for them. Empty stays empty.
 const chart = computed(() => {
   const rows = candles.value
-    .map((c) => ({ o: +c.open, h: +c.high, l: +c.low, c: +c.close }))
+    .map((c) => ({
+      o: +c.open, h: +c.high, l: +c.low, c: +c.close,
+      vol: candleSource.value === 'local' ? +(c.volume_base ?? 0) || 0 : 0,
+      t: c.open_time ? new Date(c.open_time) : c.open_time_ms ? new Date(c.open_time_ms) : null,
+    }))
     .filter((r) => [r.o, r.h, r.l, r.c].every((v) => Number.isFinite(v) && v > 0))
   if (rows.length === 0) return null
   const hi = Math.max(...rows.map((r) => r.h))
@@ -66,17 +133,34 @@ const chart = computed(() => {
   const span = hi - lo || hi * 0.01 || 1
   const W = 640
   const H = 300
-  const step = W / rows.length
-  const y = (v: number) => 12 + ((hi - v) / span) * (H - 24)
-  return rows.map((r, i) => ({
-    x: i * step + step / 2,
-    w: Math.max(2, Math.min(10, step * 0.6)),
-    yHigh: y(r.h),
-    yLow: y(r.l),
-    yOpen: y(r.o),
-    yClose: y(r.c),
-    up: r.c >= r.o,
-  }))
+  const plotW = W - 64 // price axis labels
+  const priceH = 226
+  const volTop = 238
+  const volH = 38
+  const step = plotW / rows.length
+  const y = (v: number) => 10 + ((hi - v) / span) * (priceH - 20)
+  const maxVol = Math.max(...rows.map((r) => r.vol), 0)
+  const fmtT = (d: Date | null) =>
+    d ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  return {
+    W, H, plotW, priceH, volTop,
+    hi, lo, mid: (hi + lo) / 2,
+    yHi: y(hi), yMid: y((hi + lo) / 2), yLo: y(lo),
+    hasVolume: maxVol > 0,
+    timeLabels: [
+      { x: 0, text: fmtT(rows[0]?.t ?? null), anchor: 'start' },
+      { x: plotW / 2, text: fmtT(rows[Math.floor(rows.length / 2)]?.t ?? null), anchor: 'middle' },
+      { x: plotW, text: fmtT(rows[rows.length - 1]?.t ?? null), anchor: 'end' },
+    ],
+    candles: rows.map((r, i) => ({
+      x: i * step + step / 2,
+      w: Math.max(2, Math.min(10, step * 0.6)),
+      yHigh: y(r.h), yLow: y(r.l), yOpen: y(r.o), yClose: y(r.c),
+      up: r.c >= r.o,
+      volH: maxVol > 0 ? (r.vol / maxVol) * volH : 0,
+      volY: volTop + volH - (maxVol > 0 ? (r.vol / maxVol) * volH : 0),
+    })),
+  }
 })
 
 function depthTotal(levels: Level[], upto: number): string {
@@ -94,6 +178,13 @@ function depthWidth(levels: Level[], level: Level): string {
 
 async function load() {
   error.value = ''
+  try {
+    balances.value = (
+      await api<{ balances: Balance[] }>('/api/v1/account/overview')
+    ).balances
+  } catch {
+    balances.value = []
+  }
   try {
     const m = await api<{ markets: Market[] }>('/api/v1/public/markets')
     markets.value = m.markets
@@ -146,14 +237,15 @@ async function load() {
   }
 }
 
-async function place() {
+async function place(side: 'buy' | 'sell') {
   notice.value = ''
   try {
     const res = await api<{ order: { status: string } }>('/api/v1/orders', {
       method: 'POST',
       body: JSON.stringify({
-        symbol: symbol.value, side: side.value, type: 'limit', time_in_force: 'GTC',
-        price: price.value, quantity: quantity.value,
+        symbol: symbol.value, side, type: 'limit', time_in_force: 'GTC',
+        price: side === 'buy' ? buyPrice.value : sellPrice.value,
+        quantity: side === 'buy' ? buyQty.value : sellQty.value,
         client_order_id: `web-${Date.now()}`,
         ...(triggerPrice.value ? { trigger_price: triggerPrice.value } : {}),
         ...(trailingBps.value ? { trailing_bps: Number(trailingBps.value) } : {}),
@@ -213,26 +305,37 @@ onMounted(load)
     <div class="vx-terminal">
       <!-- Order book column -->
       <div class="vx-term-panel vx-bookbox">
-        <h3>{{ props.t.orderBook }}</h3>
+        <div class="vx-charthead">
+          <h3>{{ props.t.orderBook }}</h3>
+          <label class="vx-depthagg">{{ props.t.depthAggregation }}
+            <select v-model.number="depthStep" :aria-label="props.t.depthAggregation">
+              <option :value="0">—</option>
+              <option :value="0.01">0.01</option>
+              <option :value="0.1">0.1</option>
+              <option :value="1">1</option>
+              <option :value="10">10</option>
+            </select>
+          </label>
+        </div>
         <div class="vx-bookhead"><span>{{ props.t.price }}</span><span>{{ props.t.amount }}</span><span>{{ props.t.total }}</span></div>
-        <p v-if="asks.length === 0" class="vx-empty">{{ props.t.noResults }} · {{ props.t.asks }}</p>
+        <p v-if="aggAsks.length === 0" class="vx-empty">{{ props.t.noResults }} · {{ props.t.asks }}</p>
         <div
-          v-for="(l, i) in [...asks].reverse()"
+          v-for="(l, i) in [...aggAsks].reverse()"
           :key="'a' + l.price"
           class="vx-bookrow vx-ask"
-          :style="{ '--depth': depthWidth(asks, l) }"
+          :style="{ '--depth': depthWidth(aggAsks, l) }"
         >
-          <span>{{ l.price }}</span><span>{{ l.quantity }}</span><span>{{ depthTotal(asks, asks.length - 1 - i) }}</span>
+          <span>{{ l.price }}</span><span>{{ l.quantity }}</span><span>{{ depthTotal(aggAsks, aggAsks.length - 1 - i) }}</span>
         </div>
         <div class="vx-bookmid">{{ ticker?.last_trade || '—' }}</div>
-        <p v-if="bids.length === 0" class="vx-empty">{{ props.t.noResults }} · {{ props.t.bids }}</p>
+        <p v-if="aggBids.length === 0" class="vx-empty">{{ props.t.noResults }} · {{ props.t.bids }}</p>
         <div
-          v-for="(l, i) in bids"
+          v-for="(l, i) in aggBids"
           :key="'b' + l.price"
           class="vx-bookrow vx-bid"
-          :style="{ '--depth': depthWidth(bids, l) }"
+          :style="{ '--depth': depthWidth(aggBids, l) }"
         >
-          <span>{{ l.price }}</span><span>{{ l.quantity }}</span><span>{{ depthTotal(bids, i) }}</span>
+          <span>{{ l.price }}</span><span>{{ l.quantity }}</span><span>{{ depthTotal(aggBids, i) }}</span>
         </div>
       </div>
 
@@ -263,7 +366,17 @@ onMounted(load)
             </span>
           </div>
           <svg v-if="chart" class="vx-chart" viewBox="0 0 640 300" role="img" :aria-label="props.t.chart">
-            <g v-for="(c, i) in chart" :key="i">
+            <g class="vx-axis">
+              <line x1="0" :x2="chart.plotW" :y1="chart.yHi" :y2="chart.yHi" />
+              <line x1="0" :x2="chart.plotW" :y1="chart.yMid" :y2="chart.yMid" />
+              <line x1="0" :x2="chart.plotW" :y1="chart.yLo" :y2="chart.yLo" />
+              <text :x="chart.plotW + 6" :y="chart.yHi + 4">{{ chart.hi }}</text>
+              <text :x="chart.plotW + 6" :y="chart.yMid + 4">{{ chart.mid }}</text>
+              <text :x="chart.plotW + 6" :y="chart.yLo + 4">{{ chart.lo }}</text>
+              <text v-for="(tl, i) in chart.timeLabels" :key="'t' + i" :x="tl.x" y="296" :text-anchor="tl.anchor">{{ tl.text }}</text>
+              <text v-if="chart.hasVolume" x="0" :y="chart.volTop - 4">{{ props.t.volume }}</text>
+            </g>
+            <g v-for="(c, i) in chart.candles" :key="i">
               <line :x1="c.x" :x2="c.x" :y1="c.yHigh" :y2="c.yLow" :class="c.up ? 'vx-candle-up' : 'vx-candle-down'" />
               <rect
                 :x="c.x - c.w / 2"
@@ -272,69 +385,104 @@ onMounted(load)
                 :height="Math.max(1, Math.abs(c.yClose - c.yOpen))"
                 :class="c.up ? 'vx-candle-up' : 'vx-candle-down'"
               />
+              <rect v-if="chart.hasVolume" :x="c.x - c.w / 2" :width="c.w" :y="c.volY" :height="c.volH"
+                :class="c.up ? 'vx-candle-up vx-volbar' : 'vx-candle-down vx-volbar'" />
             </g>
           </svg>
           <p v-else class="vx-empty vx-chart-empty">{{ props.t.noLocalTrades }}</p>
         </div>
 
-        <form class="vx-term-panel vx-orderbox" @submit.prevent="place">
+        <div class="vx-term-panel vx-orderbox">
           <h3>{{ props.t.spotTitle }}</h3>
-          <div class="vx-side">
-            <button type="button" :class="{ active: side === 'buy' }"
-              :disabled="status !== 'enabled_sandbox'" @click="side = 'buy'">{{ props.t.buy }}</button>
-            <button type="button" class="sell" :class="{ active: side === 'sell' }"
-              :disabled="status !== 'enabled_sandbox'" @click="side = 'sell'">{{ props.t.sell }}</button>
+          <div class="vx-dual">
+            <form class="vx-sidepanel" @submit.prevent="place('buy')">
+              <h4 class="vx-pos">{{ props.t.buy }} {{ current?.base_asset ?? '' }}</h4>
+              <p class="vx-avail">{{ props.t.availableBalance }}: {{ buyAvail === null ? '—' : buyAvail }} {{ current?.quote_asset ?? '' }}</p>
+              <label class="block text-sm">{{ props.t.price }}
+                <input v-model="buyPrice" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
+              </label>
+              <label class="block text-sm">{{ props.t.quantity }}
+                <input v-model="buyQty" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
+              </label>
+              <label class="block text-sm">{{ props.t.percentOfBalance }} · {{ buyPct }}%
+                <input type="range" min="0" max="100" step="1" :value="buyPct" class="vx-slider"
+                  :disabled="!enabled || !buyAvail" :aria-label="props.t.percentOfBalance"
+                  @input="applyBuyPct(Number(($event.target as HTMLInputElement).value))" />
+              </label>
+              <div class="vx-pctrow">
+                <button v-for="pct in [0, 25, 50, 75, 100]" :key="pct" type="button"
+                  :disabled="!enabled || !buyAvail" @click="applyBuyPct(pct)">{{ pct }}%</button>
+              </div>
+              <p class="vx-avail">{{ props.t.total }}: {{ (+buyPrice || 0) * (+buyQty || 0) || '—' }} {{ current?.quote_asset ?? '' }}</p>
+              <button type="submit" class="vx-orderbutton" :disabled="!enabled">
+                {{ props.t.buy }} {{ current?.base_asset ?? '' }}
+              </button>
+            </form>
+            <form class="vx-sidepanel" @submit.prevent="place('sell')">
+              <h4 class="vx-neg">{{ props.t.sell }} {{ current?.base_asset ?? '' }}</h4>
+              <p class="vx-avail">{{ props.t.availableBalance }}: {{ sellAvail === null ? '—' : sellAvail }} {{ current?.base_asset ?? '' }}</p>
+              <label class="block text-sm">{{ props.t.price }}
+                <input v-model="sellPrice" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
+              </label>
+              <label class="block text-sm">{{ props.t.quantity }}
+                <input v-model="sellQty" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
+              </label>
+              <label class="block text-sm">{{ props.t.percentOfBalance }} · {{ sellPct }}%
+                <input type="range" min="0" max="100" step="1" :value="sellPct" class="vx-slider"
+                  :disabled="!enabled || !sellAvail" :aria-label="props.t.percentOfBalance"
+                  @input="applySellPct(Number(($event.target as HTMLInputElement).value))" />
+              </label>
+              <div class="vx-pctrow">
+                <button v-for="pct in [0, 25, 50, 75, 100]" :key="pct" type="button"
+                  :disabled="!enabled || !sellAvail" @click="applySellPct(pct)">{{ pct }}%</button>
+              </div>
+              <p class="vx-avail">{{ props.t.total }}: {{ (+sellPrice || 0) * (+sellQty || 0) || '—' }} {{ current?.quote_asset ?? '' }}</p>
+              <button type="submit" class="vx-orderbutton sellbutton" :disabled="!enabled">
+                {{ props.t.sell }} {{ current?.base_asset ?? '' }}
+              </button>
+            </form>
           </div>
-          <label class="block text-sm">{{ props.t.price }}
-            <input v-model="price" inputmode="decimal" class="mt-1 w-full"
-              :disabled="status !== 'enabled_sandbox'" />
-          </label>
-          <label class="block text-sm">{{ props.t.quantity }}
-            <input v-model="quantity" inputmode="decimal" class="mt-1 w-full"
-              :disabled="status !== 'enabled_sandbox'" />
-          </label>
-          <fieldset class="space-y-2">
+          <fieldset class="space-y-2 mt-3">
             <legend class="text-sm font-semibold">{{ props.t.advancedOrder }}</legend>
             <label class="block text-sm">{{ props.t.triggerPrice }}
-              <input v-model="triggerPrice" inputmode="decimal" class="mt-1 w-full"
-                :disabled="status !== 'enabled_sandbox'" />
+              <input v-model="triggerPrice" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
             </label>
             <label class="block text-sm">{{ props.t.trailingBps }}
-              <input v-model="trailingBps" inputmode="numeric" class="mt-1 w-full"
-                :disabled="status !== 'enabled_sandbox'" />
+              <input v-model="trailingBps" inputmode="numeric" class="mt-1 w-full" :disabled="!enabled" />
             </label>
             <label class="block text-sm">{{ props.t.ocoGroup }}
-              <input v-model="ocoGroup" class="mt-1 w-full"
-                :disabled="status !== 'enabled_sandbox'" />
+              <input v-model="ocoGroup" class="mt-1 w-full" :disabled="!enabled" />
             </label>
             <label class="block text-sm">{{ props.t.displayQuantity }}
-              <input v-model="displayQuantity" inputmode="decimal" class="mt-1 w-full"
-                :disabled="status !== 'enabled_sandbox'" />
+              <input v-model="displayQuantity" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
             </label>
           </fieldset>
-          <button type="submit" class="vx-orderbutton" :class="{ sellbutton: side === 'sell' }"
-            :disabled="status !== 'enabled_sandbox'">
-            {{ side === 'buy' ? props.t.buy : props.t.sell }} {{ current?.base_asset ?? '' }}
-          </button>
           <p v-if="notice" class="text-sm">{{ notice }}</p>
-        </form>
+        </div>
       </div>
 
       <!-- Markets + market trades column -->
       <div class="vx-term-side">
         <div class="vx-term-panel">
-          <h3>{{ props.t.markets }}</h3>
+          <div class="vx-charthead">
+            <h3>{{ props.t.markets }}</h3>
+            <button type="button" class="vx-favfilter" :class="{ active: favOnly }"
+              :aria-pressed="favOnly" @click="favOnly = !favOnly">★ {{ props.t.favorites }}</button>
+          </div>
           <input v-model="marketSearch" class="w-full" :placeholder="props.t.lookup" :aria-label="props.t.lookup" />
           <div class="vx-bookhead"><span>{{ props.t.markets }}</span><span>{{ props.t.price }}</span><span>{{ props.t.change24h }}</span></div>
-          <button
+          <div
             v-for="m in visibleMarkets"
             :key="m.symbol"
-            type="button"
             class="vx-pairrow"
             :class="{ active: m.symbol === symbol }"
-            @click="symbol = m.symbol; load()"
           >
-            <span>{{ m.display }}<small> · {{ m.status }}</small></span>
+            <span>
+              <button type="button" class="vx-star" :class="{ on: favorites.includes(m.symbol) }"
+                :aria-label="props.t.favorites" :aria-pressed="favorites.includes(m.symbol)"
+                @click="toggleFavorite(m.symbol)">★</button>
+              <button type="button" class="vx-pairname" @click="symbol = m.symbol; load()">{{ m.display }}<small> · {{ m.status }}</small></button>
+            </span>
             <span>{{ tickers[m.symbol]?.last_trade || '—' }}</span>
             <span>
               {{
@@ -344,7 +492,7 @@ onMounted(load)
                   : '—'
               }}
             </span>
-          </button>
+          </div>
           <p v-if="visibleMarkets.length === 0" class="vx-empty">{{ props.t.noResults }}</p>
         </div>
         <div class="vx-term-panel">

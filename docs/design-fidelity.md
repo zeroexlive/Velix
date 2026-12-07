@@ -38,18 +38,25 @@ not a shipped screen asset (DESIGN-SYSTEM-v7).
   order book column (real depth, depth shading, cumulative total, mid),
   chart column (SVG candles from real local klines; labelled Ourbit
   reference candles only when local empty; honest empty state),
-  order entry below chart (buy/sell toggle, advanced fields kept),
+  order entry below chart (round 3: dual buy/sell panels each with
+  price/quantity, % slider + 0/25/50/75/100 over real available balance,
+  disabled when signed out/zero/market disabled; advanced fields kept
+  shared below), favorites star + filter (localStorage), depth
+  aggregation toggle (0.01/0.1/1/10 grouping),
   markets column (search, real tickers) + recent local trades.
   Responsive: 2-col <=1023px, 1-col <=760px. No fake prices/balances:
   disabled market shows dashes/empty states, unlike preview fixtures.
-  Deviation: single buy/sell form vs preview dual panels + % slider;
-  no favorites/depth-toggle; chart has no axes/volume bars.
+  Chart (round 3): price axis labels + gridlines, time axis labels,
+  volume bars from real local klines only (reference candles draw no
+  volume — provider volume is not Velix volume).
 - Admin/CS: matched console chrome — rail, top bar, DEMO badge,
   eyebrow + heading. Deviation: rail lists implemented panels only
   (preview lists all 122 screens). Round 2: overview metric cards +
   activity bars from real aggregates only (customers/orders/tickets/
-  reconciliation; zero/empty honest). Deviation: count bars, not the
-  preview time-series chart; preview numbers are synthetic, not used.
+  reconciliation; zero/empty honest). Round 3: 14-day time-series
+  grouped bars (orders/trades/tickets per UTC day) from real stored
+  timestamps via overview `activity_series`; zero days stay zero.
+  Preview numbers are synthetic, not used.
 - Mobile/RTL: hero stacks, fa RTL mirrors (verified screenshot).
   Round 2: hamburger menu <=760px with nav links; dark theme toggle
   (exact pack dark tokens, persisted localStorage, ?theme= override,
@@ -64,6 +71,6 @@ Licensed display font still not bundled (system stack). Authenticated
 donut/admin metrics are API-shaped and screenshot session was
 unauthenticated, so those two are not screenshot-verified populated.
 Donut valuation depends on local last trade (no reference valuation).
-Admin activity is aggregate count bars, not a time series. Spot order
-entry is one buy/sell form, not preview dual panels/slider. New
+Admin series is daily counts (preview granularity unknown/synthetic).
+Spot % slider uses available balance only (holds excluded). New
 strings x9 locales unreviewed.

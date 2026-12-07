@@ -132,6 +132,34 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	orderCounts := map[string]int{}
 	tradeCount := 0
+	// Real per-day activity series (last 14 UTC days) from stored
+	// timestamps only; empty days stay zero, nothing estimated.
+	type activityDay struct {
+		Date    string `json:"date"`
+		Orders  int    `json:"orders"`
+		Trades  int    `json:"trades"`
+		Tickets int    `json:"tickets"`
+	}
+	series := make([]activityDay, 14)
+	dayIndex := map[string]int{}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for i := range series {
+		d := today.AddDate(0, 0, i-13)
+		series[i].Date = d.Format("2006-01-02")
+		dayIndex[series[i].Date] = i
+	}
+	bump := func(t time.Time, kind int) {
+		if i, ok := dayIndex[t.UTC().Format("2006-01-02")]; ok {
+			switch kind {
+			case 0:
+				series[i].Orders++
+			case 1:
+				series[i].Trades++
+			case 2:
+				series[i].Tickets++
+			}
+		}
+	}
 	for _, m := range s.trading.Markets() {
 		orders, err := s.trading.Orders(ctx, m.Symbol, "")
 		if err != nil {
@@ -141,22 +169,31 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		for status, n := range countByStatus(orders, func(o *trading.Order) string { return string(o.Status) }) {
 			orderCounts[status] += n
 		}
+		for _, o := range orders {
+			bump(o.CreatedAt, 0)
+		}
 		trades, _, err := s.trading.RecentTrades(ctx, m.Symbol, 10000)
 		if err != nil {
 			writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
 		tradeCount += len(trades)
+		for _, tr := range trades {
+			bump(tr.CreatedAt, 1)
+		}
 	}
 	recon, err := s.withdrawals.Reconcile(ctx)
 	if err != nil {
 		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
 		return
 	}
-	tickets, err := s.support.Queue(ctx, "", "", "", 200)
+	tickets, err := s.support.Queue(ctx, "", "", "", 10000)
 	if err != nil {
 		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
 		return
+	}
+	for _, t := range tickets {
+		bump(t.CreatedAt, 2)
 	}
 	markets := s.trading.Markets()
 	marketStates := make([]map[string]any, 0, len(markets))
@@ -178,6 +215,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"deposits_by_status":    countByStatus(deps, func(d deposits.Deposit) string { return string(d.Status) }),
 		"withdrawals_by_status": countByStatus(wds, func(wd withdrawals.Withdrawal) string { return string(wd.Status) }),
 		"tickets_by_status":     countByStatus(tickets, func(t support.Ticket) string { return t.Status }),
+		"activity_series":       series,
 		"reconciliation":        recon,
 		"markets":               marketStates,
 		"components": map[string]string{

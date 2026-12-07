@@ -236,7 +236,11 @@
   "volume24h": "Local 24h volume",
   "total": "Total",
   "activityTrend": "Activity",
-  "valuationUnavailable": "valuation unavailable (no local price)"
+  "valuationUnavailable": "valuation unavailable (no local price)",
+  "favorites": "Favorites",
+  "depthAggregation": "Depth aggregation",
+  "volume": "Volume",
+  "percentOfBalance": "% of balance"
  },
  "fa": {
   "language": "زبان",
@@ -475,7 +479,11 @@
   "volume24h": "حجم ۲۴ ساعته محلی",
   "total": "مجموع",
   "activityTrend": "فعالیت",
-  "valuationUnavailable": "ارزش‌گذاری در دسترس نیست (قیمت محلی نیست)"
+  "valuationUnavailable": "ارزش‌گذاری در دسترس نیست (قیمت محلی نیست)",
+  "favorites": "علاقه‌مندی‌ها",
+  "depthAggregation": "تجمیع عمق",
+  "volume": "حجم",
+  "percentOfBalance": "٪ از موجودی"
  },
  "zh-CN": {
   "language": "语言",
@@ -714,7 +722,11 @@
   "volume24h": "本地24小时成交量",
   "total": "总计",
   "activityTrend": "活动",
-  "valuationUnavailable": "估值不可用（无本地价格）"
+  "valuationUnavailable": "估值不可用（无本地价格）",
+  "favorites": "收藏",
+  "depthAggregation": "深度聚合",
+  "volume": "成交量",
+  "percentOfBalance": "余额百分比"
  },
  "ar": {
   "language": "اللغة",
@@ -953,7 +965,11 @@
   "volume24h": "حجم 24 ساعة المحلي",
   "total": "المجموع",
   "activityTrend": "النشاط",
-  "valuationUnavailable": "التقييم غير متاح (لا سعر محلي)"
+  "valuationUnavailable": "التقييم غير متاح (لا سعر محلي)",
+  "favorites": "المفضلة",
+  "depthAggregation": "تجميع العمق",
+  "volume": "الحجم",
+  "percentOfBalance": "٪ من الرصيد"
  },
  "tr": {
   "language": "Dil",
@@ -1192,7 +1208,11 @@
   "volume24h": "Yerel 24s hacim",
   "total": "Toplam",
   "activityTrend": "Aktivite",
-  "valuationUnavailable": "değerleme yok (yerel fiyat yok)"
+  "valuationUnavailable": "değerleme yok (yerel fiyat yok)",
+  "favorites": "Favoriler",
+  "depthAggregation": "Derinlik toplama",
+  "volume": "Hacim",
+  "percentOfBalance": "Bakiyenin %"
  },
  "ru": {
   "language": "Язык",
@@ -1431,7 +1451,11 @@
   "volume24h": "Локальный объём 24ч",
   "total": "Итого",
   "activityTrend": "Активность",
-  "valuationUnavailable": "оценка недоступна (нет локальной цены)"
+  "valuationUnavailable": "оценка недоступна (нет локальной цены)",
+  "favorites": "Избранное",
+  "depthAggregation": "Агрегация глубины",
+  "volume": "Объём",
+  "percentOfBalance": "% баланса"
  },
  "de": {
   "language": "Sprache",
@@ -1670,7 +1694,11 @@
   "volume24h": "Lokales 24h-Volumen",
   "total": "Gesamt",
   "activityTrend": "Aktivität",
-  "valuationUnavailable": "Bewertung nicht verfügbar (kein lokaler Preis)"
+  "valuationUnavailable": "Bewertung nicht verfügbar (kein lokaler Preis)",
+  "favorites": "Favoriten",
+  "depthAggregation": "Tiefenaggregation",
+  "volume": "Volumen",
+  "percentOfBalance": "% des Guthabens"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -1909,7 +1937,11 @@
   "volume24h": "Khối lượng 24h nội bộ",
   "total": "Tổng",
   "activityTrend": "Hoạt động",
-  "valuationUnavailable": "không định giá được (không có giá nội bộ)"
+  "valuationUnavailable": "không định giá được (không có giá nội bộ)",
+  "favorites": "Yêu thích",
+  "depthAggregation": "Gộp độ sâu",
+  "volume": "Khối lượng",
+  "percentOfBalance": "% số dư"
  },
  "ja": {
   "language": "言語",
@@ -2148,6 +2180,10 @@
   "volume24h": "ローカル24時間出来高",
   "total": "合計",
   "activityTrend": "アクティビティ",
-  "valuationUnavailable": "評価不可（ローカル価格なし）"
+  "valuationUnavailable": "評価不可（ローカル価格なし）",
+  "favorites": "お気に入り",
+  "depthAggregation": "板の集約",
+  "volume": "出来高",
+  "percentOfBalance": "残高の%"
  }
 }

@@ -41,6 +41,7 @@ interface Overview {
   withdrawals_by_status?: Record<string, number>
   tickets_by_status?: Record<string, number>
   reconciliation?: { status?: string }
+  activity_series?: { date: string; orders: number; trades: number; tickets: number }[]
   markets?: { symbol: string; display: string; status: string }[]
   components?: Record<string, string>
 }
@@ -57,6 +58,36 @@ const activityBars = computed(() => {
   ]
   const max = Math.max(...rows.map((r) => r.n), 0)
   return rows.map((r) => ({ ...r, width: max > 0 ? `${Math.round((r.n / max) * 100)}%` : '0%' }))
+})
+
+// Time-series (previews/admin-overview.png) from the real per-day
+// activity_series aggregates; zero days stay zero, nothing estimated.
+const seriesChart = computed(() => {
+  const rows = ov.value?.activity_series ?? []
+  if (rows.length === 0) return null
+  const max = Math.max(...rows.flatMap((r) => [r.orders, r.trades, r.tickets]), 0)
+  const W = 720
+  const H = 220
+  const plotW = W - 44
+  const plotH = H - 34
+  const step = plotW / rows.length
+  const barW = Math.max(2, Math.min(9, step / 4))
+  const y = (n: number) => (max > 0 ? plotH - (n / max) * (plotH - 12) : plotH)
+  const h = (n: number) => plotH - y(n)
+  return {
+    W, H, plotW, plotH, max,
+    days: rows.map((r, i) => ({
+      date: r.date.slice(5),
+      x: i * step,
+      labelX: i * step + step / 2,
+      showLabel: i % 2 === 0 || i === rows.length - 1,
+      bars: [
+        { x: i * step + step / 2 - barW * 1.5, y: y(r.orders), h: h(r.orders), cls: 'vx-series-orders' },
+        { x: i * step + step / 2 - barW / 2, y: y(r.trades), h: h(r.trades), cls: 'vx-series-trades' },
+        { x: i * step + step / 2 + barW / 2, y: y(r.tickets), h: h(r.tickets), cls: 'vx-series-tickets' },
+      ],
+    })),
+  }
 })
 
 function fail(e: unknown) {
@@ -155,6 +186,22 @@ onMounted(load)
             </div>
           </div>
           <p v-if="activityBars.every((b) => b.n === 0)" class="vx-empty">{{ props.t.noResults }}</p>
+          <svg v-if="seriesChart" class="vx-series" viewBox="0 0 720 220" role="img" :aria-label="props.t.activityTrend">
+            <g class="vx-axis">
+              <line x1="0" :x2="seriesChart.plotW" :y1="seriesChart.plotH" :y2="seriesChart.plotH" />
+              <text :x="seriesChart.plotW + 6" y="16">{{ seriesChart.max }}</text>
+              <text :x="seriesChart.plotW + 6" :y="seriesChart.plotH">{{ 0 }}</text>
+            </g>
+            <g v-for="d in seriesChart.days" :key="d.date">
+              <rect v-for="(b, i) in d.bars" :key="i" :x="b.x" :y="b.y" width="7" :height="b.h" :class="b.cls" />
+              <text v-if="d.showLabel" :x="d.labelX" :y="seriesChart.plotH + 18" text-anchor="middle" class="vx-axis-text">{{ d.date }}</text>
+            </g>
+          </svg>
+          <p class="vx-legend">
+            <span><i class="vx-series-orders"></i>{{ props.t.orders }}</span>
+            <span><i class="vx-series-trades"></i>{{ props.t.recentTrades }}</span>
+            <span><i class="vx-series-tickets"></i>{{ props.t.tickets }}</span>
+          </p>
         </div>
         <div class="vx-term-panel mt-4">
           <h3>{{ props.t.markets }}</h3>

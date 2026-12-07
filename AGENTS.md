@@ -827,3 +827,16 @@ desktop spot/dark/fa/mobile+menu/admin-dark + side-by-side vs pack
 previews (outside repo). Unrun: live PG/CI/Custodium/SMTP; populated
 authenticated donut/admin not screenshot-verified. Gates BLOCKED,
 pilot NO-GO. Not pushed.
+
+## Design fidelity round 3 (local, not pushed)
+Spot dual buy/sell panels + % slider over real available balance
+(disabled signed-out/zero/market-disabled), favorites star/filter
+(localStorage), depth aggregation toggle, chart price/time axes +
+volume bars from local klines only (reference candles: no volume),
+admin 14-day activity time-series from real timestamps
+(overview `activity_series`, honest zeros, test-asserted). 4 new
+i18n keys x9 locales (241/locale, unreviewed). Verified: go vet,
+go test ./..., frontend build, smoke, screenshots spot
+light/dark/fa/mobile + admin + side-by-side (outside repo).
+Unrun: live PG/CI/Custodium/SMTP; populated authenticated panels not
+screenshot-verified. Gates BLOCKED, pilot NO-GO. Not pushed.

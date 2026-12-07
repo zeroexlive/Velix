@@ -310,3 +310,38 @@ html[data-theme="dark"] .vx-authart { background: #1d2723; }
   .vx-metrics { grid-template-columns: 1fr; }
   .vx-bar-row { grid-template-columns: 100px 1fr 40px; }
 }
+
+/* ---- fidelity round 3: dual panels, axes, series ---- */
+.vx-dual { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.vx-sidepanel h4 { margin: 0 0 4px; font-size: 15px; }
+.vx-sidepanel label { margin: 8px 0; }
+.vx-avail { color: var(--vx-muted); font-size: 12px; margin: 2px 0; }
+.vx-slider { width: 100%; accent-color: var(--vx-green); }
+.vx-slider:disabled { opacity: .45; }
+.vx-pctrow { display: flex; gap: 6px; margin: 6px 0; }
+.vx-pctrow button { flex: 1; padding: 5px 0; border-radius: 8px; font-size: 12px;
+  border: 1px solid var(--vx-border); background: var(--vx-surface2); color: var(--vx-text); }
+.vx-pctrow button:disabled { opacity: .45; cursor: not-allowed; }
+.vx-axis line { stroke: var(--vx-border); stroke-dasharray: 3 4; }
+.vx-axis text, .vx-axis-text { fill: var(--vx-muted); font-size: 11px; }
+.vx-volbar { opacity: .45; }
+.vx-depthagg { margin-inline-start: auto; font-size: 12px; color: var(--vx-muted);
+  display: flex; gap: 6px; align-items: center; }
+.vx-depthagg select { border-radius: 8px; border: 1px solid var(--vx-border);
+  background: var(--vx-surface2); color: var(--vx-text); padding: 3px 6px; }
+.vx-star { border: 0; background: transparent; color: var(--vx-muted);
+  font-size: 14px; padding: 0 4px 0 0; cursor: pointer; }
+.vx-star.on { color: #d9a400; }
+.vx-pairname { border: 0; background: transparent; color: var(--vx-text);
+  font-weight: 600; font-size: 13px; padding: 0; cursor: pointer; text-align: start; }
+.vx-favfilter { margin-inline-start: auto; border: 1px solid var(--vx-border);
+  background: transparent; color: var(--vx-muted); border-radius: 999px;
+  padding: 4px 10px; font-size: 12px; }
+.vx-favfilter.active { background: var(--vx-accent); color: #111c12; font-weight: 700; }
+.vx-series { width: 100%; height: 220px; display: block; margin-top: 10px; }
+.vx-series-orders { fill: var(--vx-green); background: var(--vx-green); }
+.vx-series-trades { fill: #8899ff; background: #8899ff; }
+.vx-series-tickets { fill: #f1a35a; background: #f1a35a; }
+.vx-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--vx-muted); }
+.vx-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; }
+@media (max-width: 760px) { .vx-dual { grid-template-columns: 1fr; } }

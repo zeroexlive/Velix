@@ -144,6 +144,16 @@ func TestAdminCSPhase7(t *testing.T) {
 	if body["users"].(map[string]any)["customers"].(float64) != 2 {
 		t.Fatalf("overview customers %v", body["users"])
 	}
+	series, ok := body["activity_series"].([]any)
+	if !ok || len(series) != 14 {
+		t.Fatalf("overview activity_series %v", body["activity_series"])
+	}
+	for _, day := range series {
+		d := day.(map[string]any)
+		if d["date"] == "" || d["orders"].(float64) != 0 || d["trades"].(float64) != 0 {
+			t.Fatalf("overview series day not honest zero: %v", d)
+		}
+	}
 	// User search + detail.
 	if code, body, _ := owner.do("GET", "/staff/v1/admin/users?search=alice7", nil, false); code != 200 ||
 		len(body["customers"].([]any)) != 1 {

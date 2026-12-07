@@ -238,7 +238,7 @@ paths:
   /api/v1/public/announcements:
     get: { summary: Published announcements (locale param, honest en fallback), responses: { '200': { description: Announcements } } }
   /staff/v1/admin/overview:
-    get: { summary: Operations overview from real aggregates (admin.user.read), responses: { '200': { description: Overview } } }
+    get: { summary: Operations overview from real aggregates incl. 14-day activity_series orders/trades/tickets per UTC day (admin.user.read), responses: { '200': { description: Overview } } }
   /staff/v1/admin/users:
     get: { summary: Search/list customers+staff (search/status filters), responses: { '200': { description: Users } } }
   /staff/v1/admin/users/{uid}:
