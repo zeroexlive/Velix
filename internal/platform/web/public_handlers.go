@@ -109,7 +109,11 @@ func (s *Server) handlePublicFAQ(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"faq": faq,
-		"note": "published FAQ articles only; empty means none published, nothing seeded"})
+		"seeded_faq":         seededFAQ,
+		"seeded_faq_source":  "PUBLIC-SITE-V10.md FAQ English copy seed",
+		"seeded_faq_locale":  "en",
+		"locale_fallback_en": locale != "en",
+		"note":               "published FAQ articles only in faq; empty means none published. seeded_faq is the pack's static English copy, not CMS content"})
 }
 
 func (s *Server) handlePublicAnnouncementDetail(w http.ResponseWriter, r *http.Request) {
@@ -199,24 +203,24 @@ func (s *Server) handlePublicLegal(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePublicPage(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	pages := map[string]map[string]any{
-		"home":          {"status": "sandbox", "summary": "Independent spot exchange preview. Markets disabled by default; no real funds."},
-		"about":         {"status": "sandbox", "summary": "Velix is an independent crypto-to-crypto spot exchange: own order book and matching, Custodium MPC custody, Ourbit reference price/klines only."},
-		"trust-center":  {"status": "gates_blocked", "summary": "Launch gates are BLOCKED and pilot is NO-GO pending independent security review, pentest, legal approval and written sign-off. No audit badge or reserve claim is made."},
+		"home":              {"status": "sandbox", "summary": "Independent spot exchange preview. Markets disabled by default; no real funds."},
+		"about":             {"status": "sandbox", "summary": "Velix is an independent crypto-to-crypto spot exchange: own order book and matching, Custodium MPC custody, Ourbit reference price/klines only."},
+		"trust-center":      {"status": "gates_blocked", "summary": "Launch gates are BLOCKED and pilot is NO-GO pending independent security review, pentest, legal approval and written sign-off. No audit badge or reserve claim is made."},
 		"reserve-inclusion": {"status": "evidence_unavailable", "summary": "Reserve inclusion cannot be verified: no custody reserve evidence is published and the custody reconciliation gate is BLOCKED. No inclusion proof is shown."},
-		"reserves":      {"status": "evidence_unavailable", "summary": "No reserve evidence is published; custody reconciliation evidence is an external blocked gate. No 1:1 reserve claim."},
-		"referral":      {"status": "sandbox_default_off", "summary": "Invite with your referral code after sign-in. Commission policy is disabled (rate 0) until approved."},
-		"affiliate":     {"status": "sandbox_default_off", "summary": "Apply for affiliate review after sign-in. No commission is promised; policy defaults disabled."},
-		"download":      {"status": "no_release", "summary": "No native app release is published. Use the responsive web app; no QR or store links are shown."},
-		"developer":     {"status": "sandbox", "summary": "REST + WebSocket API and Go/TypeScript SDKs in-repo; OpenAPI describes the sandbox surface. API keys are read/trade scoped, never withdraw."},
-		"listing":       {"status": "intake_open_sandbox", "summary": "Submit a listing application for review. Submission is not a listing promise; assets stay disabled until custody verification."},
-		"buy-crypto":    {"status": "crypto_deposit_only", "summary": "Fund with a supported crypto deposit after sign-in, then trade spot. Fiat/card/P2P are not offered; deposits disabled by default."},
-		"demo-trading":  {"status": "isolated_synthetic", "summary": "Isolated demo trading with synthetic virtual balances in a separate demo ledger/book; never routed to live spot, never withdrawable or counted in real volume."},
-		"copy-trading":  {"status": "disabled_by_default", "summary": "Spot copy trading is gated and disabled by default. Leader stats use actual local fills only; performance unavailable."},
-		"dca":           {"status": "disabled_by_default", "summary": "Recurring buys are gated and disabled by default; no return is promised."},
-		"strategy-risk": {"status": "risk_disclosure_draft", "summary": "Copy trading and DCA can lose money; outcomes differ from leaders; fees apply; no profit share by default."},
-		"events":        {"status": "none_published_unless_listed", "summary": "Only published events are listed; no campaigns are invented."},
-		"careers":       {"status": "none_published_unless_listed", "summary": "Only published roles are listed; no openings are invented."},
-		"community":     {"status": "verified_channels_only", "summary": "Only reviewed verified channels are listed; unknown links are hidden."},
+		"reserves":          {"status": "evidence_unavailable", "summary": "No reserve evidence is published; custody reconciliation evidence is an external blocked gate. No 1:1 reserve claim."},
+		"referral":          {"status": "sandbox_default_off", "summary": "Invite with your referral code after sign-in. Commission policy is disabled (rate 0) until approved."},
+		"affiliate":         {"status": "sandbox_default_off", "summary": "Apply for affiliate review after sign-in. No commission is promised; policy defaults disabled."},
+		"download":          {"status": "no_release", "summary": "No native app release is published. Use the responsive web app; no QR or store links are shown."},
+		"developer":         {"status": "sandbox", "summary": "REST + WebSocket API and Go/TypeScript SDKs in-repo; OpenAPI describes the sandbox surface. API keys are read/trade scoped, never withdraw."},
+		"listing":           {"status": "intake_open_sandbox", "summary": "Submit a listing application for review. Submission is not a listing promise; assets stay disabled until custody verification."},
+		"buy-crypto":        {"status": "crypto_deposit_only", "summary": "Fund with a supported crypto deposit after sign-in, then trade spot. Fiat/card/P2P are not offered; deposits disabled by default."},
+		"demo-trading":      {"status": "isolated_synthetic", "summary": "Isolated demo trading with synthetic virtual balances in a separate demo ledger/book; never routed to live spot, never withdrawable or counted in real volume."},
+		"copy-trading":      {"status": "disabled_by_default", "summary": "Spot copy trading is gated and disabled by default. Leader stats use actual local fills only; performance unavailable."},
+		"dca":               {"status": "disabled_by_default", "summary": "Recurring buys are gated and disabled by default; no return is promised."},
+		"strategy-risk":     {"status": "risk_disclosure_draft", "summary": "Copy trading and DCA can lose money; outcomes differ from leaders; fees apply; no profit share by default."},
+		"events":            {"status": "none_published_unless_listed", "summary": "Only published events are listed; no campaigns are invented."},
+		"careers":           {"status": "none_published_unless_listed", "summary": "Only published roles are listed; no openings are invented."},
+		"community":         {"status": "verified_channels_only", "summary": "Only reviewed verified channels are listed; unknown links are hidden."},
 	}
 	page, ok := pages[slug]
 	if !ok {
@@ -279,14 +283,21 @@ func (s *Server) publicIntake(kind string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !body.Consent || strings.TrimSpace(body.Subject) == "" ||
-			strings.TrimSpace(body.Message) == "" || len(body.Message) > 5000 {
+		// V10 feedback fields are category/message/contact email; it has
+		// no subject. Inquiries and listings keep requiring one.
+		subject := strings.TrimSpace(body.Subject)
+		if kind == coverage.KindFeedback && subject == "" {
+			subject = "Product feedback"
+		}
+		if !body.Consent || subject == "" ||
+			strings.TrimSpace(body.Message) == "" || len(body.Message) > 5000 ||
+			len(body.Category) > 100 || len(body.ContactEmail) > 254 {
 			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
-				"subject, message (max 5000) and consent are required")
+				"subject (not required for feedback), message (max 5000), category (max 100), contact email (max 254) and consent are required")
 			return
 		}
 		rec, err := s.coverage.Create(r.Context(), coverage.Record{
-			Kind: kind, Status: "received", Title: body.Subject, Body: body.Message,
+			Kind: kind, Status: "received", Title: subject, Body: body.Message,
 			CreatedBy: "public",
 			Data: map[string]string{"category": body.Category,
 				"contact_email": body.ContactEmail, "consent": "true"},

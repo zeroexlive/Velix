@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.10.0-sandbox
+  version: 1.11.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -106,8 +106,10 @@ paths:
     post: { summary: Custodium webhook intake (HMAC verified, inbox before ack), responses: { '200': { description: Accepted or duplicate }, '400': { description: Verification failed }, '409': { description: Altered duplicate quarantined } } }
   /staff/v1/cs/deposits/{id}:
     get: { summary: CS redacted deposit read (no credit path), responses: { '200': { description: Redacted deposit }, '403': { description: Forbidden } } }
+  /api/v1/public/home:
+    get: { summary: V10 homepage aggregate (published announcements, local markets, published events/channels, seeded FAQ; empty lists stay empty, trade_ready false), responses: { '200': { description: Homepage } } }
   /api/v1/public/markets:
-    get: { summary: Market registry with status (disabled by default), responses: { '200': { description: Markets } } }
+    get: { summary: 'Market registry with status (disabled by default); tab query hot|new|gainers|losers|volume returns tab_rows ranked by local data only, ranking metrics null until local trades exist', responses: { '200': { description: Markets }, '400': { description: Unknown tab } } }
   /api/v1/public/markets/{symbol}/ticker:
     get: { summary: Local ticker from Velix fills only (empty market = no prices), responses: { '200': { description: Ticker }, '404': { description: Unknown market } } }
   /api/v1/public/markets/{symbol}/depth:
@@ -498,7 +500,7 @@ paths:
   /api/v1/public/fees:
     get: { summary: Trading fees from market policy, network fees, referral commission default disabled, responses: { '200': { description: Fees } } }
   /api/v1/public/faq:
-    get: { summary: Published FAQ articles only, locale fallback marked, responses: { '200': { description: FAQ } } }
+    get: { summary: Published FAQ articles only in faq, plus seeded_faq (pack V10 English copy seed, en only, locale_fallback_en marked), responses: { '200': { description: FAQ } } }
   /api/v1/public/announcements/{id}:
     get: { summary: Published announcement detail, responses: { '200': { description: Announcement }, '404': { description: Not found } } }
   /api/v1/public/events:
@@ -522,7 +524,7 @@ paths:
   /api/v1/public/inquiries:
     post: { summary: Public inquiry intake, consent required, opaque receipt, rate-limited, responses: { '201': { description: Receipt }, '429': { description: Rate limited } } }
   /api/v1/public/feedback:
-    post: { summary: Product feedback intake, consent required, opaque receipt, responses: { '201': { description: Receipt } } }
+    post: { summary: Product feedback intake (V10 fields category/message/contact email; subject not required), consent required, opaque receipt, responses: { '201': { description: Receipt } } }
   /api/v1/public/listing-applications:
     post: { summary: Asset listing application intake, no listing promise, responses: { '201': { description: Receipt } } }
   /sitemap.xml:
