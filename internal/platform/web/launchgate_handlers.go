@@ -20,6 +20,8 @@ func (s *Server) registerLaunchGateRoutes() {
 	}
 	s.mux.HandleFunc("GET /staff/v1/admin/launch-gates",
 		staff(rbac.PermLaunchGateRead, s.handleLaunchGates))
+	s.mux.HandleFunc("GET /staff/v1/admin/launch-gates/evidence",
+		staff(rbac.PermLaunchGateRead, s.handleListGateEvidence))
 	s.mux.HandleFunc("POST /staff/v1/admin/launch-gates/evidence",
 		staff(rbac.PermLaunchGatePropose, s.requireStepUp(s.handleSubmitGateEvidence)))
 	s.mux.HandleFunc("POST /staff/v1/admin/launch-gates/evidence/{id}/review",
@@ -98,4 +100,14 @@ func (s *Server) handleReviewGateEvidence(w http.ResponseWriter, r *http.Request
 	}
 	s.auditStaff(r, "launchgate.evidence.review", e.GateID+"/"+e.ID)
 	writeJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) handleListGateEvidence(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	list, err := s.launchgate.ListEvidence(r.Context(), q.Get("gate_id"), q.Get("status"))
+	if err != nil {
+		s.launchGateError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"evidence": list})
 }

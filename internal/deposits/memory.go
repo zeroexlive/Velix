@@ -3,6 +3,7 @@ package deposits
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -153,7 +154,8 @@ func (s *MemoryStore) PendingCustodyEvents(_ context.Context, limit int) ([]Cust
 	defer s.mu.Unlock()
 	var out []CustodyEvent
 	for _, e := range s.events {
-		if e.Status == "pending" || e.Status == "failed" {
+		if (e.Status == "pending" || e.Status == "failed") &&
+			!strings.HasPrefix(e.EventType, "withdrawal.") && !strings.HasPrefix(e.EventType, "sweep.") {
 			out = append(out, e)
 		}
 	}
@@ -203,4 +205,14 @@ func (s *MemoryStore) ListCustodyEvents(_ context.Context, limit int) ([]Custody
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (s *MemoryStore) CustodyEventByID(_ context.Context, eventID string) (CustodyEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.events[eventID]
+	if !ok {
+		return CustodyEvent{}, ErrNotFound
+	}
+	return e, nil
 }

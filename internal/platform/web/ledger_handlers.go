@@ -24,6 +24,8 @@ func (s *Server) registerLedgerRoutes() {
 		s.requirePerm(rbac.PermFinanceRead, s.handleReconciliation)))
 	s.mux.HandleFunc("GET /staff/v1/admin/finance/journals/{id}", s.authed(identity.RealmStaff,
 		s.requirePerm(rbac.PermFinanceRead, s.handleJournal)))
+	s.mux.HandleFunc("GET /staff/v1/admin/finance/adjustments", s.authed(identity.RealmStaff,
+		s.requirePerm(rbac.PermFinanceRead, s.handleListAdjustments)))
 	s.mux.HandleFunc("POST /staff/v1/admin/finance/adjustments", s.authed(identity.RealmStaff,
 		s.requirePerm(rbac.PermJournalPropose, s.requireStepUp(s.handleProposeAdjustment))))
 	s.mux.HandleFunc("POST /staff/v1/admin/finance/adjustments/{id}/approve", s.authed(identity.RealmStaff,
@@ -82,7 +84,17 @@ func (s *Server) handleJournal(w http.ResponseWriter, r *http.Request) {
 		s.ledgerError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"journal": j})
+	writeJSON(w, http.StatusOK, map[string]any{"journal": journalView(j)})
+}
+
+func (s *Server) handleListAdjustments(w http.ResponseWriter, r *http.Request) {
+	adjs, err := s.ledger.ListAdjustments(r.Context(),
+		r.URL.Query().Get("status"), limitParam(r, 100))
+	if err != nil {
+		s.ledgerError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"adjustments": adjs})
 }
 
 type proposeAdjustmentBody struct {

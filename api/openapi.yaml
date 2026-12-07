@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.8.0-sandbox
+  version: 1.9.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -87,6 +87,7 @@ paths:
   /staff/v1/admin/finance/journals/{id}:
     get: { summary: Journal lookup (finance.read), responses: { '200': { description: Journal }, '404': { description: Not found } } }
   /staff/v1/admin/finance/adjustments:
+    get: { summary: List maker-checker adjustments, optional status filter (finance.read; CS denied), responses: { '200': { description: Adjustments }, '400': { description: Bad status } } }
     post: { summary: Propose adjustment (finance.journal.propose + step-up; moves no funds), responses: { '201': { description: Proposed }, '403': { description: Forbidden / step-up } } }
   /staff/v1/admin/finance/adjustments/{id}/approve:
     post: { summary: Approve adjustment (finance.journal.approve + step-up, maker != approver), responses: { '200': { description: Approved + journal }, '403': { description: Forbidden } } }
@@ -378,6 +379,7 @@ paths:
   /staff/v1/admin/launch-gates:
     get: { summary: Launch-gate evaluation, all external gates BLOCKED without approved external evidence (launchgate.read), responses: { '200': { description: Evaluation } } }
   /staff/v1/admin/launch-gates/evidence:
+    get: { summary: List gate evidence, optional gate_id/status filter (launchgate.read), responses: { '200': { description: Evidence list } } }
     post: { summary: Submit gate evidence, maker-checker, step-up (launchgate.evidence.propose); synthetic/tabletop/internal never satisfies an external gate, responses: { '201': { description: Evidence } } }
   /staff/v1/admin/launch-gates/evidence/{id}/review:
     post: { summary: Review gate evidence, maker cannot review own, step-up (launchgate.evidence.approve), responses: { '200': { description: Evidence } } }
@@ -458,6 +460,10 @@ paths:
     get: { summary: Monitoring dashboard, no pager (admin.monitoring.read), responses: { '200': { description: Monitoring } } }
   /staff/v1/admin/webhooks:
     get: { summary: Webhook inbox metadata, bodies never exposed (admin.webhooks.read), responses: { '200': { description: Events } } }
+  /staff/v1/admin/webhooks/{event_id}/retry:
+    post: { summary: Retry one failed/pending custody event via canonical re-fetch, exactly-once (admin.webhooks.manage + step-up; CS denied), responses: { '200': { description: Event state }, '404': { description: Not found }, '409': { description: Processed/ignored never reprocessed } } }
+  /staff/v1/admin/webhooks/quarantine/release:
+    post: { summary: Release quarantine by discarding altered duplicate with reason, never processed (admin.webhooks.manage + step-up; CS denied), responses: { '200': { description: Released record }, '404': { description: Not found }, '409': { description: Already released } } }
   /staff/v1/admin/custody-health:
     get: { summary: Custodium health, unknown never green (admin.custody.read), responses: { '200': { description: Health } } }
   /staff/v1/admin/policies:

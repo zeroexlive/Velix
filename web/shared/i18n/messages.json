@@ -400,7 +400,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "fa": {
   "language": "زبان",
@@ -803,7 +811,15 @@
   "trustSupport": "اعتماد و پشتیبانی",
   "tradeOnTerms": "با شرایط خودتان معامله کنید",
   "spotOnly": "فقط اسپات",
-  "noLiveFunds": "بدون وجوه واقعی"
+  "noLiveFunds": "بدون وجوه واقعی",
+  "version": "نسخه",
+  "effective": "تاریخ اجرا",
+  "networkFeePolicies": "سیاست‌های کارمزد شبکه",
+  "medianFirstResponse": "میانه اولین پاسخ",
+  "medianResolution": "میانه حل‌وفصل",
+  "quarantineRelease": "آزادسازی قرنطینه (حذف)",
+  "selectRecord": "یک رکورد انتخاب کنید",
+  "noPendingRecords": "رکورد در انتظاری نیست"
  },
  "zh-CN": {
   "language": "语言",
@@ -1206,7 +1222,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "ar": {
   "language": "اللغة",
@@ -1609,7 +1633,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "tr": {
   "language": "Dil",
@@ -2012,7 +2044,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "ru": {
   "language": "Язык",
@@ -2415,7 +2455,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "de": {
   "language": "Sprache",
@@ -2818,7 +2866,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -3221,7 +3277,15 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  },
  "ja": {
   "language": "言語",
@@ -3624,6 +3688,14 @@
   "trustSupport": "Trust & support",
   "tradeOnTerms": "Trade on your terms",
   "spotOnly": "Spot only",
-  "noLiveFunds": "No live funds"
+  "noLiveFunds": "No live funds",
+  "version": "Version",
+  "effective": "Effective",
+  "networkFeePolicies": "Network fee policies",
+  "medianFirstResponse": "Median first response",
+  "medianResolution": "Median resolution",
+  "quarantineRelease": "Release quarantine (discard)",
+  "selectRecord": "Select a record",
+  "noPendingRecords": "No pending records"
  }
 }

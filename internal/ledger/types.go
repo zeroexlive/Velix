@@ -259,10 +259,16 @@ type ReconciliationRow struct {
 }
 
 // InboxRecord is the admin webhook-inbox read model (body never exposed).
+// A quarantined altered duplicate can be released by an operator, which
+// only discards/acknowledges it (status quarantine_released); the altered
+// body is never processed and the original accepted event is untouched.
 type InboxRecord struct {
-	Provider  string    `json:"provider"`
-	EventID   string    `json:"event_id"`
-	BodyHash  string    `json:"body_hash"`
-	Status    string    `json:"status"` // accepted | quarantined
-	CreatedAt time.Time `json:"created_at,omitempty"`
+	Provider      string     `json:"provider"`
+	EventID       string     `json:"event_id"`
+	BodyHash      string     `json:"body_hash"`
+	Status        string     `json:"status"` // accepted | quarantined | quarantine_released
+	CreatedAt     time.Time  `json:"created_at,omitempty"`
+	ReleasedBy    string     `json:"released_by,omitempty"`
+	ReleaseReason string     `json:"release_reason,omitempty"`
+	ReleasedAt    *time.Time `json:"released_at,omitempty"`
 }

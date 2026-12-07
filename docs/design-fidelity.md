@@ -452,14 +452,20 @@ Remaining deviations (not pixel-exact):
   unauthenticated, so populated states are not screenshot-verified.
 - Create/review/approve actions that were API-only are wired in
   the GUI-parity tranche (see docs/gui-parity.md: 69 actions +
-  step-up + report CSV export). Webhook retry/quarantine still has
-  no API endpoint, so no GUI control exists for it.
-- Missing columns/sources recorded per screen above (e.g. journals
-  debit/credit, SLA median, gas native balances/thresholds, fee
-  version/effective dates, deposit confirmations, sessions
-  device/location, monitoring/cs-overview charts).
-- Amounts/prices in several tables are atomic ticks/lots as stored,
-  not preview-style formatted decimals.
+  step-up + report CSV export). Backend-gaps tranche added webhook
+  retry/quarantine-release endpoints + GUI and adjustment/evidence
+  list endpoints + pickers.
+- Missing columns closed where a real source exists (backend-gaps):
+  journals debit/credit totals, SLA median first-response/resolution,
+  fee-policy version/effective (decided_at) table. Still missing
+  (no backend source, not faked): gas native balances/thresholds
+  (no Custodium contract field; stays unknown), deposit
+  confirmations detail, sessions device/location,
+  monitoring/cs-overview charts.
+- Amounts in tables are human-formatted exactly from atomic strings
+  (string arithmetic, no float) where the asset/decimals are known;
+  tick/lot/price atomic values without a decimal source remain as
+  stored.
 - Donut valuation uses local last trade only; spot % slider uses
   available balance only (holds excluded); admin series is daily
   counts.

@@ -3,7 +3,6 @@ package ledger
 import (
 	"context"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -26,7 +25,7 @@ type memState struct {
 	outbox      []OutboxEvent
 	sequence    int64
 	inbox       map[string]struct{ hash, status string }
-	quarantine  []string
+	quarantine  []InboxRecord
 }
 
 func newMemState() *memState {
@@ -64,7 +63,7 @@ func (st *memState) clone() *memState {
 	for k, v := range st.inbox {
 		out.inbox[k] = v
 	}
-	out.quarantine = append([]string(nil), st.quarantine...)
+	out.quarantine = append([]InboxRecord(nil), st.quarantine...)
 	return out
 }
 
@@ -172,19 +171,55 @@ func (s *MemoryStore) ListInbox(_ context.Context, limit int) ([]InboxRecord, er
 		}
 		out = append(out, InboxRecord{Provider: provider, EventID: eventID, BodyHash: rec.hash, Status: rec.status})
 	}
-	for _, q := range s.state.quarantine {
-		parts := strings.Split(q, "\x00")
-		rec := InboxRecord{Status: "quarantined"}
-		if len(parts) == 3 {
-			rec.Provider, rec.EventID, rec.BodyHash = parts[0], parts[1], parts[2]
-		}
-		out = append(out, rec)
-	}
+	out = append(out, s.state.quarantine...)
 	sort.Slice(out, func(i, k int) bool { return out[i].Provider+out[i].EventID < out[k].Provider+out[k].EventID })
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (s *MemoryStore) ListAdjustments(_ context.Context, status string, limit int) ([]Adjustment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	out := []Adjustment{}
+	for _, a := range s.state.adjustments {
+		if status == "" || string(a.Status) == status {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		if !out[i].CreatedAt.Equal(out[k].CreatedAt) {
+			return out[i].CreatedAt.After(out[k].CreatedAt)
+		}
+		return out[i].ID > out[k].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) ReleaseQuarantine(_ context.Context, provider, eventID, bodyHash, actor, reason string, now time.Time) (InboxRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.state.quarantine {
+		q := &s.state.quarantine[i]
+		if q.Provider == provider && q.EventID == eventID && q.BodyHash == bodyHash {
+			if q.Status != "quarantined" {
+				return InboxRecord{}, ErrAdjustmentState
+			}
+			q.Status = "quarantine_released"
+			q.ReleasedBy, q.ReleaseReason = actor, reason
+			at := now
+			q.ReleasedAt = &at
+			return *q, nil
+		}
+	}
+	return InboxRecord{}, ErrNotFound
 }
 
 func (s *MemoryStore) OutboxPending(_ context.Context, limit int) ([]OutboxEvent, error) {
@@ -335,6 +370,7 @@ func (t *memTx) InsertInbox(_ context.Context, provider, eventID, hash, status s
 	return nil
 }
 func (t *memTx) InsertQuarantine(_ context.Context, provider, eventID, hash string, _ []byte) error {
-	t.st.quarantine = append(t.st.quarantine, provider+"\x00"+eventID+"\x00"+hash)
+	t.st.quarantine = append(t.st.quarantine, InboxRecord{
+		Provider: provider, EventID: eventID, BodyHash: hash, Status: "quarantined"})
 	return nil
 }

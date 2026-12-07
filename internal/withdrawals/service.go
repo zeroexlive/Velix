@@ -854,6 +854,37 @@ func (s *Service) ProcessPendingEvents(ctx context.Context, limit int) (int, err
 	return done, nil
 }
 
+// RetryEvent reprocesses one failed/pending custody event now via the
+// same canonical re-fetch path (settlement/release keys exactly-once).
+// Processed/ignored events are refused: never reprocessed.
+func (s *Service) RetryEvent(ctx context.Context, eventID string) (CustodyEvent, error) {
+	e, err := s.Store.CustodyEventByID(ctx, eventID)
+	if err != nil {
+		return CustodyEvent{}, err
+	}
+	if e.Status != "failed" && e.Status != "pending" {
+		return CustodyEvent{}, ErrState
+	}
+	status, detail := "processed", ""
+	switch {
+	case strings.HasPrefix(e.EventType, "withdrawal."):
+		if err := s.processWithdrawalEvent(ctx, e); err != nil {
+			status, detail = "failed", err.Error()
+		}
+	case strings.HasPrefix(e.EventType, "sweep."):
+		if err := s.processSweepEvent(ctx, e); err != nil {
+			status, detail = "failed", err.Error()
+		}
+	default:
+		status, detail = "ignored", "event type not handled by withdrawals"
+	}
+	if err := s.Store.UpdateCustodyEvent(ctx, e.EventID, status, detail); err != nil {
+		return CustodyEvent{}, err
+	}
+	e.Status, e.Detail, e.Body = status, detail, nil
+	return e, nil
+}
+
 func (s *Service) processWithdrawalEvent(ctx context.Context, e CustodyEvent) error {
 	var env webhookEnvelope
 	if err := json.Unmarshal(e.Body, &env); err != nil {

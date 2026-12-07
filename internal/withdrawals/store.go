@@ -51,6 +51,7 @@ type Store interface {
 	InsertCustodyEvent(ctx context.Context, eventID, eventType string, body []byte, now time.Time) error
 	PendingCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)
 	UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error
+	CustodyEventByID(ctx context.Context, eventID string) (CustodyEvent, error)
 }
 
 type CustodyEvent struct {

@@ -1033,3 +1033,28 @@ refused, screenshots home desktop/mobile + admin actions
 (unauthenticated session; populated authenticated states API-tested
 only). Unrun: live PostgreSQL/CI/Custodium/SMTP/funded testnet.
 Coverage unchanged 122/131, gates 0/8, pilot NO-GO.
+
+## Backend-gaps tranche (local, not pushed)
+Closed documented gaps with real sources: adjustment list endpoint
+(finance.read) + evidence list endpoint (launchgate.read) feeding GUI
+pickers (proposed/pending) for adjustment/evidence/fee-policy review
+replacing ID typing; admin adjustments tab lists real records. Webhook
+retry (`admin.webhooks.manage` + step-up, CS denied): failed/pending
+custody events reprocessed via canonical re-fetch, exactly-once keys
+unchanged, processed/ignored conflict. Quarantine release (same perm):
+operator discards altered duplicate with reason, never processed,
+original accepted event untouched; migration 0019 (release columns +
+permission seed, demo schema included). Journals carry exact per-asset
+debit/credit totals; SLA medians (first-response/resolution, overall +
+per priority, null without data); fee-policy version/effective
+(decided_at) table; exact atomic human formatting (string arithmetic,
+no float) in tables. Gas balances: no Custodium contract field, stays
+unknown documented. OpenAPI v1.9.0-sandbox (255 paths), Go/TS SDK staff
+methods, 8 new i18n keys x9 (409/locale, unreviewed).
+Verified: go vet ./..., go test ./... all packages, race
+ledger/deposits/withdrawals/launchgate/web, frontend build, TS SDK
+typecheck, OpenAPI parses, smoke readyz blocked/no_go/trade_ready=false
++ anon 401 on new lists, production refused exit 2, screenshots
+unauthenticated honest sign-in (~/workspace/your_files/velix-backendgaps/).
+Unrun: live PostgreSQL (migration 0019 + PG stores compile-reviewed),
+GitHub CI, live Custodium/SMTP. Gates BLOCKED, pilot NO-GO. Not pushed.

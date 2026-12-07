@@ -174,3 +174,45 @@ func (c *Client) VerifyReferral(ctx context.Context, uid string) (map[string]any
 	err := c.do(ctx, http.MethodGet, "/api/v1/referral/verify?uid="+uid, nil, &out)
 	return out, err
 }
+
+// Staff admin reads/actions below require a staff session (cookie +
+// CSRF + step-up where noted), not an API key; they are included so the
+// SDK surface matches OpenAPI. CS is denied by RBAC.
+
+// ListAdjustments lists maker-checker adjustments (finance.read),
+// optionally filtered by status proposed|approved|rejected.
+func (c *Client) ListAdjustments(ctx context.Context, status string) (map[string]any, error) {
+	path := "/staff/v1/admin/finance/adjustments"
+	if status != "" {
+		path += "?status=" + status
+	}
+	var out map[string]any
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// ListGateEvidence lists launch-gate evidence (launchgate.read),
+// optionally filtered by gate_id and status pending|approved|rejected.
+func (c *Client) ListGateEvidence(ctx context.Context, gateID, status string) (map[string]any, error) {
+	path := "/staff/v1/admin/launch-gates/evidence?gate_id=" + gateID + "&status=" + status
+	var out map[string]any
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// RetryWebhookEvent reprocesses one failed/pending custody event via
+// canonical re-fetch (admin.webhooks.manage + step-up).
+func (c *Client) RetryWebhookEvent(ctx context.Context, eventID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodPost, "/staff/v1/admin/webhooks/"+eventID+"/retry", map[string]any{}, &out)
+	return out, err
+}
+
+// ReleaseQuarantine discards one quarantined altered duplicate with a
+// reason (admin.webhooks.manage + step-up); it is never processed.
+func (c *Client) ReleaseQuarantine(ctx context.Context, provider, eventID, bodyHash, reason string) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodPost, "/staff/v1/admin/webhooks/quarantine/release",
+		map[string]any{"provider": provider, "event_id": eventID, "body_hash": bodyHash, "reason": reason}, &out)
+	return out, err
+}

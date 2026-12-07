@@ -23,11 +23,13 @@ import (
 	"github.com/zeroexlive/Velix/internal/assets"
 	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/coverage"
+	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
+	"github.com/zeroexlive/Velix/internal/withdrawals"
 )
 
 func (s *Server) registerCoverageRoutes() {
@@ -109,6 +111,10 @@ func (s *Server) registerCoverageRoutes() {
 		staff(rbac.PermMonitoringRead, s.handleAdminMonitoring))
 	s.mux.HandleFunc("GET /staff/v1/admin/webhooks",
 		staff(rbac.PermWebhooksRead, s.handleAdminWebhooks))
+	s.mux.HandleFunc("POST /staff/v1/admin/webhooks/{event_id}/retry",
+		staff(rbac.PermWebhooksManage, s.requireStepUp(s.handleWebhookRetry)))
+	s.mux.HandleFunc("POST /staff/v1/admin/webhooks/quarantine/release",
+		staff(rbac.PermWebhooksManage, s.requireStepUp(s.handleQuarantineRelease)))
 	s.mux.HandleFunc("GET /staff/v1/admin/custody-health",
 		staff(rbac.PermCustodyRead, s.handleAdminCustodyHealth))
 	s.mux.HandleFunc("GET /staff/v1/admin/policies",
@@ -742,6 +748,45 @@ func (s *Server) handleCSSLA(w http.ResponseWriter, r *http.Request) {
 	}
 	breaches := []breach{}
 	evaluated, noPolicy := 0, 0
+	var firstRespSecs, resolutionSecs []float64
+	medianByPriority := map[string]map[string]any{}
+	frByPrio, resByPrio := map[string][]float64{}, map[string][]float64{}
+	for _, t := range tickets {
+		if t.FirstReplyAt != nil {
+			d := t.FirstReplyAt.Sub(t.CreatedAt).Seconds()
+			firstRespSecs = append(firstRespSecs, d)
+			frByPrio[t.Priority] = append(frByPrio[t.Priority], d)
+		}
+		if t.ResolvedAt != nil {
+			d := t.ResolvedAt.Sub(t.CreatedAt).Seconds()
+			resolutionSecs = append(resolutionSecs, d)
+			resByPrio[t.Priority] = append(resByPrio[t.Priority], d)
+		}
+	}
+	median := func(xs []float64) *float64 {
+		if len(xs) == 0 {
+			return nil
+		}
+		sort.Float64s(xs)
+		m := xs[len(xs)/2]
+		if len(xs)%2 == 0 {
+			m = (xs[len(xs)/2-1] + m) / 2
+		}
+		return &m
+	}
+	for prio := range frByPrio {
+		medianByPriority[prio] = map[string]any{
+			"median_first_response_seconds": median(frByPrio[prio]),
+			"first_response_count":          len(frByPrio[prio]),
+		}
+	}
+	for prio := range resByPrio {
+		if medianByPriority[prio] == nil {
+			medianByPriority[prio] = map[string]any{}
+		}
+		medianByPriority[prio]["median_resolution_seconds"] = median(resByPrio[prio])
+		medianByPriority[prio]["resolution_count"] = len(resByPrio[prio])
+	}
 	for _, t := range tickets {
 		if t.Status == support.StatusResolved || t.Status == support.StatusClosed {
 			continue
@@ -771,7 +816,12 @@ func (s *Server) handleCSSLA(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(policyList, func(i, j int) bool { return policyList[i].Data["priority"] < policyList[j].Data["priority"] })
 	writeJSON(w, http.StatusOK, map[string]any{"policies": policyList, "breaches": breaches,
 		"evaluated_open_tickets": evaluated, "open_without_policy": noPolicy,
-		"note": "breaches computed from real tickets and operator-set targets; no policy = not evaluated, never assumed"})
+		"median_first_response_seconds": median(firstRespSecs),
+		"first_response_count":          len(firstRespSecs),
+		"median_resolution_seconds":     median(resolutionSecs),
+		"resolution_count":              len(resolutionSecs),
+		"medians_by_priority":           medianByPriority,
+		"note":                          "breaches computed from real tickets and operator-set targets; no policy = not evaluated, never assumed"})
 }
 
 func (s *Server) handleCreateSLAPolicy(w http.ResponseWriter, r *http.Request) {
@@ -965,6 +1015,54 @@ func (s *Server) handleVerificationStatus(w http.ResponseWriter, r *http.Request
 
 // --- Admin journals/reports/monitoring/webhooks/custody/policies ---
 
+// journalTotals is the exact per-asset debit/credit sum of a journal's
+// lines (atomic strings, never float).
+type journalTotal struct {
+	AssetID      string `json:"asset_id"`
+	DebitAtomic  string `json:"debit_atomic"`
+	CreditAtomic string `json:"credit_atomic"`
+	Decimals     int    `json:"decimals"`
+}
+
+type journalViewT struct {
+	ledger.Journal
+	Totals []journalTotal `json:"totals"`
+}
+
+func journalView(j ledger.Journal) journalViewT {
+	byAsset := map[string]*journalTotal{}
+	debit := map[string]ledger.Amount{}
+	credit := map[string]ledger.Amount{}
+	for _, l := range j.Lines {
+		id := l.Account.AssetID
+		if _, ok := byAsset[id]; !ok {
+			a, _ := assets.Lookup(id)
+			byAsset[id] = &journalTotal{AssetID: id, Decimals: a.Decimals}
+			debit[id], credit[id] = ledger.Zero(), ledger.Zero()
+		}
+		if l.Side == ledger.Debit {
+			debit[id] = debit[id].Add(l.Amount)
+		} else {
+			credit[id] = credit[id].Add(l.Amount)
+		}
+	}
+	totals := []journalTotal{}
+	for id, t := range byAsset {
+		t.DebitAtomic, t.CreditAtomic = debit[id].String(), credit[id].String()
+		totals = append(totals, *t)
+	}
+	sort.Slice(totals, func(i, k int) bool { return totals[i].AssetID < totals[k].AssetID })
+	return journalViewT{Journal: j, Totals: totals}
+}
+
+func journalViews(js []ledger.Journal) []journalViewT {
+	out := make([]journalViewT, 0, len(js))
+	for _, j := range js {
+		out = append(out, journalView(j))
+	}
+	return out
+}
+
 func (s *Server) handleAdminJournals(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	var journals []ledger.Journal
@@ -984,7 +1082,7 @@ func (s *Server) handleAdminJournals(w http.ResponseWriter, r *http.Request) {
 	if journals == nil {
 		journals = []ledger.Journal{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"journals": journals})
+	writeJSON(w, http.StatusOK, map[string]any{"journals": journalViews(journals)})
 }
 
 func (s *Server) handleAdminReport(w http.ResponseWriter, r *http.Request) {
@@ -1023,7 +1121,7 @@ func (s *Server) handleAdminReport(w http.ResponseWriter, r *http.Request) {
 			byOp[j.Operation]++
 		}
 		report["journals_by_operation"] = byOp
-		report["journals"] = journals
+		report["journals"] = journalViews(journals)
 	case "operations":
 		customers, _ := s.auth.Store.ListAccounts(ctx, identity.RealmCustomer, 10000)
 		deps, _ := s.deposits.Store.ListAllDeposits(ctx, 10000)
@@ -1112,6 +1210,82 @@ func (s *Server) handleAdminWebhooks(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"custody_events": events, "inbox": inbox,
 		"note": "bodies never exposed; altered duplicates are quarantined"})
+}
+
+// handleWebhookRetry reprocesses one failed/pending custody event via
+// canonical re-fetch (exactly-once keys unchanged). Processed/ignored
+// events conflict; bodies are never exposed.
+func (s *Server) handleWebhookRetry(w http.ResponseWriter, r *http.Request) {
+	eventID := r.PathValue("event_id")
+	// Dispatch by stored type: withdrawal/sweep events belong to the
+	// withdrawals service, everything else to deposits. In PostgreSQL
+	// both share custody_events; in memory each store holds its own.
+	if ev, err := s.withdrawals.Store.CustodyEventByID(r.Context(), eventID); err == nil &&
+		(strings.HasPrefix(ev.EventType, "withdrawal.") || strings.HasPrefix(ev.EventType, "sweep.")) {
+		out, err := s.withdrawals.RetryEvent(r.Context(), eventID)
+		if err != nil {
+			s.webhookActionError(w, r, err)
+			return
+		}
+		s.auditStaff(r, "admin.webhooks.retry", eventID)
+		writeJSON(w, http.StatusOK, map[string]any{"event": map[string]any{
+			"event_id": out.EventID, "event_type": out.EventType,
+			"status": out.Status, "detail": out.Detail}})
+		return
+	}
+	out, err := s.deposits.RetryEvent(r.Context(), eventID)
+	if err != nil {
+		// Memory mode: a withdrawal event lives only in the withdrawals
+		// store, which the type check above already covered; a plain
+		// not-found here is a real 404.
+		s.webhookActionError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.webhooks.retry", eventID)
+	writeJSON(w, http.StatusOK, map[string]any{"event": out})
+}
+
+func (s *Server) webhookActionError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, deposits.ErrNotFound), errors.Is(err, withdrawals.ErrNotFound),
+		errors.Is(err, ledger.ErrNotFound):
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "event not found")
+	case errors.Is(err, deposits.ErrState), errors.Is(err, withdrawals.ErrState),
+		errors.Is(err, ledger.ErrAdjustmentState):
+		writeError(w, idFrom(r), http.StatusConflict, "state_conflict",
+			"event state does not allow this action (processed/ignored never reprocessed; quarantine already released)")
+	case errors.Is(err, ledger.ErrValidation):
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", err.Error())
+	default:
+		s.log.Error("webhook action", "request_id", idFrom(r), "error", err.Error())
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+	}
+}
+
+type quarantineReleaseBody struct {
+	Provider string `json:"provider"`
+	EventID  string `json:"event_id"`
+	BodyHash string `json:"body_hash"`
+	Reason   string `json:"reason"`
+}
+
+// handleQuarantineRelease discards one quarantined altered duplicate
+// with an operator reason. The altered body is never processed and the
+// original accepted event is untouched (canonical polling is recovery).
+func (s *Server) handleQuarantineRelease(w http.ResponseWriter, r *http.Request) {
+	var body quarantineReleaseBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	rec, err := s.ledger.ReleaseQuarantine(r.Context(), body.Provider, body.EventID,
+		body.BodyHash, authFrom(r).Account.UID, strings.TrimSpace(body.Reason))
+	if err != nil {
+		s.webhookActionError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.webhooks.quarantine_release", body.Provider+"/"+body.EventID)
+	writeJSON(w, http.StatusOK, map[string]any{"inbox": rec,
+		"note": "altered duplicate discarded, never processed; original accepted event untouched"})
 }
 
 func (s *Server) handleAdminCustodyHealth(w http.ResponseWriter, r *http.Request) {

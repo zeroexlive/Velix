@@ -261,6 +261,30 @@ func (s *Service) ProcessPendingEvents(ctx context.Context, limit int) (int, err
 	return done, nil
 }
 
+// RetryEvent reprocesses one failed/pending custody event now via the
+// same canonical re-fetch path (exactly-once credit keys unchanged).
+// Processed/ignored events are refused: never reprocessed.
+func (s *Service) RetryEvent(ctx context.Context, eventID string) (CustodyEvent, error) {
+	e, err := s.Store.CustodyEventByID(ctx, eventID)
+	if err != nil {
+		return CustodyEvent{}, err
+	}
+	if e.Status != "failed" && e.Status != "pending" {
+		return CustodyEvent{}, ErrState
+	}
+	status, detail := "processed", ""
+	if e.EventType != "deposit.credited" {
+		status, detail = "ignored", "event type not handled by deposits (withdrawal/sweep routed separately)"
+	} else if err := s.processDepositEvent(ctx, e); err != nil {
+		status, detail = "failed", err.Error()
+	}
+	if err := s.Store.UpdateCustodyEvent(ctx, e.EventID, status, detail); err != nil {
+		return CustodyEvent{}, err
+	}
+	e.Status, e.Detail, e.Body = status, detail, nil
+	return e, nil
+}
+
 func (s *Service) processDepositEvent(ctx context.Context, e CustodyEvent) error {
 	var env webhookEnvelope
 	if err := json.Unmarshal(e.Body, &env); err != nil {

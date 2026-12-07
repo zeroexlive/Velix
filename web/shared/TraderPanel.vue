@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import { formatAssetAtomic } from './format'
 import NavIcon from './NavIcon.vue'
 import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
@@ -479,7 +480,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <tbody>
               <tr v-for="e in statement" :key="e.journal_id + e.asset_id + e.delta_atomic">
                 <td>{{ e.created_at.slice(0, 10) }}</td><td>{{ e.operation }}</td>
-                <td><b>{{ e.asset_id }}</b></td><td>{{ e.delta_atomic }}</td>
+                <td><b>{{ e.asset_id }}</b></td><td>{{ formatAssetAtomic(e.delta_atomic, e.asset_id) }}</td>
               </tr>
               <tr v-if="statement.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
             </tbody>
@@ -533,7 +534,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <tbody>
               <tr v-for="d in deposits" :key="d.id">
                 <td><b>{{ d.asset_id }}</b></td><td>{{ d.network }}</td>
-                <td>{{ d.canonical_amount_atomic }}</td>
+                <td>{{ formatAssetAtomic(d.canonical_amount_atomic, d.asset_id) }}</td>
                 <td><span class="vx-status warn">{{ d.status }}</span></td>
                 <td>{{ d.created_at.slice(0, 10) }}</td>
                 <td><button type="button" class="vx-pillbtn" @click="selectedDeposit = d">{{ props.t.viewDetail }}</button></td>
@@ -548,7 +549,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <div class="vx-kv">
               <div><small>ID</small><b class="font-mono">{{ selectedDeposit.id }}</b></div>
               <div><small>{{ props.t.asset }}</small><b>{{ selectedDeposit.asset_id }} · {{ selectedDeposit.network }}</b></div>
-              <div><small>{{ props.t.amount }}</small><b>{{ selectedDeposit.canonical_amount_atomic }}</b></div>
+              <div><small>{{ props.t.amount }}</small><b>{{ formatAssetAtomic(selectedDeposit.canonical_amount_atomic, selectedDeposit.asset_id) }}</b></div>
               <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ selectedDeposit.status }}</span></b></div>
               <div><small>{{ props.t.created }}</small><b>{{ selectedDeposit.created_at.slice(0, 16).replace('T', ' ') }}</b></div>
             </div>

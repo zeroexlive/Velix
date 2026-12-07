@@ -95,4 +95,18 @@ export class VelixClient {
   verifyReferral(uid: string): Promise<Record<string, unknown>> {
     return this.request("GET", `/api/v1/referral/verify?uid=${encodeURIComponent(uid)}`);
   }
+  // Staff admin surface (staff session + CSRF + step-up, not API key).
+  listAdjustments(status = ""): Promise<Record<string, unknown>> {
+    return this.request("GET", `/staff/v1/admin/finance/adjustments${status ? `?status=${status}` : ""}`);
+  }
+  listGateEvidence(gateId = "", status = ""): Promise<Record<string, unknown>> {
+    return this.request("GET", `/staff/v1/admin/launch-gates/evidence?gate_id=${gateId}&status=${status}`);
+  }
+  retryWebhookEvent(eventId: string): Promise<Record<string, unknown>> {
+    return this.request("POST", `/staff/v1/admin/webhooks/${encodeURIComponent(eventId)}/retry`, {});
+  }
+  releaseQuarantine(provider: string, eventId: string, bodyHash: string, reason: string): Promise<Record<string, unknown>> {
+    return this.request("POST", "/staff/v1/admin/webhooks/quarantine/release",
+      { provider, event_id: eventId, body_hash: bodyHash, reason });
+  }
 }

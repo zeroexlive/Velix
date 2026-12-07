@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
+import { formatAssetAtomic, formatAtomic } from './format'
 import walletArt from './assets/wallet.webp'
 import identityArt from './assets/identity.webp'
 
@@ -64,6 +65,20 @@ const closureConfirm = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const webhookQuery = ref('')
 const webhookStatus = ref('')
+const feePolicies = ref<Record<string, unknown>[]>([])
+const inboxRows = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.inbox) ? (data.value.inbox as Record<string, unknown>[]) : [])
+const quarantineRows = computed(() => inboxRows.value.filter((r) => r.status === 'quarantined'))
+function fmtMedianSeconds(v: unknown): string {
+  if (v == null) return '—'
+  const secs = Number(v)
+  return secs >= 3600 ? `${(secs / 3600).toFixed(1)}h` : secs >= 60 ? `${(secs / 60).toFixed(1)}m` : `${secs}s`
+}
+function journalTotals(row: Record<string, unknown>, side: 'debit_atomic' | 'credit_atomic'): string {
+  const totals = Array.isArray(row.totals) ? (row.totals as Record<string, unknown>[]) : []
+  if (!totals.length) return '—'
+  return totals.map((t) => `${formatAtomic(t[side], Number(t.decimals ?? 0))} ${t.asset_id}`).join(' · ')
+}
 
 function fail(e: unknown) {
   error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
@@ -103,6 +118,13 @@ async function load() {
   }
   try {
     data.value = await api<Record<string, unknown>>(path)
+    if (tab.value === 'fees' && props.workspace === 'admin') {
+      try {
+        const f = await api<{ fee_policies: Record<string, unknown>[] }>(
+          '/staff/v1/admin/finance/fee-policies')
+        feePolicies.value = f.fee_policies ?? []
+      } catch { feePolicies.value = [] }
+    }
   } catch (e) {
     data.value = null
     fail(e)
@@ -240,6 +262,24 @@ async function uploadAttachment() {
   }
 }
 
+const retryWebhook = (row: Record<string, unknown>) =>
+  act(async () => {
+    if (!window.confirm(`${props.t.retry} ${row.event_id}?`)) return
+    detail.value = await api<Record<string, unknown>>(
+      `/staff/v1/admin/webhooks/${encodeURIComponent(String(row.event_id))}/retry`,
+      { method: 'POST', body: JSON.stringify({}) })
+  })
+const releaseQuarantine = (row: Record<string, unknown>) =>
+  act(async () => {
+    const reason = window.prompt(props.t.quarantineRelease)
+    if (!reason) return
+    detail.value = await api<Record<string, unknown>>(
+      '/staff/v1/admin/webhooks/quarantine/release',
+      { method: 'POST', body: JSON.stringify({
+        provider: row.provider, event_id: row.event_id,
+        body_hash: row.body_hash, reason }) })
+  })
+
 onMounted(load)
 </script>
 
@@ -279,24 +319,27 @@ onMounted(load)
         </tbody>
       </table>
       <table v-else-if="tab === 'journals'">
-        <thead><tr><th>ID</th><th>{{ props.t.operation }}</th><th>{{ props.t.actor }}</th><th>{{ props.t.created }}</th></tr></thead>
+        <thead><tr><th>ID</th><th>{{ props.t.operation }}</th><th>{{ props.t.debit }}</th><th>{{ props.t.credit }}</th><th>{{ props.t.actor }}</th><th>{{ props.t.created }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
             <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td><td>{{ row.operation ?? '—' }}</td>
+            <td>{{ journalTotals(row, 'debit_atomic') }}</td><td>{{ journalTotals(row, 'credit_atomic') }}</td>
             <td class="font-mono">{{ row.actor_id ?? '—' }}</td><td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
           </tr>
-          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          <tr v-if="rows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
       <table v-else-if="tab === 'sla'">
-        <thead><tr><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th><th>{{ props.t.overdue }}</th></tr></thead>
+        <thead><tr><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th><th>{{ props.t.overdue }}</th><th>{{ props.t.medianFirstResponse }}</th><th>{{ props.t.medianResolution }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
             <td>{{ (row.data as Record<string, string> | undefined)?.priority ?? '—' }}</td>
             <td><span class="vx-status ok">{{ row.status ?? '—' }}</span></td>
             <td>{{ breaches.filter((b) => b.priority === (row.data as Record<string, string> | undefined)?.priority).length }}</td>
+            <td>{{ fmtMedianSeconds(((data?.medians_by_priority as Record<string, Record<string, unknown>> | undefined)?.[(row.data as Record<string, string> | undefined)?.priority ?? ''])?.median_first_response_seconds) }}</td>
+            <td>{{ fmtMedianSeconds(((data?.medians_by_priority as Record<string, Record<string, unknown>> | undefined)?.[(row.data as Record<string, string> | undefined)?.priority ?? ''])?.median_resolution_seconds) }}</td>
           </tr>
-          <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          <tr v-if="rows.length === 0"><td colspan="5" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
       <table v-else-if="tab === 'blacklist'">
@@ -310,18 +353,34 @@ onMounted(load)
           <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
-      <table v-else-if="tab === 'fees'">
-        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.maker }}</th><th>{{ props.t.taker }}</th><th>{{ props.t.status }}</th></tr></thead>
-        <tbody>
-          <tr v-for="(row, i) in rows" :key="String(row.symbol ?? i)">
-            <td><b>{{ row.symbol ?? '—' }}</b></td>
-            <td>{{ row.maker_fee_bps != null ? (Number(row.maker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
-            <td>{{ row.taker_fee_bps != null ? (Number(row.taker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
-            <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
-          </tr>
-          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
-        </tbody>
-      </table>
+      <template v-else-if="tab === 'fees'">
+        <table>
+          <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.maker }}</th><th>{{ props.t.taker }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, i) in rows" :key="String(row.symbol ?? i)">
+              <td><b>{{ row.symbol ?? '—' }}</b></td>
+              <td>{{ row.maker_fee_bps != null ? (Number(row.maker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
+              <td>{{ row.taker_fee_bps != null ? (Number(row.taker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
+              <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+            </tr>
+            <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          </tbody>
+        </table>
+        <h3>{{ props.t.networkFeePolicies }}</h3>
+        <table>
+          <thead><tr><th>{{ props.t.network }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.version }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.effective }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, i) in feePolicies" :key="String(row.id ?? i)">
+              <td>{{ row.network ?? '—' }}</td><td>{{ row.asset_id ?? '—' }}</td>
+              <td>v{{ row.version ?? '—' }}</td>
+              <td>{{ formatAssetAtomic(row.flat_atomic, row.asset_id) }} + {{ row.bps }}bps ({{ formatAssetAtomic(row.min_atomic, row.asset_id) }}–{{ formatAssetAtomic(row.max_atomic, row.asset_id) }})</td>
+              <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+              <td>{{ row.status === 'approved' || row.status === 'superseded' ? String(row.decided_at ?? '—').slice(0, 16).replace('T', ' ') : '—' }}</td>
+            </tr>
+            <tr v-if="feePolicies.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody>
+        </table>
+      </template>
       <table v-else-if="tab === 'custody' || tab === 'gas'">
         <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
@@ -365,9 +424,20 @@ onMounted(load)
               <td>{{ row.event_type ?? '—' }}</td>
               <td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
               <td><span :class="row.status === 'processed' ? 'vx-status ok' : 'vx-status warn'">{{ row.status ?? '—' }}</span></td>
-              <td><button type="button" class="vx-pillbtn" @click="detail = row">{{ props.t.viewDetail }}</button></td>
+              <td><button type="button" class="vx-pillbtn" @click="detail = row">{{ props.t.viewDetail }}</button>
+                <button v-if="row.status === 'failed' || row.status === 'pending'" type="button" class="vx-pillbtn" @click="retryWebhook(row)">{{ props.t.retry }}</button></td>
             </tr>
             <tr v-if="webhookRows.length === 0"><td colspan="5" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          </tbody>
+        </table>
+        <table v-if="quarantineRows.length">
+          <thead><tr><th>{{ props.t.eventId }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, i) in quarantineRows" :key="String(row.event_id ?? i)">
+              <td class="font-mono">{{ row.provider }} · {{ row.event_id }}</td>
+              <td><span class="vx-status warn">{{ row.status }}</span></td>
+              <td><button type="button" class="vx-pillbtn" @click="releaseQuarantine(row)">{{ props.t.quarantineRelease }}</button></td>
+            </tr>
           </tbody>
         </table>
       </template>
@@ -500,7 +570,7 @@ onMounted(load)
                   <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
                   <td>{{ row.to_uid ?? row.recipient_uid ?? '—' }}</td>
                   <td>{{ row.asset_id ?? row.asset ?? '—' }}</td>
-                  <td>{{ row.amount_atomic ?? row.amount ?? '—' }}</td>
+                  <td>{{ row.amount_atomic != null ? formatAssetAtomic(row.amount_atomic, row.asset_id ?? row.asset) : row.amount ?? '—' }}</td>
                   <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
                 </tr>
                 <tr v-if="rows.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>

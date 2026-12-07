@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
+import { formatAssetAtomic } from './format'
 
 // GUI-parity tranche: every create/review/approve mutation that was
 // API-only now has a wired control here, grouped by workspace. The
@@ -10,8 +11,9 @@ import NavIcon from './NavIcon.vue'
 // contains only CS actions (no admin/financial mutations).
 const props = defineProps<{ t: Record<string, string>; workspace: 'trader' | 'admin' | 'support' }>()
 
-type FieldType = 'text' | 'number' | 'bool' | 'select' | 'textarea' | 'csv' | 'map'
-interface Field { name: string; type?: FieldType; options?: string[]; required?: boolean; param?: boolean }
+type FieldType = 'text' | 'number' | 'bool' | 'select' | 'textarea' | 'csv' | 'map' | 'picker'
+type PickerSource = 'adjustments' | 'evidence' | 'feePolicies'
+interface Field { name: string; type?: FieldType; options?: string[]; required?: boolean; param?: boolean; picker?: PickerSource }
 interface Action {
   id: string; label: string; method: string; path: string
   fields?: Field[]; stepUp?: boolean; confirm?: boolean
@@ -19,6 +21,7 @@ interface Action {
 const F = (name: string, extra: Partial<Field> = {}): Field => ({ name, ...extra })
 const P = (name: string): Field => ({ name, param: true, required: true })
 const ID = P('id')
+const PICK = (picker: PickerSource): Field => ({ name: 'id', param: true, required: true, type: 'picker', picker })
 const UID = P('uid')
 const REASON = F('reason', { required: true })
 const APPROVE = F('approve', { type: 'bool', required: true })
@@ -69,8 +72,8 @@ const admin: Action[] = [
     F('owner_uid', { required: true }), F('asset_id', { required: true }),
     F('direction', { type: 'select', options: ['credit', 'debit'], required: true }),
     F('amount_atomic', { required: true }), REASON, F('idempotency_key', { required: true })] },
-  { id: 'adjustment-approve', label: 'Approve adjustment', method: 'POST', path: '/staff/v1/admin/finance/adjustments/{id}/approve', stepUp: true, confirm: true, fields: [ID, F('idempotency_key', { required: true })] },
-  { id: 'adjustment-reject', label: 'Reject adjustment', method: 'POST', path: '/staff/v1/admin/finance/adjustments/{id}/reject', stepUp: true, confirm: true, fields: [ID] },
+  { id: 'adjustment-approve', label: 'Approve adjustment', method: 'POST', path: '/staff/v1/admin/finance/adjustments/{id}/approve', stepUp: true, confirm: true, fields: [PICK('adjustments'), F('idempotency_key', { required: true })] },
+  { id: 'adjustment-reject', label: 'Reject adjustment', method: 'POST', path: '/staff/v1/admin/finance/adjustments/{id}/reject', stepUp: true, confirm: true, fields: [PICK('adjustments')] },
   { id: 'wd-review', label: 'Review withdrawal (maker)', method: 'POST', path: '/staff/v1/admin/finance/withdrawals/{id}/review', stepUp: true, fields: [ID, F('note')] },
   { id: 'wd-approve', label: 'Approve withdrawal (checker)', method: 'POST', path: '/staff/v1/admin/finance/withdrawals/{id}/approve', stepUp: true, confirm: true, fields: [ID] },
   { id: 'wd-reject', label: 'Reject withdrawal', method: 'POST', path: '/staff/v1/admin/finance/withdrawals/{id}/reject', stepUp: true, confirm: true, fields: [ID, REASON] },
@@ -84,8 +87,8 @@ const admin: Action[] = [
   { id: 'fee-policy-propose', label: 'Propose network-fee policy', method: 'POST', path: '/staff/v1/admin/finance/fee-policies', stepUp: true, fields: [
     F('network', { required: true }), F('asset_id', { required: true }), F('flat', { required: true }),
     F('min'), F('max'), F('bps', { type: 'number' }), REASON] },
-  { id: 'fee-policy-approve', label: 'Approve network-fee policy', method: 'POST', path: '/staff/v1/admin/finance/fee-policies/{id}/approve', stepUp: true, confirm: true, fields: [ID, F('reason')] },
-  { id: 'fee-policy-reject', label: 'Reject network-fee policy', method: 'POST', path: '/staff/v1/admin/finance/fee-policies/{id}/reject', stepUp: true, confirm: true, fields: [ID, F('reason')] },
+  { id: 'fee-policy-approve', label: 'Approve network-fee policy', method: 'POST', path: '/staff/v1/admin/finance/fee-policies/{id}/approve', stepUp: true, confirm: true, fields: [PICK('feePolicies'), F('reason')] },
+  { id: 'fee-policy-reject', label: 'Reject network-fee policy', method: 'POST', path: '/staff/v1/admin/finance/fee-policies/{id}/reject', stepUp: true, confirm: true, fields: [PICK('feePolicies'), F('reason')] },
   { id: 'user-freeze', label: 'Freeze customer', method: 'POST', path: '/staff/v1/admin/users/{uid}/freeze', stepUp: true, confirm: true, fields: [UID, REASON] },
   { id: 'user-unfreeze', label: 'Unfreeze customer', method: 'POST', path: '/staff/v1/admin/users/{uid}/unfreeze', stepUp: true, fields: [UID, F('reason')] },
   { id: 'user-sessions-revoke', label: 'Revoke customer sessions', method: 'POST', path: '/staff/v1/admin/users/{uid}/sessions/revoke', stepUp: true, confirm: true, fields: [UID] },
@@ -117,7 +120,7 @@ const admin: Action[] = [
     F('title', { required: true }), F('reference', { required: true }),
     F('approver_name', { required: true }), F('approver_org', { required: true }),
     F('evidence_date', { required: true })] },
-  { id: 'evidence-review', label: 'Review launch-gate evidence', method: 'POST', path: '/staff/v1/admin/launch-gates/evidence/{id}/review', stepUp: true, fields: [ID, APPROVE, F('note')] },
+  { id: 'evidence-review', label: 'Review launch-gate evidence', method: 'POST', path: '/staff/v1/admin/launch-gates/evidence/{id}/review', stepUp: true, fields: [PICK('evidence'), APPROVE, F('note')] },
   { id: 'kb-status-admin', label: 'Knowledge article status', method: 'POST', path: '/staff/v1/admin/content/knowledge/{id}/status', stepUp: true, fields: [
     ID, F('status', { type: 'select', options: ['draft', 'published', 'archived'], required: true })] },
   { id: 'incident-status', label: 'Incident status', method: 'POST', path: '/staff/v1/admin/incidents/{id}/status', stepUp: true, fields: [
@@ -134,6 +137,9 @@ const admin: Action[] = [
     F('title', { required: true }), F('body', { type: 'textarea' }), F('locale'), F('data', { type: 'map' })] },
   { id: 'content-record-review', label: 'Review CMS record', method: 'POST', path: '/staff/v1/admin/content/records/{kind}/{id}/review', stepUp: true, fields: [
     F('kind', { param: true, required: true, type: 'select', options: ['event', 'job', 'verified_channel', 'download_release'] }), ID, APPROVE] },
+  { id: 'webhook-retry', label: 'Retry failed webhook event', method: 'POST', path: '/staff/v1/admin/webhooks/{event_id}/retry', stepUp: true, confirm: true, fields: [P('event_id')] },
+  { id: 'quarantine-release', label: 'Release quarantine (discard altered duplicate)', method: 'POST', path: '/staff/v1/admin/webhooks/quarantine/release', stepUp: true, confirm: true, fields: [
+    F('provider', { required: true }), F('event_id', { required: true }), F('body_hash', { required: true }), REASON] },
 ]
 
 const support: Action[] = [
@@ -166,6 +172,43 @@ const stepMfa = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref('')
+
+// Pickers replace ID typing for adjustment/evidence/fee-policy review:
+// options come from the real list endpoints (proposed/pending only).
+const pickerOptions = ref<Record<PickerSource, { value: string; label: string }[]>>({
+  adjustments: [], evidence: [], feePolicies: [],
+})
+async function loadPickers() {
+  if (props.workspace !== 'admin') return
+  try {
+    const a = await api<{ adjustments: Record<string, unknown>[] }>(
+      '/staff/v1/admin/finance/adjustments?status=proposed')
+    pickerOptions.value.adjustments = (a.adjustments ?? []).map((r) => ({
+      value: String(r.id),
+      label: `${String(r.id).slice(0, 12)} · ${r.direction} ${formatAssetAtomic(r.amount_atomic, r.asset_id)} ${r.asset_id} · ${r.reason ?? ''}`,
+    }))
+  } catch { pickerOptions.value.adjustments = [] }
+  try {
+    const e = await api<{ evidence: Record<string, unknown>[] }>(
+      '/staff/v1/admin/launch-gates/evidence?status=pending')
+    pickerOptions.value.evidence = (e.evidence ?? []).map((r) => ({
+      value: String(r.id),
+      label: `${String(r.id).slice(0, 12)} · ${r.gate_id} · ${r.kind} · ${r.title ?? ''}`,
+    }))
+  } catch { pickerOptions.value.evidence = [] }
+  try {
+    const f = await api<{ fee_policies: Record<string, unknown>[] }>(
+      '/staff/v1/admin/finance/fee-policies')
+    pickerOptions.value.feePolicies = (f.fee_policies ?? [])
+      .filter((r) => r.status === 'proposed')
+      .map((r) => ({
+        value: String(r.id),
+        label: `${String(r.id).slice(0, 12)} · ${r.network}:${r.asset_id} v${r.version} · flat ${formatAssetAtomic(r.flat_atomic, r.asset_id)} + ${r.bps}bps`,
+      }))
+  } catch { pickerOptions.value.feePolicies = [] }
+}
+onMounted(loadPickers)
+watch(selectedId, loadPickers)
 
 function human(name: string) {
   return name.replace(/_/g, ' ')
@@ -265,7 +308,14 @@ async function submit() {
         </label>
         <template v-else>
           <label :for="`vx-action-${f.name}`">{{ human(f.name) }}{{ f.required ? ' *' : '' }}{{ f.type === 'csv' ? ' (comma-separated)' : f.type === 'map' ? ' (key=value per line)' : '' }}</label>
-          <select v-if="f.type === 'select'" :id="`vx-action-${f.name}`"
+          <select v-if="f.type === 'picker'" :id="`vx-action-${f.name}`"
+            class="rounded-[11px] border border-line bg-surface px-3 py-2" required
+            :value="String(fieldValue(f))"
+            @change="values[f.name] = ($event.target as HTMLSelectElement).value">
+            <option value="" disabled>{{ pickerOptions[f.picker!].length ? props.t.selectRecord : props.t.noPendingRecords }}</option>
+            <option v-for="o in pickerOptions[f.picker!]" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+          <select v-else-if="f.type === 'select'" :id="`vx-action-${f.name}`"
             class="rounded-[11px] border border-line bg-surface px-3 py-2"
             :value="String(fieldValue(f))"
             @change="values[f.name] = ($event.target as HTMLSelectElement).value">

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import { formatAssetAtomic } from './format'
 import NavIcon from './NavIcon.vue'
 
 // Phase 7 admin console: operations overview, users, markets, audit and
@@ -44,6 +45,7 @@ const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id
 const roles = ref<{ role: string; realm: string; permissions: string[] }[]>([])
 const mmProgrammes = ref<Record<string, unknown>[]>([])
 const userDetail = ref<Record<string, unknown> | null>(null)
+const adjustments = ref<Record<string, unknown>[]>([])
 async function openUser(uid: string) {
   try { userDetail.value = await api(`/staff/v1/admin/users/${uid}`) } catch (e) { fail(e) }
 }
@@ -161,6 +163,11 @@ async function load() {
       const mm = await api<{ programmes: Record<string, unknown>[] }>('/staff/v1/admin/market-maker/programmes')
       mmProgrammes.value = mm.programmes ?? []
     } catch { mmProgrammes.value = [] }
+    try {
+      const adj = await api<{ adjustments: Record<string, unknown>[] }>(
+        '/staff/v1/admin/finance/adjustments')
+      adjustments.value = adj.adjustments ?? []
+    } catch { adjustments.value = [] }
     for (const [tabId, path, key] of [
       ['orders', '/staff/v1/admin/orders', 'orders'],
       ['trades', '/staff/v1/admin/trades', 'trades'],
@@ -398,7 +405,7 @@ onMounted(load)
             <tr v-for="(r, i) in (surveillance[tab] ?? [])" :key="String(r.id ?? i)">
               <td class="font-mono">{{ String(r.id ?? r.asset_id ?? '—').slice(0, 12) }}</td>
               <td>{{ r.symbol ?? r.asset_id ?? r.network ?? '—' }}</td>
-              <td class="font-mono">{{ r.amount_atomic ?? r.quantity_atomic ?? r.price_atomic ?? '—' }}</td>
+              <td>{{ r.amount_atomic != null ? formatAssetAtomic(r.amount_atomic, r.asset_id) : r.quantity_atomic ?? r.price_atomic ?? '—' }}</td>
               <td><span :class="pill(String(r.status ?? r.deposit_status ?? 'disabled'))">{{ r.status ?? r.deposit_status ?? '—' }}</span></td>
             </tr>
             <tr v-if="(surveillance[tab] ?? []).length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
@@ -413,9 +420,18 @@ onMounted(load)
     <div v-else-if="tab === 'adjustments'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.adjustmentRequests }}</h3>
-        <table><thead><tr><th>ID</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
-        <tbody><tr><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr></tbody></table>
-        <p class="vx-rowcount"><span>0</span><span>1 / 1</span></p>
+        <table><thead><tr><th>ID</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.created }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(r, i) in adjustments" :key="String(r.id ?? i)">
+            <td class="font-mono">{{ String(r.id ?? '—').slice(0, 12) }}</td>
+            <td>{{ r.asset_id ?? '—' }}</td>
+            <td>{{ r.direction }} {{ formatAssetAtomic(r.amount_atomic, r.asset_id) }}</td>
+            <td><span class="vx-status warn">{{ r.status ?? '—' }}</span></td>
+            <td>{{ String(r.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+          </tr>
+          <tr v-if="adjustments.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody></table>
+        <p class="vx-rowcount"><span>{{ adjustments.length }}</span><span>1 / 1</span></p>
       </div>
       <div class="vx-split2">
         <div class="vx-formcard"><h3>{{ props.t.approvalDetail }}</h3>

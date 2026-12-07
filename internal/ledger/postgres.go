@@ -181,10 +181,16 @@ func (s *PostgresStore) ListInbox(ctx context.Context, limit int) ([]InboxRecord
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT provider, event_id, body_hash, status, created_at FROM (
-		SELECT provider, event_id, body_hash, status, created_at FROM inbox_events
+	rows, err := s.Pool.Query(ctx, `SELECT provider, event_id, body_hash, status, created_at,
+		released_by, release_reason, released_at FROM (
+		SELECT provider, event_id, body_hash, status, created_at,
+			'' AS released_by, '' AS release_reason, NULL::timestamptz AS released_at
+			FROM inbox_events
 		UNION ALL
-		SELECT provider, event_id, body_hash, 'quarantined', created_at FROM inbox_quarantine
+		SELECT provider, event_id, body_hash,
+			CASE WHEN released_at IS NULL THEN 'quarantined' ELSE 'quarantine_released' END,
+			created_at, COALESCE(released_by,''), COALESCE(release_reason,''), released_at
+			FROM inbox_quarantine
 	) inbox ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -193,12 +199,60 @@ func (s *PostgresStore) ListInbox(ctx context.Context, limit int) ([]InboxRecord
 	out := []InboxRecord{}
 	for rows.Next() {
 		var rec InboxRecord
-		if err := rows.Scan(&rec.Provider, &rec.EventID, &rec.BodyHash, &rec.Status, &rec.CreatedAt); err != nil {
+		if err := rows.Scan(&rec.Provider, &rec.EventID, &rec.BodyHash, &rec.Status, &rec.CreatedAt,
+			&rec.ReleasedBy, &rec.ReleaseReason, &rec.ReleasedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+func (s *PostgresStore) ListAdjustments(ctx context.Context, status string, limit int) ([]Adjustment, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+adjCols+` FROM adjustments
+		WHERE ($1='' OR status=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, status, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Adjustment{}
+	for rows.Next() {
+		a, err := scanAdjustment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ReleaseQuarantine(ctx context.Context, provider, eventID, bodyHash, actor, reason string, now time.Time) (InboxRecord, error) {
+	var rec InboxRecord
+	err := s.Pool.QueryRow(ctx, `UPDATE inbox_quarantine
+		SET released_by=$4, release_reason=$5, released_at=$6
+		WHERE id = (SELECT id FROM inbox_quarantine
+			WHERE provider=$1 AND event_id=$2 AND body_hash=$3 AND released_at IS NULL
+			ORDER BY id LIMIT 1)
+		RETURNING provider, event_id, body_hash, 'quarantine_released', created_at,
+			released_by, release_reason, released_at`,
+		provider, eventID, bodyHash, actor, reason, now).
+		Scan(&rec.Provider, &rec.EventID, &rec.BodyHash, &rec.Status, &rec.CreatedAt,
+			&rec.ReleasedBy, &rec.ReleaseReason, &rec.ReleasedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Distinguish already-released from never-quarantined.
+		var released bool
+		qerr := s.Pool.QueryRow(ctx, `SELECT released_at IS NOT NULL FROM inbox_quarantine
+			WHERE provider=$1 AND event_id=$2 AND body_hash=$3 ORDER BY id LIMIT 1`,
+			provider, eventID, bodyHash).Scan(&released)
+		if qerr == nil && released {
+			return InboxRecord{}, ErrAdjustmentState
+		}
+		return InboxRecord{}, ErrNotFound
+	}
+	return rec, err
 }
 
 func (s *PostgresStore) OutboxPending(ctx context.Context, limit int) ([]OutboxEvent, error) {

@@ -777,6 +777,31 @@ func (s *Service) ListAllJournals(ctx context.Context, operation string, limit i
 	return out, err
 }
 
+// ListAdjustments is the finance adjustment browser (handler gates
+// finance.read; CS never reaches it). Status filter is validated.
+func (s *Service) ListAdjustments(ctx context.Context, status string, limit int) ([]Adjustment, error) {
+	switch status {
+	case "", "proposed", "approved", "rejected":
+	default:
+		return nil, ErrValidation
+	}
+	out, err := s.Store.ListAdjustments(ctx, status, limit)
+	if out == nil {
+		out = []Adjustment{}
+	}
+	return out, err
+}
+
+// ReleaseQuarantine discards one quarantined altered duplicate with an
+// operator reason. The altered body is never processed; the original
+// accepted event and its exactly-once processing are untouched.
+func (s *Service) ReleaseQuarantine(ctx context.Context, provider, eventID, bodyHash, actor, reason string) (InboxRecord, error) {
+	if provider == "" || eventID == "" || bodyHash == "" || actor == "" || len(reason) < 3 {
+		return InboxRecord{}, ErrValidation
+	}
+	return s.Store.ReleaseQuarantine(ctx, provider, eventID, bodyHash, actor, reason, s.Now().UTC())
+}
+
 func (s *Service) ListInbox(ctx context.Context, limit int) ([]InboxRecord, error) {
 	out, err := s.Store.ListInbox(ctx, limit)
 	if out == nil {

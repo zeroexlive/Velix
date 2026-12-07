@@ -270,3 +270,41 @@ func TestReversalWithDeficitAndFreeze(t *testing.T) {
 func worker() identity.Principal {
 	return identity.Principal{ID: "test-worker", Realm: identity.RealmService}
 }
+
+func TestRetryFailedEventExactlyOnce(t *testing.T) {
+	f := newFixture(t)
+	f.provision(t)
+	ctx := context.Background()
+	// Event arrives before canonical deposit exists upstream: fails.
+	h, b := f.double.Webhook("evt-retry", "deposit.credited", map[string]any{
+		"deposit_id": "dep-retry", "wallet_id": f.addr.WalletID,
+	})
+	if _, err := f.svc.ReceiveWebhook(ctx, "evt-retry", "deposit.credited",
+		h.Get("WaaS-Signature"), b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ProcessPendingEvents(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if f.balance(t) != "0" {
+		t.Fatalf("failed event must not credit: %s", f.balance(t))
+	}
+	// Canonical deposit appears; operator retry credits exactly once.
+	f.double.AddDeposit(f.upstreamDeposit("dep-retry", "credited", "500"))
+	ev, err := f.svc.RetryEvent(ctx, "evt-retry")
+	if err != nil || ev.Status != "processed" || ev.Body != nil {
+		t.Fatalf("retry %+v %v", ev, err)
+	}
+	if f.balance(t) != "500" {
+		t.Fatalf("balance after retry %s", f.balance(t))
+	}
+	if _, err := f.svc.RetryEvent(ctx, "evt-retry"); !errors.Is(err, deposits.ErrState) {
+		t.Fatalf("processed retry must conflict: %v", err)
+	}
+	if _, err := f.svc.RetryEvent(ctx, "evt-missing"); !errors.Is(err, deposits.ErrNotFound) {
+		t.Fatalf("missing retry: %v", err)
+	}
+	if f.balance(t) != "500" {
+		t.Fatalf("double credit via retry: %s", f.balance(t))
+	}
+}

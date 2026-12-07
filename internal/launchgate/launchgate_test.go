@@ -114,3 +114,32 @@ func TestSubmitValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestListEvidencePicker(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(NewMemoryStore())
+	e1, err := svc.Submit(ctx, "maker", validEvidence("penetration_test", KindSynthetic))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Submit(ctx, "maker", validEvidence("penetration_test", KindExternal)); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := svc.ListEvidence(ctx, "", StatusPending)
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending %+v %v", pending, err)
+	}
+	if _, err := svc.Review(ctx, "checker", e1.ID, true, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = svc.ListEvidence(ctx, "penetration_test", StatusPending)
+	if err != nil || len(pending) != 1 || pending[0].ID == e1.ID {
+		t.Fatalf("pending after review %+v %v", pending, err)
+	}
+	if _, err := svc.ListEvidence(ctx, "nope", ""); !errors.Is(err, ErrValidation) {
+		t.Fatalf("bad gate %v", err)
+	}
+	if _, err := svc.ListEvidence(ctx, "", "bogus"); !errors.Is(err, ErrValidation) {
+		t.Fatalf("bad status %v", err)
+	}
+}

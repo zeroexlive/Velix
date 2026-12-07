@@ -62,6 +62,7 @@ const (
 	PermVerificationReview     Permission = "admin.verification.review"
 	PermMonitoringRead         Permission = "admin.monitoring.read"
 	PermWebhooksRead           Permission = "admin.webhooks.read"
+	PermWebhooksManage         Permission = "admin.webhooks.manage" // retry failed custody events / release quarantine (discard only); CS never
 	PermCustodyRead            Permission = "admin.custody.read"
 	PermGrowthRead             Permission = "admin.growth.read"
 	PermGrowthPolicyPropose    Permission = "admin.growth.policy.propose"
@@ -121,9 +122,9 @@ var roles = map[string]roleDef{
 		PermAdminUserRead, PermSupportCaseRead, PermPolicyPropose, PermUserRestrictPropose, PermContentManage,
 		PermStrategyManage, PermLaunchGateRead, PermLaunchGatePropose, PermIncidentManage, PermEmailRead, PermBlacklistPropose, PermVerificationRead, PermVerificationReview, PermMonitoringRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyPropose, PermGrowthAffiliateReview),
 	RoleFinanceOperator: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyPropose),
+		PermAdminUserRead, PermFinanceRead, PermJournalPropose, PermPolicyPropose, PermPayoutReview, PermTreasuryRead, PermWebhooksRead, PermWebhooksManage, PermCustodyRead, PermGrowthRead, PermGrowthPolicyPropose),
 	RoleFinanceApprover: def(identity.RealmStaff,
-		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermTreasuryRead, PermAuditRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyApprove),
+		PermAdminUserRead, PermFinanceRead, PermJournalApprove, PermPayoutApprove, PermTreasuryRead, PermAuditRead, PermWebhooksRead, PermWebhooksManage, PermCustodyRead, PermGrowthRead, PermGrowthPolicyApprove),
 	RoleSecurityAdmin: def(identity.RealmStaff,
 		PermAdminUserRead, PermPolicyApprove, PermUserRestrictApprove,
 		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead,

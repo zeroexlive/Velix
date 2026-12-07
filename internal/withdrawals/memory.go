@@ -413,3 +413,13 @@ func (s *MemoryStore) UpdateCustodyEvent(_ context.Context, eventID, status, det
 	s.events[eventID] = e
 	return nil
 }
+
+func (s *MemoryStore) CustodyEventByID(_ context.Context, eventID string) (CustodyEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.events[eventID]
+	if !ok {
+		return CustodyEvent{}, ErrNotFound
+	}
+	return e, nil
+}

@@ -48,22 +48,30 @@ locale update. The CS panel contains no admin/financial actions.
 
 - Custodium webhook intake (`POST /api/v1/webhooks/custodium`):
   machine-to-machine HMAC protocol endpoint, intentionally non-GUI.
-- Webhook retry/quarantine actions: no such API endpoint exists
-  (inbox is read-only; altered duplicates are quarantined by the
-  receiver). Needs a backend endpoint before a GUI control can exist.
-- Adjustment/evidence pickers: there is no list endpoint for
-  adjustments, and gate evidence IDs come from the launch-gates
-  payload; approve/review controls take the ID from the propose/
-  submit result or the gates tab. A list endpoint would improve this.
+- Webhook retry/quarantine actions: CLOSED in backend-gaps tranche —
+  `POST /staff/v1/admin/webhooks/{event_id}/retry` (failed/pending
+  only, canonical re-fetch, exactly-once; processed/ignored conflict)
+  and `POST /staff/v1/admin/webhooks/quarantine/release` (discard
+  altered duplicate with reason, never processed), both
+  `admin.webhooks.manage` + step-up, CS denied, GUI buttons in the
+  webhooks tab + ActionPanel.
+- Adjustment/evidence pickers: CLOSED in backend-gaps tranche —
+  `GET /staff/v1/admin/finance/adjustments?status=` and
+  `GET /staff/v1/admin/launch-gates/evidence?gate_id=&status=` feed
+  picker selects (proposed/pending only) replacing ID typing for
+  adjustment approve/reject, evidence review and fee-policy
+  approve/reject; admin adjustments tab lists real records.
 - Licensed display font: no font file or `@font-face` exists in the
   pack or repo (checked), so nothing freely licensed could be
   bundled; the pack Inter/system stack remains. Deviation stands.
 - Populated authenticated panels remain API-tested rather than
-  screenshot-verified (screenshot sessions are unauthenticated);
-  missing data columns (journals debit/credit, SLA median, gas
-  balances, fee version dates, deposit confirmations, session
-  device/location, monitoring charts) have no backend source and
-  were not faked.
+  screenshot-verified (screenshot sessions are unauthenticated).
+  Backend-gaps tranche closed journals debit/credit totals, SLA
+  median first-response/resolution (null without data), fee-policy
+  version/effective table, and exact atomic human formatting in
+  tables. Still no backend source (not faked): gas balances (no
+  Custodium contract field; unknown), deposit confirmations detail,
+  session device/location, monitoring charts.
 
 ## Home sequence
 

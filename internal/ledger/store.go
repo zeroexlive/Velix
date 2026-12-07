@@ -47,6 +47,13 @@ type Store interface {
 	ListJournals(ctx context.Context, ownerUID string, limit int) ([]Journal, error)
 	ListAllJournals(ctx context.Context, operation string, limit int) ([]Journal, error)
 	ListInbox(ctx context.Context, limit int) ([]InboxRecord, error)
+	// ListAdjustments returns maker-checker adjustments newest first,
+	// optionally filtered by status (proposed|approved|rejected).
+	ListAdjustments(ctx context.Context, status string, limit int) ([]Adjustment, error)
+	// ReleaseQuarantine marks one quarantined altered duplicate as
+	// discarded by an operator (never processed). ErrNotFound if no
+	// matching quarantined row; ErrAdjustmentState if already released.
+	ReleaseQuarantine(ctx context.Context, provider, eventID, bodyHash, actor, reason string, now time.Time) (InboxRecord, error)
 	OutboxPending(ctx context.Context, limit int) ([]OutboxEvent, error)
 	MarkOutboxPublished(ctx context.Context, id string, now time.Time) error
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import { formatAssetAtomic } from './format'
 
 // Phase 5 staff finance read model: withdrawal review queue,
 // three-way reconciliation and treasury status from real APIs.
@@ -54,7 +55,7 @@ onMounted(load)
         <tbody>
           <tr v-for="w in queue" :key="w.id">
             <td class="font-mono">{{ String(w.id).slice(0, 8) }}</td><td class="font-mono">{{ w.owner_uid ?? '—' }}</td>
-            <td>{{ w.network }}</td><td>{{ w.asset_id }}</td><td class="font-mono">{{ w.amount_atomic ?? '—' }}</td>
+            <td>{{ w.network }}</td><td>{{ w.asset_id }}</td><td>{{ w.amount_atomic != null ? formatAssetAtomic(w.amount_atomic, w.asset_id) : '—' }}</td>
             <td><span class="vx-status warn">{{ w.status }}</span></td>
           </tr>
           <tr v-if="queue.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
@@ -96,7 +97,7 @@ onMounted(load)
           <tr v-for="(r, i) in sweeps" :key="String(r.id ?? i)">
             <td class="font-mono">{{ String(r.id ?? '—').slice(0, 8) }}</td>
             <td>{{ r.network ?? '—' }}</td><td>{{ r.asset_id ?? '—' }}</td>
-            <td class="font-mono">{{ r.amount_atomic ?? '—' }}</td>
+            <td>{{ r.amount_atomic != null ? formatAssetAtomic(r.amount_atomic, r.asset_id) : '—' }}</td>
             <td><span class="vx-status warn">{{ r.status ?? r.state ?? '—' }}</span></td>
           </tr>
           <tr v-if="sweeps.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>

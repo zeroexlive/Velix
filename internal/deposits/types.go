@@ -20,6 +20,7 @@ import (
 var (
 	ErrValidation  = errors.New("deposits: validation failed")
 	ErrNotFound    = errors.New("deposits: not found")
+	ErrState       = errors.New("deposits: state does not allow this operation")
 	ErrDisabled    = errors.New("deposits: network/asset not deposit-enabled by operator policy")
 	ErrUnsupported = errors.New("deposits: unsupported asset/network identity")
 	ErrForbidden   = errors.New("deposits: forbidden")

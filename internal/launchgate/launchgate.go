@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -283,4 +284,44 @@ func (s *Service) Evaluate(ctx context.Context) (Evaluation, error) {
 			"remains refused in this build pending a future code change and written sign-off."
 	}
 	return ev, nil
+}
+
+// ListEvidence returns evidence across gates (or one gate), newest
+// first, optionally filtered by status — the GUI picker source for
+// pending reviews. SatisfiesGate is computed, never stored.
+func (s *Service) ListEvidence(ctx context.Context, gateID, status string) ([]Evidence, error) {
+	switch status {
+	case "", StatusPending, StatusApproved, StatusRejected:
+	default:
+		return nil, ErrValidation
+	}
+	gates := Registry()
+	if gateID != "" {
+		g, ok := gateByID(gateID)
+		if !ok {
+			return nil, ErrValidation
+		}
+		gates = []Gate{g}
+	}
+	out := []Evidence{}
+	for _, g := range gates {
+		list, err := s.Store.ListEvidence(ctx, g.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range list {
+			if status != "" && e.Status != status {
+				continue
+			}
+			e.SatisfiesGate = satisfies(e)
+			out = append(out, e)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		if !out[i].CreatedAt.Equal(out[k].CreatedAt) {
+			return out[i].CreatedAt.After(out[k].CreatedAt)
+		}
+		return out[i].ID > out[k].ID
+	})
+	return out, nil
 }

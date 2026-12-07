@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import { formatAssetAtomic } from './format'
 import walletArt from './assets/wallet.webp'
 
 // Referral/affiliate panel: trader dashboard (code/link copy, masked
@@ -251,7 +252,7 @@ onMounted(load)
               <td><button v-if="a.status === 'pending'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/affiliate/${a.id}/review`, true)">{{ props.t.confirm }}</button></td>
             </tr>
             <tr v-for="p in payouts" :key="`pay-${String(p.id)}`">
-              <td>{{ props.t.commission }}</td><td>{{ p.asset_id }} {{ p.amount_atomic }}</td>
+              <td>{{ props.t.commission }}</td><td>{{ formatAssetAtomic(p.amount_atomic, p.asset_id) }} {{ p.asset_id }}</td>
               <td><span class="vx-status warn">{{ p.status }}</span></td>
               <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/payouts/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
             </tr>
