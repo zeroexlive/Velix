@@ -776,3 +776,133 @@ as V10–V16):
   Admin/CS tab checks are "tab present in that locale" (no URL tab
   selector exists for those panels); trader tabs and public
   sections are checked as actually selected/rendered.
+
+## V18 — Per-item detail views (2026-12-08, branch `v18-detail-views`, not pushed)
+
+Closes the V17 open item: the two per-item detail views are built in
+`web/shared/PublicPanel.vue` (hash routing + PublicPanel patterns,
+no backend change — both endpoints already existed and were tested):
+
+- `#/copy-trader/<id>` — leader detail from
+  `GET /api/v1/public/copy/leaders/{id}` (pack: Lead trader profile):
+  handle, status, followers, local fills, volume in atomic quote
+  units, performance honestly unavailable (no verified track record),
+  earnings (atomic units, no profit share), the backend risk
+  disclosure, copy-trading enabled state, and the sandbox-disabled
+  notice when strategies are off. Buttons: View risk disclosure
+  (`#/strategy-risk`) and Back to copy trading. No follow/copy
+  button: the shell has no copy-setup flow, and copy trading stays
+  disabled in sandbox — nothing is invented or activated.
+- `#/announcement-detail/<id>` — announcement detail from
+  `GET /api/v1/public/announcements/{id}` (by id or slug): title,
+  body, published date, slug, and the English-fallback notice when
+  the locale has no translation. No category is shown: the backend
+  serves no category field on announcements (neither list nor
+  detail), so none is invented.
+- Both lists link to their detail: announcement titles link to
+  `#/announcement-detail/<id>`, leader rows link to
+  `#/copy-trader/<leader_id>` (the copy list is now a dedicated
+  table: handle, followers, local fills, performance, status,
+  View detail). Unknown id → honest not-found state ("Leader not
+  found" / "Announcement not found" + back link), never home and
+  never a fake record.
+- 16 new i18n keys × 9 locales (468 keys/locale, parity asserted
+  by the matrix run; non-English values are English pending native
+  review, listed in `V18_FALLBACK_EN_KEYS` in
+  `web/shared/publicNav.ts`). No translations invented, no
+  native-speaker review claimed.
+- New `TestPublicDetailViewsV18` (`internal/platform/web/`): seeds
+  a published announcement + an approved leader over HTTP (ops
+  staff creates/publishes; customer applies, ops approves with
+  step-up; strategies enabled in the test server) and asserts
+  detail-by-id and detail-by-slug fields, fa locale fallback,
+  draft/pending items 404, unknown ids 404, unknown locale 400.
+
+Seed data for the live checks: one published announcement
+(`ann_v18_demo`, slug `v18-sandbox-maintenance`, "Sandbox
+maintenance window") and one approved leader (`lead_v18_demo`,
+handle `v18demo`, 0 followers / 0 local fills) were inserted
+directly into the local `velix_test` PostgreSQL database (no
+seed endpoint exists; the rows are ordinary store rows served by
+the real endpoints, labelled here as local test seed). The matrix
+and detail runs below used that PG-backed API with
+`VELIX_STRATEGIES=1` (sandbox-only); the default deployment still
+has strategies disabled.
+
+### Verification — V18 (PostgreSQL 16.16)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go tests, no PG | `go test -count=1 ./...` | pass, 23 packages, **147 `func Test…`** (142 PASS + 5 SKIP; new `TestPublicDetailViewsV18`) |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=<redacted> go test -count=1 ./...` | pass, **147/147**; all 5 `TestPostgres…` PASS |
+| Fresh migrate twice | fresh DB `velix_v18_fresh`, `go run ./cmd/migrate` | 21/21, then "no pending migrations" |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Frontend build | `cd web && npm run build` (vue-tsc + Vite) | pass, exit 0; 3 entries |
+| Locale matrix re-run | `~/workspace/velix-v18-scratch/locale-matrix.py` (same 131×9 script as V17, Chrome path updated) | **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 468/468; invalid-locale probes 400 `invalid_locale` |
+| Detail-route checks | `~/workspace/velix-v18-scratch/detail-matrix.py` (5 cases × 9 locales = 45 cells: known id, known slug, unknown id, per route) | **45/45, 5/5 in every locale, 0 failures**; browser renders the real record / honest not-found in each locale; API detail 200 with correct `locale_fallback_en`, unknown id 404 `not_found`, unknown locale 400 `invalid_locale` |
+| API smoke | built API (PG-backed, `VELIX_STRATEGIES=1`) + curl | `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked, `no_go`, `strategies:enabled_sandbox`, `database:ok`; coverage admin 34/1/0, trader 38/1/1, CS 16/0/0, public 35/5/0; home fa 200 (1 seeded announcement, flag true); faq ja 200 (seeded_faq 7, flag true); markets bogus tab 400; `?locale=xx` 400 `invalid_locale`; `?locale=en-US` fallback false; `?locale=zh` fallback true; live register 201 + login 200 + me 200 (`v18smoke@example.com`) |
+| OpenAPI | `python3 -c "yaml.safe_load(open('api/openapi.yaml'))"` | parses; v1.12.0-sandbox, 257 paths (unchanged — no new routes) |
+
+Environment notes (honest): this cell had no PostgreSQL
+installed at the start of V18 (the V17 cluster was gone after a
+cell rebuild). PostgreSQL 16.16 was installed from the Ubuntu
+package (`apt-get install postgresql`, cluster 16/main started
+with `pg_ctlcluster 16 main start`) and `velix_test` recreated
+per the V12 setup (role `velix`, same documented password).
+Chrome Headless Shell was already kept at
+`~/workspace/tools/chrome-headless-shell-linux64/` after V17
+(`/tmp/chs` no longer exists; the matrix script's path was
+updated to the persistent location).
+
+### Screenshots — V18
+
+Captured from the running app (Go API on 127.0.0.1:8080 PG-backed
+with the seeded announcement + leader, Vite dev on
+127.0.0.1:5173), saved outside the repo in
+`~/workspace/your_files/velix-v18-screenshots/` (all 1440×900;
+panel shots are crops from taller full-page captures, same method
+as V10–V17; crop offsets in
+`~/workspace/velix-v18-scratch/crop-v18.py`):
+
+- `velix-v18-home-en.png` — homepage, English.
+- `velix-v18-markets-en.png` — Markets: Hot/New/Gainers/Losers/
+  24h volume tabs, ETH/USDT + SOL/USDT disabled, "—" values.
+- `velix-v18-faq-en.png` — FAQ panel.
+- `velix-v18-network-en.png` — Network status panel.
+- `velix-v18-home-fa.png` — homepage in fa: full RTL mirror
+  (logo/nav/hero right-aligned, Persian copy); the seeded
+  announcement title stays English in the announcements strip
+  (English content, not a translation).
+- `velix-v18-copy-trader-detail-en.png` — the new view:
+  `#/copy-trader/lead_v18_demo` renders "Lead trader profile"
+  for `v18demo` (approved, 0 followers, 0 local fills, volume 0
+  atomic units, performance unavailable, earnings 0, full risk
+  disclosure, View risk disclosure / Back to copy trading).
+- `velix-v18-announcement-detail-en.png` — the new view:
+  `#/announcement-detail/ann_v18_demo` renders "Sandbox
+  maintenance window" (Published: 2026-12-08 ·
+  v18-sandbox-maintenance, full body, Back to announcements).
+
+### Failed / unrun (honest) — V18
+
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V17);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review of the 9 locales: not done; the 16 new
+  V18 keys are English in all locales pending review.
+- No follow/copy action in the leader detail view: the shell has
+  no copy-setup flow, and building one would be a new activation
+  flow, not a detail view. The pack's "Start copying" action
+  (open copy-setup with the leader ID, do not activate) has no
+  shell destination to open.
+- Announcement category is not shown because the backend serves
+  none; if a category is ever added to the announcement record,
+  the detail view should show it.
+- Register/staff-provision body `locale` values are still stored
+  unvalidated (V17 open item, unchanged).
+- Authenticated trader/admin/CS panels verified by API tests, not
+  screenshot (screenshot session unauthenticated, as in V6–V17).

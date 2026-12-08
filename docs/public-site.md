@@ -32,12 +32,12 @@ external-evidence-dependent.
 | recover | implemented | implemented | recovery flow |
 | reset | implemented | implemented | reset flow |
 | copy-trading | partial | implemented | `/public/copy/leaders`, disabled, fills-only |
-| copy-trader | implemented (list) | implemented | shell section renders the real leaders list (same endpoint as copy-trading); per-leader `#/copy-trader/<id>` detail still open |
+| copy-trader | implemented (list) | implemented | shell section renders the real leaders list (same endpoint as copy-trading); per-leader `#/copy-trader/<id>` detail built in V18 (GET `/api/v1/public/copy/leaders/{id}`: handle, status, followers, local fills, volume in atomic units, performance unavailable, earnings, risk disclosure; unknown id → honest not-found) |
 | dca | partial | implemented | `/public/pages/dca`, disabled-by-default |
 | strategy-risk | partial | implemented | `/public/pages/strategy-risk` |
 | help-public | implemented | implemented | published KB only |
 | help-article | implemented | implemented | KB detail, fallback marked |
-| announcement-detail | implemented (list) | implemented | shell section renders the real published list; per-announcement `#/announcement-detail/<id>` detail still open |
+| announcement-detail | implemented (list) | implemented | shell section renders the real published list; per-announcement `#/announcement-detail/<id>` detail built in V18 (GET `/api/v1/public/announcements/{id}`: title, body, published date, slug, locale fallback; unknown id → honest not-found). No category is served by the backend (no category field on announcements), so none is shown. |
 | about | partial | implemented | `/public/pages/about` |
 | trust-center | pending | implemented | gates-blocked honesty, no audit claim |
 | reserves | partial | partial | no custody reserve evidence (external gate) |

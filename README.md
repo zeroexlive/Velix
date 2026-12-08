@@ -64,7 +64,15 @@ V17 ran the full 9-locale route matrix (131 routes × 9 locales =
 routes that silently fell back to home (copy-trader,
 announcement-detail) and rejecting unknown `?locale=` values with
 400 `invalid_locale` (was 200 with a false fallback flag); 452
-i18n keys per locale, zero missing.
+i18n keys per locale, zero missing. V18 built the two per-item
+detail views the V17 matrix left open — `#/copy-trader/<id>`
+(leader profile from the existing detail endpoint: real fills,
+performance honestly unavailable, risk disclosure; unknown id →
+honest not-found) and `#/announcement-detail/<id>` (title, body,
+published date; unknown id → honest not-found) — with the full
+131×9 matrix re-run at 1,179/1,179 and the new detail routes
+checked in all 9 locales (45/45, known + unknown ids); 468 i18n
+keys per locale, zero missing.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

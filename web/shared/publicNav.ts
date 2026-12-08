@@ -156,6 +156,28 @@ export const FOOTER_GROUPS: NavGroup[] = [
   },
 ]
 
+// New i18n keys added by V18 whose non-English values are English pending
+// native review. The frontend falls back to English for them; they are
+// never presented as translated. See docs/public-site.md.
+export const V18_FALLBACK_EN_KEYS = [
+  'copyTraderDetail',
+  'leaderNotFound',
+  'announcementNotFound',
+  'notFoundHint',
+  'backToAnnouncements',
+  'backToCopyTrading',
+  'followers',
+  'localFills',
+  'performance',
+  'performanceUnavailable',
+  'riskDisclosure',
+  'viewRiskDisclosure',
+  'volumeAtomic',
+  'earningsAtomic',
+  'publishedAt',
+  'localeFallbackEn',
+]
+
 // New i18n keys added by V10 whose non-English values are English pending
 // native review. The frontend falls back to English for them; they are
 // never presented as translated. See docs/public-site-v10.md.

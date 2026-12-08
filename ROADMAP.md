@@ -24,7 +24,7 @@ order and exit criteria rather than calendar dates.
 | Markets | ETH/USDT and SOL/USDT, disabled by default |
 | Deposits, withdrawals, copy / DCA | Disabled by default |
 | CI | **Not live** — `.github/workflows/ci.yml` was refused on push twice (GitHub App 403, V11 and V14); manual install route in `docs/ci-workflow.md` |
-| PostgreSQL | Integration tests run locally on PostgreSQL 16: 5 of 5 pass, 146/146 Go tests with live PG (V17; V12 found 2 defects, both fixed in V13) — see below |
+| PostgreSQL | Integration tests run locally on PostgreSQL 16: 5 of 5 pass, 147/147 Go tests with live PG (V18; V12 found 2 defects, both fixed in V13) — see below |
 
 Markets, deposits, withdrawals, and copy / DCA stay disabled until
 the launch gates below clear. `VELIX_ENV=production` is refused in
@@ -226,7 +226,8 @@ failures were two public routes with no shell section —
 `copy-trader` and `announcement-detail` — whose hash silently
 rendered home. Both now have PublicPanel sections rendering real
 data (leaders list / published announcements list); the
-per-item `#/<slug>/<id>` detail views are still open. The matrix
+per-item `#/<slug>/<id>` detail views were still open at the time
+(closed in V18, next section). The matrix
 also caught unknown `?locale=` values being accepted with a false
 fallback flag (`?locale=xx` returned 200 with
 `locale_fallback_en:true`; `?locale=en-US` even claimed fallback
@@ -251,6 +252,29 @@ fa (RTL) and zh-CN home plus the two fixed routes. CI is still
 not live (V14 403 stands; `.github/workflows/ci.yml` not in this
 commit's scope). No custody, matching, ledger, RBAC, launch-gate,
 or production change.
+
+### V18 — Per-item detail views (this branch, not pushed)
+
+Closed the V17 open item: `#/copy-trader/<id>` and
+`#/announcement-detail/<id>` are built in PublicPanel (hash id
+parsing, existing backend detail endpoints, honest not-found for
+unknown ids). Leader detail: handle, status, followers, local
+fills, volume in atomic units, performance unavailable, earnings,
+risk disclosure, enabled state — no follow/copy button (no
+copy-setup flow exists in the shell). Announcement detail: title,
+body, published date, slug, locale-fallback notice — no category
+(backend serves none). Lists link to details. 16 new i18n keys ×
+9 locales (468/locale, English fallback, unreviewed). New
+`TestPublicDetailViewsV18`. Full verification re-run (gofmt clean,
+go vet pass, go test 147/147 with live PostgreSQL 16 — now 147
+tests — fresh migrate 21/21 twice, govulncheck clean, npm build
+pass, API smoke, OpenAPI v1.12.0-sandbox, 257 paths). Locale
+matrix re-run: **1,179/1,179, 131/131 in every locale**; detail
+routes checked in all 9 locales (known id/slug + unknown id):
+**45/45**. Screenshots re-captured, including the two new detail
+views with real seeded data. CI is still not live (V14 403 stands;
+`.github/workflows/ci.yml` not in this commit's scope). No custody,
+matching, ledger, RBAC, launch-gate, or production change.
 
 ## Remaining product gaps
 
@@ -319,11 +343,11 @@ exact commands and outcomes) — **both fixed in V13**:
 
 Frontend coverage is thinner than backend coverage: the web app
 has no frontend test files, only typecheck and build scripts.
-Backend tests total 146 Go test functions; with live PostgreSQL
-(V17) **146 pass** (V12: 143 pass, 1 failed on withdrawals).
+Backend tests total 147 Go test functions; with live PostgreSQL
+(V18) **147 pass** (V12: 143 pass, 1 failed on withdrawals).
 
 Internationalisation ships 9 locales — en, fa, zh-CN, ar, tr, ru,
-de, vi, ja — with 452 keys each. The strings are noted in the
+de, vi, ja — with 468 keys each. The strings are noted in the
 repo as unreviewed and should be reviewed before any public pilot.
 
 ## Launch gates — the critical path
