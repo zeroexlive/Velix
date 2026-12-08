@@ -443,7 +443,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "fa": {
   "language": "زبان",
@@ -889,7 +897,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "zh-CN": {
   "language": "语言",
@@ -1335,7 +1351,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "ar": {
   "language": "اللغة",
@@ -1781,7 +1805,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "tr": {
   "language": "Dil",
@@ -2227,7 +2259,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "ru": {
   "language": "Язык",
@@ -2673,7 +2713,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "de": {
   "language": "Sprache",
@@ -3119,7 +3167,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -3565,7 +3621,15 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  },
  "ja": {
   "language": "言語",
@@ -4011,6 +4075,14 @@
   "tradeMenu": "Trade",
   "strategiesMenu": "Strategies",
   "eventsMenu": "Events",
-  "moreMenu": "More"
+  "moreMenu": "More",
+  "gasThreshold": "Gas threshold",
+  "gasTopUpAmount": "Top-up amount",
+  "gasTopUp": "Top-up",
+  "requestPolicyChange": "Request policy change",
+  "gasTopUpUnavailable": "Top-up unavailable — no deployed custody",
+  "submitInformation": "Submit information",
+  "documentType": "Document type",
+  "reference": "Reference"
  }
 }

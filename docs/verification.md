@@ -442,6 +442,121 @@ editorial type-led design than to a 3D product render. The wallet
 coin was nudged up inside its frame after the first capture showed
 it half-clipped by the card's `object-fit: cover` crop.
 
+## V16 — Route-coverage gaps closed (2026-12-08, branch `v16-route-coverage`)
+
+**Audit first (against the running app and the code, not the docs).**
+The brief quoted the tranche-1 snapshot (trader 36/1/3, admin
+32/2/1), but referral/affiliate work after tranche 1 had already
+closed `referral-dashboard`, `rewards` and `admin-growth`. The true
+before-state on main `8283c45`, as served live by
+`GET /api/v1/public/coverage`, was trader 38/1/1, admin 33/2/0, CS
+16/0/0, public 35/5/0. The ROADMAP coverage table still showed the
+tranche-1 numbers — stale, fixed in this commit. The full audit
+table (per-route before → after with file/line evidence and
+blockers) is in `docs/coverage-tranche1.md` (V16 section).
+
+**Implemented.** Admin `gas` partial → implemented: dedicated
+`GET /staff/v1/admin/gas` (`admin.custody.read`; CS denied, 403 in
+test) with one row per native network (ethereum/bsc/tron/solana/
+ton) — deposit/withdrawal status from real network statuses,
+threshold + top-up amount from approved maker-checker policy
+(`gas_threshold_atomic_<network>`, `gas_topup_atomic_<network>`,
+validated in `internal/coverage/coverage.go` `ValidatePolicy`:
+native network only, non-negative atomic integer < 10^36),
+native balance `unknown`, top-up `unavailable`. Thresholds are
+operator policy only: no top-up executes and no balance is known
+without deployed Custodium custody, and a threshold is never
+treated as breached while the balance is unknown. Gas tab in
+`web/shared/CoveragePanel.vue` rewritten on the new endpoint with
+a "Request policy change" form (network + threshold/top-up +
+amount + reason → `POST /staff/v1/admin/policies`, maker-checker
++ step-up). Trader `verification` stays partial (KYC undecided)
+but its pack action "Submit information" now has a UI: document
+type + reference form in the trader verification tab posting to
+the existing `POST /api/v1/account/verification/cases` (records
+only). 8 new i18n keys × 9 locales (452/locale; non-en = English
+fallback, unreviewed, per V10 precedent). OpenAPI v1.12.0-sandbox,
+257 paths (new `/staff/v1/admin/gas`).
+
+**Left open (all need external evidence — nothing faked):**
+trader `verification` + admin `verification-queue` (KYC provider/
+legal decision undecided), trader `reserve-inclusion` + public
+`reserves` (Custodium reserve evidence), public `terms` / `privacy`
+/ `risk-disclosure` (legal approval blocked; fuller draft outlines
+in `docs/legal-drafts.md` say they "must not be published", so
+nothing more is served), public `download` (no native release
+published). Counts after V16: trader 38/1/1, admin **34/1/0**,
+CS 16/0/0, public 35/5/0.
+
+### Verification — V16 (PostgreSQL 16.16)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| Go tests, no PG | `go test -count=1 ./...` | pass, 23 packages ok, 140 `--- PASS` + 5 `--- SKIP` (PG tests) = 145 `func Test…` (was 144; new `TestGasPolicyKeys`) |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=… go test -count=1 ./...` (PG 16, `velix_test` recreated fresh) | **pass, 145/145** (see flake note below); the 5 `TestPostgres…` all PASS |
+| Fresh migrate ×2 | `VELIX_DATABASE_URL=… go run ./cmd/migrate` on fresh DB `velix_v16_fresh` | 21/21 applied; 2nd run "no pending migrations" |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Frontend build | `cd web && npm run build` (Node v24.22.1) | pass, exit 0; 3 entries |
+| OpenAPI | `python3 -c "yaml.safe_load(open('api/openapi.yaml'))"` | parses; v1.12.0-sandbox, 257 paths |
+| API smoke | `go run ./cmd/api` (in-memory sandbox) + curl | `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked, `no_go`; `/api/v1/public/coverage` serves admin 34/1/0, trader 38/1/1, CS 16/0/0, public 35/5/0, remaining map without `admin.gas`; faq fa 200 (`seeded_faq` 7, `locale_fallback_en:true`); markets losers 200, bogus 400; `GET /staff/v1/admin/gas` without auth 401 |
+| Live verification flow | register + login as `v16smoke@example.com`, `POST /api/v1/account/verification/cases` (CSRF) | 201, case `ver_48c548b4e02069003b541af8`, `kyc_decision: undecided`; `GET /api/v1/account/verification` lists it |
+| Gas flow (Go test) | `TestCoverageTrancheDenyAndFlows` | CS `GET /staff/v1/admin/gas` 403; ops proposes `gas_threshold_atomic_ethereum=1000000000000000000`, sec approves, effective value read back; `GET /staff/v1/admin/gas` 200, 5 networks, ethereum threshold set, all rows `native_balance: unknown`, `top_up: unavailable`; bad network key rejected 400 |
+
+Flake note: the first live-PG full run reported FAIL overall while
+its tail showed all 23 packages `ok` and a verbose re-run counted
+145 `--- PASS` with no `--- FAIL` lines; two immediate full re-runs
+passed 145/145 with no changes. Same signature as the V14 flake,
+recorded the same way: a lone first-run bare FAIL is treated as a
+flake to re-run, not a code defect, unless it reproduces.
+
+### Screenshots — V16
+
+Re-captured from the running app on this branch (same method as
+V10–V15: vanilla Chrome Headless Shell 161.0.8207.0 in `/tmp/chs/`,
+Go API on 127.0.0.1:8080 + Vite dev on 127.0.0.1:5173), saved
+outside the repo in `~/workspace/your_files/velix-v16-screenshots/`
+(all 1440×900; the panel shots are 1440×900 crops from taller
+full-page captures — the app is one long single page, panels below
+the fold — same as V10–V15):
+
+- `velix-v16-home.png` — hero "Built for what's next." with the
+  new V15 trade art, product shortcuts.
+- `velix-v16-markets.png` — "Explore the spot markets.", Hot/New/
+  Gainers/Losers/24h volume tabs, ETH/SOL rows all "—", disabled.
+- `velix-v16-faq.png` — "Frequently asked questions.", all 7
+  seeded questions.
+- `velix-v16-network-status.png` — "Network status." banner +
+  table (BNB/USDT/ETH/SOL, disabled / unavailable), Refresh +
+  View system status.
+- `velix-v16-trust-cards.png` — "Trade with clarity." + the three
+  trust cards (new V15 art).
+- `velix-v16-gas.png` — **new work**: admin Coverage tab bar with
+  "Gas station" highlighted; Gas station table with the new
+  columns Network / Asset / Status / Gas threshold / Top-up
+  amount / Top-up ("Sign in to view your account." —
+  unauthenticated, honest); policy form (Network ethereum (ETH),
+  Top-up Gas threshold, Amount, Reason, "Request policy change")
+  and "Top-up unavailable — no deployed custody".
+- `velix-v16-verification.png` — **new work**: Verification table
+  with the new Document type + Reference inputs and "Submit
+  information" button ("Sign in to view your account." —
+  unauthenticated, honest). The backing API was verified live
+  (case created, `kyc_decision: undecided` — see API smoke above);
+  the screenshot shows the form, not a submitted case, because no
+  session exists in the headless shell.
+
+Failed / unrun (honest): live PostgreSQL 17 NOT run locally (16
+only, as in V12–V15); GitHub CI not run (still not live — V14 403
+stands; `.github/workflows/ci.yml` deliberately not in this
+commit); live Custodium/Ourbit/SMTP; 9-locale E2E; native-speaker
+review. The gas tab screenshot is unauthenticated by design (no
+session in the headless shell); the authenticated gas data is
+proven by the Go test, not by the screenshot. No custody,
+matching, ledger, RBAC, launch-gate, or production change; no
+live Custodium/Ourbit calls, no real funds.
+
 ## Brand art — fixed in V15 (was: decision recorded)
 
 **Fixed 2026-12-08 in V15 (branch `v15-frontend-art`, see the V15

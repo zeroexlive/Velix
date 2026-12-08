@@ -281,9 +281,10 @@ unreviewed; fa translated, other locales English pending review).
   (account/active sessions KV); preference editing API-only.
 - custody-health: close — Custodium integration table card
   (network/asset/status) + guardrails/health line; unknown never green.
-- gas: deviation — gas-station tab reuses custody-health networks +
-  gas_station_status unknown; no native balances/thresholds exist
-  without deployed Custodium, none faked.
+- gas: close (V16) — dedicated gas endpoint (per native network:
+  network/asset/status/threshold/top-up amount/top-up) + policy
+  proposal form; native balances stay `unknown` and top-ups
+  `unavailable` without deployed Custodium, none faked.
 - fee-tiers: close — fee-schedules table (pair/maker/taker/status)
   from real market fee policy; version/effective-date columns absent
   (no versioned schedule published).
@@ -463,7 +464,7 @@ Remaining deviations (not pixel-exact):
   monitoring tab has a 14-day activity chart + per-day table from
   stored timestamps, deposit detail shows confirmations/required,
   block number, tx hash and from/to. Still missing (no backend
-  source, not faked): gas native balances/thresholds (no Custodium
+  source, not faked): gas native balances (no Custodium
   contract field; stays unknown), cs-overview ticket-volume chart.
 - Amounts in tables are human-formatted exactly from atomic strings
   (string arithmetic, no float) where the asset/decimals are known;

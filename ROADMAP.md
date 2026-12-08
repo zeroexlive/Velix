@@ -187,6 +187,34 @@ live (V14 403 stands; `.github/workflows/ci.yml` not in this
 commit's scope). No custody, matching, ledger, RBAC, launch-gate,
 or production change.
 
+### V16 — Route-coverage gaps closed (this branch)
+
+Audited first: the brief quoted the tranche-1 snapshot (trader
+36/1/3, admin 32/2/1), but referral work had already closed
+`referral-dashboard`, `rewards` and `admin-growth` — the true
+before-state on main `8283c45` was trader 38/1/1, admin 33/2/0,
+CS 16/0/0, public 35/5/0 (as served by
+`GET /api/v1/public/coverage`). V16 closes the one implementable
+gap: admin `gas` is now implemented — dedicated
+`GET /staff/v1/admin/gas` (per native network with maker-checker
+policy thresholds/top-ups; native balances `unknown`, top-ups
+`unavailable` without deployed Custodium custody) — and adds the
+trader verification case-submission form (records only; the route
+stays partial because KYC is undecided). Admin is now 34/35
+implemented, 1 partial, 0 pending. Everything left open needs an
+external decision or evidence (KYC/AML provider + legal, Custodium
+reserve evidence, legal approval of the drafts, signed native
+builds) and is recorded with its blocker in
+`docs/coverage-tranche1.md`. Full verification re-run (gofmt clean,
+go vet pass, go test 144/144 with live PostgreSQL 16 — now 145
+tests with the new gas policy test — fresh migrate 21/21 twice,
+govulncheck clean, npm build pass, API smoke, OpenAPI
+v1.12.0-sandbox, 257 paths). Screenshots re-captured, including
+the new gas tab and verification form. CI is still not live (V14
+403 stands; `.github/workflows/ci.yml` not in this commit's scope).
+No custody, matching, ledger, RBAC, launch-gate, or production
+change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.
@@ -195,9 +223,10 @@ external provider rather than on missing application code.
 
 | Surface | Implemented | Partial | Pending | Total |
 | --- | ---: | ---: | ---: --- | ---: |
-| Trader | 36 | 1 | 3 | 40 |
-| Admin | 32 | 2 | 1 | 35 |
+| Trader | 38 | 1 | 1 | 40 |
+| Admin | 34 | 1 | 0 | 35 |
 | Customer support | 16 | 0 | 0 | 16 |
+| Public | 35 | 5 | 0 | 40 |
 | All routes in registry | — | — | — | 131 |
 
 The route registry lists 131 routes in total: 40 public, 40
@@ -205,10 +234,20 @@ trader, 35 admin, and 16 customer support.
 
 Pending and partial items called out in the repo include:
 
-- Reserve evidence from Custodium
+- Reserve evidence from Custodium (trader `reserve-inclusion`
+  pending, public `reserves` partial)
 - Verification / Know Your Customer (KYC) flow — provider and
-  approach undecided
-- Gas balance visibility
+  approach undecided (trader `verification` and admin
+  `verification-queue` partial, records only)
+- Legal approval of the terms / privacy / risk-disclosure drafts
+  (public, partial)
+- Signed native builds (public `download`, partial)
+
+Gas balance visibility is no longer on this list: V16 gave the gas
+station its own endpoint with maker-checker policy thresholds/
+top-ups per native network; native balances stay `unknown` and
+top-ups `unavailable` without deployed Custodium custody (see
+`docs/coverage-tranche1.md`).
 
 Verification gaps found in V12 (see `docs/verification.md` for
 exact commands and outcomes) — **both fixed in V13**:

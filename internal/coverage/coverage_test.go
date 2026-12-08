@@ -74,6 +74,44 @@ func TestVerificationRecordsOnlyAndPolicy(t *testing.T) {
 	}
 }
 
+func TestGasPolicyKeys(t *testing.T) {
+	ctx := context.Background()
+	s := NewService(NewMemoryStore())
+	// Valid per-network keys, zero allowed.
+	for _, key := range []string{"gas_threshold_atomic_ethereum", "gas_topup_atomic_bsc",
+		"gas_threshold_atomic_tron", "gas_topup_atomic_solana", "gas_threshold_atomic_ton"} {
+		p, err := s.Create(ctx, Record{Kind: KindPolicy, Status: "proposed",
+			Data: map[string]string{"key": key, "value": "1000000000000000000"}, CreatedBy: "ops1"})
+		if err != nil {
+			t.Fatalf("gas key %s: %v", key, err)
+		}
+		if _, err := s.Review(ctx, KindPolicy, p.ID, "sec1", true); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.EffectivePolicy(ctx, key, ""); got != "1000000000000000000" {
+			t.Fatalf("gas key %s effective: %s", key, got)
+		}
+	}
+	// Invalid: unknown network, token network, bad values.
+	for _, tc := range []struct{ key, value string }{
+		{"gas_threshold_atomic_bitcoin", "1"},
+		{"gas_threshold_atomic_", "1"},
+		{"gas_threshold_atomic_ethereum", "-1"},
+		{"gas_threshold_atomic_ethereum", "1.5"},
+		{"gas_threshold_atomic_ethereum", ""},
+		{"gas_threshold_atomic_ethereum", "1000000000000000000000000000000000000"}, // 10^36, at max
+		{"gas_topup_atomic_ethereum", "12x"},
+		{"gas_fee_atomic_ethereum", "1"},
+	} {
+		if err := ValidatePolicy(tc.key, tc.value); err == nil {
+			t.Fatalf("gas key %q=%q must be rejected", tc.key, tc.value)
+		}
+	}
+	if err := ValidatePolicy("gas_threshold_atomic_ethereum", "0"); err != nil {
+		t.Fatalf("zero threshold must be valid: %v", err)
+	}
+}
+
 func TestAttachmentQuarantineValidation(t *testing.T) {
 	ctx := context.Background()
 	s := NewService(NewMemoryStore())

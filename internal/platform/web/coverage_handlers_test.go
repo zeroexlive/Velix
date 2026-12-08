@@ -32,7 +32,9 @@ func TestCoverageTrancheDenyAndFlows(t *testing.T) {
 	base := &client{t: t, h: h}
 	code, body, _ := base.do("GET", "/api/v1/public/coverage", nil, false)
 	if code != 200 || body["launch_gates"] != "blocked" ||
-		body["trader"].(map[string]any)["implemented"].(float64) != 38 {
+		body["trader"].(map[string]any)["implemented"].(float64) != 38 ||
+		body["admin"].(map[string]any)["implemented"].(float64) != 34 ||
+		body["admin"].(map[string]any)["partial"].(float64) != 1 {
 		t.Fatalf("coverage %d %v", code, body)
 	}
 	if code, body, _ := base.do("GET", "/api/v1/public/help", nil, false); code != 200 ||
@@ -112,6 +114,7 @@ func TestCoverageTrancheDenyAndFlows(t *testing.T) {
 		{"GET", "/staff/v1/admin/monitoring"},
 		{"GET", "/staff/v1/admin/webhooks"},
 		{"GET", "/staff/v1/admin/custody-health"},
+		{"GET", "/staff/v1/admin/gas"},
 		{"GET", "/staff/v1/admin/policies"},
 		{"POST", "/staff/v1/admin/policies"},
 		{"GET", "/staff/v1/admin/verification-queue"},
@@ -195,11 +198,51 @@ func TestCoverageTrancheDenyAndFlows(t *testing.T) {
 		map[string]any{"approve": true}, true); code != 200 || body["effective"] != "false" {
 		t.Fatalf("policy review %d %v", code, body)
 	}
+	// Gas policy maker-checker: ops proposes an ethereum threshold, sec
+	// approves; the gas endpoint then shows it per network with balances
+	// unknown and top-ups unavailable (no deployed custody).
+	code, body, _ = ops.do("POST", "/staff/v1/admin/policies", map[string]any{
+		"key": "gas_threshold_atomic_ethereum", "value": "1000000000000000000", "reason": "gas test"}, true)
+	if code != 201 {
+		t.Fatalf("gas policy propose %d %v", code, body)
+	}
+	gasPolID := body["policy"].(map[string]any)["id"].(string)
+	if code, _, _ := ops.do("POST", "/staff/v1/admin/policies", map[string]any{
+		"key": "gas_threshold_atomic_bitcoin", "value": "1", "reason": "bad network"}, true); code != 400 {
+		t.Fatalf("gas policy bad network %d want 400", code)
+	}
+	if code, body, _ := sec2.do("POST", "/staff/v1/admin/policies/"+gasPolID+"/review",
+		map[string]any{"approve": true}, true); code != 200 || body["effective"] != "1000000000000000000" {
+		t.Fatalf("gas policy review %d %v", code, body)
+	}
+	code, body, _ = sec.do("GET", "/staff/v1/admin/gas", nil, false)
+	if code != 200 || body["gas_station_status"] != "unknown" {
+		t.Fatalf("gas endpoint %d %v", code, body)
+	}
+	networks, ok := body["networks"].([]any)
+	if !ok || len(networks) != 5 {
+		t.Fatalf("gas networks %v", body["networks"])
+	}
+	var eth map[string]any
+	for _, n := range networks {
+		row := n.(map[string]any)
+		if row["network"] == "ethereum" {
+			eth = row
+		}
+		if row["native_balance"] != "unknown" || row["top_up"] != "unavailable" ||
+			row["gas_station_status"] != "unknown" {
+			t.Fatalf("gas row must stay unknown/unavailable: %v", row)
+		}
+	}
+	if eth == nil || eth["asset_id"] != "ETH" || eth["threshold_atomic"] != "1000000000000000000" ||
+		eth["topup_atomic"] != nil {
+		t.Fatalf("gas ethereum row %v", eth)
+	}
 	// Admin reads.
 	for _, path := range []string{
 		"/staff/v1/admin/finance/journals", "/staff/v1/admin/reports?type=operations",
 		"/staff/v1/admin/monitoring", "/staff/v1/admin/webhooks",
-		"/staff/v1/admin/custody-health", "/staff/v1/admin/verification-queue",
+		"/staff/v1/admin/custody-health", "/staff/v1/admin/gas", "/staff/v1/admin/verification-queue",
 		"/staff/v1/admin/policies", "/staff/v1/admin/incidents",
 	} {
 		if code, _, _ := sec.do("GET", path, nil, false); code != 200 {
