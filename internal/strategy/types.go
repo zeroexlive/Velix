@@ -36,6 +36,11 @@ const (
 	KindDCAPlan          = "dca_plan"
 	KindDCARun           = "dca_run"
 	KindHalt             = "strategy_halt"
+	// KindLeaderEarningsClaim records a leader's claim against accrued
+	// earnings for one earnings period. Status stays pending_review:
+	// there is no payout path (no profit share is charged or paid in
+	// this phase), so a claim is never marked paid and moves no funds.
+	KindLeaderEarningsClaim = "leader_earnings_claim"
 )
 
 // Store is the persistence port (memory + PostgreSQL, same semantics).
@@ -144,6 +149,49 @@ type CopyValuation struct {
 	LossLimitQuote  string `json:"loss_limit_quote_atomic"`
 	LastTradeTicks  int64  `json:"last_trade_ticks,omitempty"`
 	Breached        bool   `json:"loss_limit_breached"`
+}
+
+// LeaderEarningsClaim is one leader's claim against accrued earnings
+// for a UTC month period. AmountQuote is the amount claimed (validated
+// <= accrued earnings at claim time, snapshotted in AccruedQuote);
+// Status is pending_review only — claims are recorded for review,
+// never paid, and move no funds.
+type LeaderEarningsClaim struct {
+	ID             string    `json:"id"`
+	LeaderID       string    `json:"leader_id"`
+	OwnerUID       string    `json:"owner_uid"`
+	Period         string    `json:"period"` // YYYY-MM (UTC)
+	AmountQuote    string    `json:"amount_quote_atomic"`
+	AccruedQuote   string    `json:"accrued_quote_atomic"`
+	Status         string    `json:"status"` // pending_review
+	IdempotencyKey string    `json:"idempotency_key"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// CopyPreview is the read-only copy-setup preview: the same validation
+// as Subscribe (leader, symbol, caps) plus the caller's real available
+// quote balance and follower-cap headroom. It creates no subscription
+// and moves no funds. EstimatedOrderQuote is the fixed per-order quote
+// when set; ratio-based sizing depends on the leader's order size, so
+// it is empty for ratio subscriptions.
+type CopyPreview struct {
+	LeaderID             string `json:"leader_id"`
+	Handle               string `json:"handle"`
+	LeaderStatus         string `json:"leader_status"`
+	Symbol               string `json:"symbol"`
+	AllocationQuote      string `json:"allocation_quote_atomic"`
+	FixedQuote           string `json:"fixed_quote_atomic,omitempty"`
+	RatioBps             int64  `json:"ratio_bps,omitempty"`
+	EstimatedOrderQuote  string `json:"estimated_order_quote_atomic,omitempty"`
+	MaxOrderQuote        string `json:"max_order_quote_atomic"`
+	DailyCapQuote        string `json:"daily_cap_quote_atomic"`
+	LossLimitQuote       string `json:"loss_limit_quote_atomic"`
+	SlippageBps          int64  `json:"slippage_bps"`
+	Followers            int    `json:"followers"`
+	FollowerCapRemaining int    `json:"follower_cap_remaining"` // -1 when uncapped
+	AvailableQuote       string `json:"available_quote_atomic"`
+	SufficientFunds      bool   `json:"sufficient_funds"`
 }
 
 type CopyExecution struct {

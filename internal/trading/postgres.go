@@ -203,3 +203,51 @@ func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapsh
 	snap.State = canonical
 	return snap, true, nil
 }
+
+// InsertMarket persists a runtime-created market row (V21) in the
+// markets table (migration 0005). The row starts DISABLED; enabling
+// stays operator sandbox config. A duplicate symbol (modelled registry
+// seed or an earlier runtime row) is refused.
+func (s *PostgresStore) InsertMarket(ctx context.Context, m Market) error {
+	tag, err := s.Pool.Exec(ctx, `INSERT INTO markets
+		(symbol, display, base_asset, quote_asset, tick_atomic, lot_atomic,
+		 min_notional, fee_schedule, maker_fee_bps, taker_fee_bps,
+		 reference_symbol, status)
+		VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7::numeric,$8,$9,$10,$11,'disabled')
+		ON CONFLICT (symbol) DO NOTHING`,
+		m.Symbol, m.Display, m.BaseAsset, m.QuoteAsset, m.TickAtomic,
+		m.LotAtomic, m.MinNotional, m.FeeSchedule, m.MakerFeeBps,
+		m.TakerFeeBps, m.ReferenceSymbol)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: market %s already exists", ErrValidation, m.Symbol)
+	}
+	return nil
+}
+
+// ListMarkets returns every stored market row, sorted by symbol. The
+// modelled registry seeds are rows too; callers skip symbols the
+// registry already defines.
+func (s *PostgresStore) ListMarkets(ctx context.Context) ([]Market, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT symbol, display, base_asset, quote_asset,
+		tick_atomic::text, lot_atomic::text, min_notional::text, fee_schedule,
+		maker_fee_bps, taker_fee_bps, reference_symbol, status
+		FROM markets ORDER BY symbol`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Market
+	for rows.Next() {
+		var m Market
+		if err := rows.Scan(&m.Symbol, &m.Display, &m.BaseAsset, &m.QuoteAsset,
+			&m.TickAtomic, &m.LotAtomic, &m.MinNotional, &m.FeeSchedule,
+			&m.MakerFeeBps, &m.TakerFeeBps, &m.ReferenceSymbol, &m.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

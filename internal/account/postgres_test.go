@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -32,6 +33,27 @@ func TestPostgresAccountStore(t *testing.T) {
 	}
 	if err := svc.RevokeAPIKey(ctx, uid, key.ID); err != nil {
 		t.Fatal(err)
+	}
+	// V21: a create with no scopes and no ip_allowlist must not fail on
+	// the NOT NULL api_keys columns (nil slices previously reached the
+	// INSERT as NULL and the API returned 500). Expiry round-trips too.
+	expiry := time.Now().Add(24 * time.Hour)
+	key2, secret2, err := svc.CreateAPIKeyWithExpiry(ctx, uid, "pg-nil", nil, nil, &expiry)
+	if err != nil {
+		t.Fatalf("create with nil scopes/allowlist: %v", err)
+	}
+	if key2.ExpiresAt == nil || !key2.ExpiresAt.Equal(expiry) {
+		t.Fatalf("expiry not stored: %+v", key2)
+	}
+	if _, err := svc.AuthenticateAPIKey(ctx, secret2, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	key3, _, err := svc.RotateAPIKey(ctx, uid, key2.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key3.ExpiresAt != nil {
+		t.Fatalf("rotate without expiry should clear it, got %v", key3.ExpiresAt)
 	}
 	created, err := svc.Notify(ctx, uid, KindSecurity, "", "pg test", "security:"+uid+":pg")
 	if err != nil || !created {

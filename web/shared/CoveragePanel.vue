@@ -57,6 +57,7 @@ const detail = ref<Record<string, unknown> | null>(null)
 const title = ref('')
 const body = ref('')
 const slug = ref('')
+const kbCategory = ref('general')
 const subject = ref('')
 const reason = ref('')
 const toUid = ref('')
@@ -64,6 +65,9 @@ const amount = ref('')
 const asset = ref('USDT')
 const ticketId = ref('')
 const closureConfirm = ref('')
+const closureReason = ref('')
+const blacklistNetwork = ref('')
+const transferPreview = ref<Record<string, unknown> | null>(null)
 const gasNetwork = ref('ethereum')
 const gasKind = ref('threshold')
 const gasAmount = ref('')
@@ -176,6 +180,20 @@ const rows = computed<Record<string, unknown>[]>(() => {
 
 const breaches = computed<Record<string, unknown>[]>(() =>
   Array.isArray(data.value?.breaches) ? (data.value.breaches as Record<string, unknown>[]) : [])
+
+// V21: SLA breach drilldown — breaching tickets with full ticket + SLA fields.
+const breachDetails = ref<Record<string, unknown>[]>([])
+const breachDetailsLoaded = ref(false)
+const loadBreaches = async () => {
+  breachDetailsLoaded.value = false
+  try {
+    const res = await api<{ breaches: Record<string, unknown>[] }>('/staff/v1/cs/sla/breaches')
+    breachDetails.value = res.breaches
+  } catch {
+    breachDetails.value = []
+  }
+  breachDetailsLoaded.value = true
+}
 // V20: tab-scoped client-side filters (knowledge search, journals
 // search, rewards date range). Other tabs pass through unchanged.
 const visibleRows = computed(() =>
@@ -262,7 +280,7 @@ const createKB = () =>
     const path = props.workspace === 'admin' ? '/staff/v1/admin/content/knowledge' : '/staff/v1/cs/knowledge'
     await api(path, {
       method: 'POST',
-      body: JSON.stringify({ title: title.value, body: body.value, locale: 'en', slug: slug.value, status: 'draft' }),
+      body: JSON.stringify({ title: title.value, body: body.value, locale: 'en', slug: slug.value, status: 'draft', category: kbCategory.value }),
     })
     title.value = body.value = slug.value = ''
   })
@@ -280,9 +298,22 @@ const proposeBlacklist = () =>
   act(async () => {
     await api('/staff/v1/admin/blacklist', {
       method: 'POST',
-      body: JSON.stringify({ subject_type: 'email', subject: subject.value, reason: reason.value }),
+      body: JSON.stringify({ subject_type: 'email', subject: subject.value, reason: reason.value, network: blacklistNetwork.value || undefined }),
     })
     subject.value = reason.value = ''
+    blacklistNetwork.value = ''
+  })
+
+const previewTransfer = () =>
+  act(async () => {
+    transferPreview.value = await api<Record<string, unknown>>('/api/v1/transfers/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        to_uid: toUid.value,
+        asset_id: asset.value,
+        amount: amount.value,
+      }),
+    })
   })
 
 const createTransfer = () =>
@@ -297,13 +328,14 @@ const createTransfer = () =>
       }),
     })
     amount.value = ''
+    transferPreview.value = null
   })
 
 const closeAccount = () =>
   act(async () => {
     detail.value = await api<Record<string, unknown>>('/api/v1/account/closure', {
       method: 'POST',
-      body: JSON.stringify({ confirm: 'CLOSE' }),
+      body: JSON.stringify({ confirm: 'CLOSE', reason: closureReason.value || undefined }),
     })
   })
 
@@ -432,6 +464,21 @@ onMounted(load)
             <td class="font-mono">{{ row.actor_id ?? '—' }}</td><td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
           </tr>
           <tr v-if="visibleRows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <p v-else-if="tab === 'sla'" style="margin:0 18px 12px">
+        <button type="button" class="vx-btn" @click="loadBreaches">{{ props.t.viewBreaches }}</button>
+      </p>
+      <table v-if="tab === 'sla' && breachDetailsLoaded">
+        <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th><th>{{ props.t.slaBreaches }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(b, i) in breachDetails" :key="i">
+            <td>{{ (b.ticket as Record<string, unknown> | undefined)?.subject ?? '—' }}</td>
+            <td>{{ (b.ticket as Record<string, unknown> | undefined)?.priority ?? '—' }}</td>
+            <td>{{ (b.ticket as Record<string, unknown> | undefined)?.status ?? '—' }}</td>
+            <td>{{ b.breached_kind }} · {{ b.age_minutes }} / {{ b.target_minutes }} min</td>
+          </tr>
+          <tr v-if="breachDetails.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
         </tbody>
       </table>
       <table v-else-if="tab === 'sla'">
@@ -676,6 +723,13 @@ onMounted(load)
           <input v-model="title" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.subject" />
           <input v-model="slug" class="w-full rounded-[11px] border border-line px-2 py-1" placeholder="slug" />
           <textarea v-model="body" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
+          <select v-model="kbCategory" class="w-full rounded-[11px] border border-line px-2 py-1">
+            <option value="general">general</option>
+            <option value="listing">listing</option>
+            <option value="delisting">delisting</option>
+            <option value="maintenance">maintenance</option>
+            <option value="policy">policy</option>
+          </select>
           <button class="rounded-full border border-line px-3 py-1" @click="createKB">{{ props.t.knowledgeBase }}</button>
         </div>
         <div v-if="tab === 'incidents'" class="mt-4 space-y-2">
@@ -686,6 +740,14 @@ onMounted(load)
         <div v-if="tab === 'blacklist'" class="mt-4 space-y-2">
           <input v-model="subject" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.email" />
           <input v-model="reason" class="w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.message" />
+          <select v-model="blacklistNetwork" class="w-full rounded-[11px] border border-line px-2 py-1">
+            <option value="">{{ props.t.blacklistNetwork }}</option>
+            <option value="ethereum">ethereum</option>
+            <option value="bsc">bsc</option>
+            <option value="tron">tron</option>
+            <option value="solana">solana</option>
+            <option value="ton">ton</option>
+          </select>
           <button class="rounded-full border border-line px-3 py-1" @click="proposeBlacklist">{{ props.t.blacklist }}</button>
         </div>
         <div v-if="tab === 'verification' && props.workspace === 'trader'" class="mt-4">
@@ -765,8 +827,10 @@ onMounted(load)
               <label>{{ props.t.recipientUid }}<input v-model="toUid" placeholder="10-digit UID" inputmode="numeric" maxlength="10" /></label>
               <label>{{ props.t.asset }}<input v-model="asset" aria-label="asset" /></label>
               <label>{{ props.t.amount }}<input v-model="amount" :placeholder="props.t.amount" /></label>
+              <button type="button" class="vx-btn" @click="previewTransfer">{{ props.t.previewTransfer }}</button>
               <button type="button" class="vx-btn vx-btn-dark" @click="createTransfer">{{ props.t.transfers }}</button>
             </div>
+            <p v-if="transferPreview" class="vx-noticebox">{{ props.t.previewResult }}: {{ JSON.stringify(transferPreview) }}</p>
             <table>
               <thead><tr><th>ID</th><th>{{ props.t.recipientUid }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
               <tbody>
@@ -796,6 +860,9 @@ onMounted(load)
               <h3>{{ props.t.enterDetails }}</h3>
               <label class="grid gap-1 text-sm">{{ props.t.confirm }}
                 <input v-model="closureConfirm" class="rounded-[11px] border border-line px-3 py-2" placeholder="CLOSE" autocomplete="off" />
+              </label>
+              <label class="grid gap-1 text-sm">{{ props.t.closureReason }}
+                <input v-model="closureReason" class="rounded-[11px] border border-line px-3 py-2" :placeholder="props.t.closureReason" autocomplete="off" />
               </label>
               <button class="vx-btn vx-btn-dark mt-3" :disabled="closureConfirm !== 'CLOSE'" @click="closeAccount">
                 {{ props.t.accountClosure }}

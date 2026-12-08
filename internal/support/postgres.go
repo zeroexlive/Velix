@@ -49,9 +49,10 @@ func (s *PostgresStore) UpdateTicket(ctx context.Context, t Ticket) error {
 	tag, err := s.Pool.Exec(ctx, `UPDATE support_tickets SET
 		status=$2, priority=$3, assignee_uid=$4, escalated_to=$5,
 		updated_at=$6, first_reply_at=$7, resolved_at=$8, closed_at=$9,
-		last_message_at=$10 WHERE id=$1`,
+		last_message_at=$10, linked_kind=$11, linked_id=$12 WHERE id=$1`,
 		t.ID, t.Status, t.Priority, t.AssigneeUID, t.EscalatedTo, t.UpdatedAt,
-		t.FirstReplyAt, t.ResolvedAt, t.ClosedAt, t.LastMessageAt)
+		t.FirstReplyAt, t.ResolvedAt, t.ClosedAt, t.LastMessageAt,
+		t.LinkedKind, t.LinkedID)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}

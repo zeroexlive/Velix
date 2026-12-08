@@ -91,7 +91,18 @@ on recorded backend gaps. 64 new i18n keys per locale (537/locale,
 English fallback, unreviewed); the 131×9 locale matrix re-ran at
 1,179/1,179; 67 screenshots in
 `~/workspace/your_files/velix-v20-screenshots/`, including the first
-authenticated trader/admin/support shots.
+authenticated trader/admin/support shots. V21 closed the backend gaps
+behind 17 of V20's 28 partial pages with real endpoints (market
+creation, rewards-claim, campaign-join, cancel-all, copy/transfer
+previews, profile timezone, API-key expiry + rotate, address-book
+edit-label, closure reason, blacklist network, KB category, audit
+event IDs, CS lookup params, order-history date range, per-record
+admin/CS reads, per-referral reward, link-ticket, SLA breach
+drilldown, served OpenAPI + explorer-URL config): spec fidelity went
+from match 93 / partial 28 / blocked 10 to match 110 / partial 11 /
+blocked 10; create-role was left out (needs an RBAC redesign, not
+faked). 37 new i18n keys per locale (574/locale, English fallback,
+unreviewed); OpenAPI v1.14.0-sandbox, 273 paths.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

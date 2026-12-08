@@ -33,8 +33,10 @@ func (s *Server) registerStrategyRoutes() {
 	s.mux.HandleFunc("POST /api/v1/copy/leader-profile/pause", cust(s.handlePauseLeader(true)))
 	s.mux.HandleFunc("POST /api/v1/copy/leader-profile/resume", cust(s.handlePauseLeader(false)))
 	s.mux.HandleFunc("GET /api/v1/copy/earnings", cust(s.handleLeaderEarnings))
+	s.mux.HandleFunc("POST /api/v1/lead/earnings/claim", cust(s.handleClaimLeaderEarnings))
 	s.mux.HandleFunc("GET /api/v1/copy/subscriptions", cust(s.handleSubscriptions))
 	s.mux.HandleFunc("POST /api/v1/copy/subscriptions", cust(s.handleSubscribe))
+	s.mux.HandleFunc("POST /api/v1/copy/preview", cust(s.handleCopyPreview))
 	s.mux.HandleFunc("POST /api/v1/copy/subscriptions/{id}/pause", cust(s.handleSubscriptionState("paused")))
 	s.mux.HandleFunc("POST /api/v1/copy/subscriptions/{id}/resume", cust(s.handleSubscriptionState("active")))
 	s.mux.HandleFunc("POST /api/v1/copy/subscriptions/{id}/stop", cust(s.handleSubscriptionState("stopped")))
@@ -76,6 +78,10 @@ func (s *Server) registerStrategyRoutes() {
 		staff(rbac.PermStrategyManage, s.handleAdminStrategyProcess))
 	s.mux.HandleFunc("GET /staff/v1/cs/strategies/{uid}",
 		staff(rbac.PermSupportCaseRead, s.handleCSStrategyRead))
+	s.mux.HandleFunc("GET /staff/v1/cs/strategy/subscriptions/{id}",
+		staff(rbac.PermSupportCaseRead, s.handleCSSubscription))
+	s.mux.HandleFunc("GET /staff/v1/cs/strategy/dca-plans/{id}",
+		staff(rbac.PermSupportCaseRead, s.handleCSDCAPlan))
 }
 
 func (s *Server) strategyError(w http.ResponseWriter, r *http.Request, err error) {
@@ -213,6 +219,46 @@ func (s *Server) handleLeaderEarnings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// auditCustomer records a customer-initiated action in the audit log
+// (same store as auditStaff, customer realm).
+func (s *Server) auditCustomer(r *http.Request, action, resource string) {
+	ac := authFrom(r)
+	_ = s.auth.Store.Audit(r.Context(), identity.RealmCustomer, ac.Account.UID,
+		action, resource, idFrom(r))
+}
+
+type claimEarningsBody struct {
+	AmountQuote    string `json:"amount_quote_atomic"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+// handleClaimLeaderEarnings records the caller's claim against their
+// leader profile's real accrued earnings for the current UTC month.
+// The claim stays pending_review: no profit share is charged or paid
+// in this phase, so no funds move and the claim is never paid.
+func (s *Server) handleClaimLeaderEarnings(w http.ResponseWriter, r *http.Request) {
+	if !s.verifiedGate(w, r) {
+		return
+	}
+	var body claimEarningsBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	claim, replayed, err := s.strategy.ClaimLeaderEarnings(r.Context(),
+		authFrom(r).Account.Principal(), body.IdempotencyKey, body.AmountQuote)
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	s.auditCustomer(r, "strategy.leader.earnings_claim", claim.ID)
+	status := http.StatusCreated
+	if replayed {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"claim": claim, "replayed": replayed,
+		"note": "recorded for review only; no payout, no funds moved"})
+}
+
 type subscribeBody struct {
 	LeaderID        string `json:"leader_id"`
 	Symbol          string `json:"symbol"`
@@ -255,6 +301,30 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.strategy.Enabled, "subscriptions": subs})
+}
+
+// handleCopyPreview computes the copy-setup preview from real data
+// (leader, caps, caller quote balance) without creating a subscription
+// or moving funds. Read-only: no verified gate, no consent or
+// idempotency key required.
+func (s *Server) handleCopyPreview(w http.ResponseWriter, r *http.Request) {
+	var body subscribeBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	preview, err := s.strategy.CopyPreview(r.Context(), authFrom(r).Account.Principal(),
+		strategy.SubscribeRequest{
+			LeaderID: body.LeaderID, Symbol: body.Symbol, AllocationQuote: body.AllocationQuote,
+			FixedQuote: body.FixedQuote, RatioBps: body.RatioBps, MaxOrderQuote: body.MaxOrderQuote,
+			DailyCapQuote: body.DailyCapQuote, LossLimitQuote: body.LossLimitQuote,
+			SlippageBps: body.SlippageBps})
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": s.strategy.Enabled, "preview": preview,
+		"note": "preview only; no subscription created, no funds moved"})
 }
 
 func (s *Server) handleSubscriptionState(state string) http.HandlerFunc {
@@ -559,4 +629,26 @@ func (s *Server) handleCSStrategyRead(w http.ResponseWriter, r *http.Request) {
 		"dca_plans_by_state":          planStates,
 		"note":                        "redacted; escalate for any strategy change",
 	})
+}
+
+// handleCSSubscription returns one copy subscription by id for CS
+// investigation (any owner). Read-only; CS cannot mutate strategy state.
+func (s *Server) handleCSSubscription(w http.ResponseWriter, r *http.Request) {
+	sub, err := s.strategy.GetSubscription(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscription": sub})
+}
+
+// handleCSDCAPlan returns one DCA plan by id for CS investigation
+// (any owner). Read-only; CS cannot mutate strategy state.
+func (s *Server) handleCSDCAPlan(w http.ResponseWriter, r *http.Request) {
+	plan, err := s.strategy.GetDCAPlan(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan": plan})
 }

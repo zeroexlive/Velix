@@ -18,12 +18,12 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore
 func (s *PostgresStore) Ping(ctx context.Context) error { return s.Pool.Ping(ctx) }
 
 const keyCols = `id, owner_uid, name, prefix, secret_hash, scopes, ip_allowlist,
-	created_at, last_used_at, revoked_at`
+	created_at, last_used_at, revoked_at, expires_at`
 
 func scanKey(row pgx.Row) (APIKey, error) {
 	var k APIKey
 	err := row.Scan(&k.ID, &k.OwnerUID, &k.Name, &k.Prefix, &k.SecretHash,
-		&k.Scopes, &k.IPAllowlist, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+		&k.Scopes, &k.IPAllowlist, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return k, ErrNotFound
 	}
@@ -32,10 +32,10 @@ func scanKey(row pgx.Row) (APIKey, error) {
 
 func (s *PostgresStore) CreateAPIKey(ctx context.Context, k APIKey) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO api_keys
-		(id, owner_uid, name, prefix, secret_hash, scopes, ip_allowlist, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		(id, owner_uid, name, prefix, secret_hash, scopes, ip_allowlist, created_at, expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		k.ID, k.OwnerUID, k.Name, k.Prefix, k.SecretHash, k.Scopes,
-		k.IPAllowlist, k.CreatedAt)
+		k.IPAllowlist, k.CreatedAt, k.ExpiresAt)
 	return err
 }
 

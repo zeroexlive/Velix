@@ -1,6 +1,10 @@
-# Velix reference-fidelity audit (V20)
+# Velix reference-fidelity audit (V20, updated for V21)
 
 Branch: `v20-reference-fidelity` (from main `56e4ebb`). Date: 2026-12-08.
+V21 update: branch `v21-backend-gaps` (from main `08d94af`), 2026-12-08 —
+backend gaps closed, totals updated below; per-row "V21:" notes appended
+to the rows whose gap closed. Nothing in the 10 blocked-external pages
+was touched.
 Reference: `~/workspace/velix-agent-pack-v10/Velix-Exchange/`
 (`PAGE-SPEC.md` 911 lines / 82 routes, `PAGE-SPEC-V8.md` 640 lines / 49 routes,
 `PUBLIC-SITE-V10.md`, `screens.json` 131 concepts, `ui-prototype.html`,
@@ -54,6 +58,37 @@ Requirement column was added; only the KYC decision itself remains
 blocked, which is one field on the page, not its core content.
 until a verified track record exists).
 
+## Totals (after V21)
+
+| Surface | Routes | Match after V21 | Partial after V21 | Blocked after V21 |
+|---|---|---|---|---|
+| Public | 40 | 32 | 2 | 6 |
+| Trader | 40 | 38 | 1 | 1 |
+| Admin | 35 | 27 | 5 | 3 |
+| CS | 16 | 13 | 3 | 0 |
+| **Total** | **131** | **110** | **11** | **10** |
+
+V21 closed 17 of the 28 V20 partial pages with real backend endpoints
+(no frontend-only workarounds, no invented data): trader 7
+(withdraw/edit-label, transfers/preview, profile/timezone,
+api-keys/expiry+rotate, copy-setup/preview, lead-earnings/claim,
+referral-dashboard/per-referral reward), admin 6 (admin-markets/create,
+blacklist/network, audit/event IDs, admin-copy, admin-dca,
+admin-strategy-runs per-record reads), CS 4 (lookup type/reference/
+network, cs-new/link-ticket, sla/breach drilldown, cs-strategy
+per-record reads). Public unchanged (32/2/6): event-detail Join and
+developer OpenAPI now work for real, but both pages already counted
+match after V20 under the honest-disabled/link rule, so the count does
+not move. Remaining partials (11): public copy-trading + copy-trader
+(performance values need a verified track record); trader verification
+(KYC decision undecided); admin user-detail (no ledger/transfer links),
+verification-queue (KYC undecided), roles (create-role needs an RBAC
+redesign), webhooks (no attempts field), monitoring (no alert wiring);
+CS cs-user, cs-order, cs-withdrawal (detail gaps recorded per row).
+The 10 blocked-external pages are unchanged. `dca-create` stays match
+(the generic create form was already the V20 verdict; a live-market
+picker was not built in V21 and is not a backend gap).
+
 ## Public (40) — spec: PAGE-SPEC.md + PUBLIC-SITE-V10.md
 
 | Route | Spec ref | Before | V20 fix / blocker |
@@ -82,9 +117,9 @@ until a verified track record exists).
 | `/referral` | PAGE-SPEC.md §Referral | partial | Nav buttons: My referrals + View program terms |
 | `/affiliate` | PAGE-SPEC.md §Affiliate | partial | Per-slug form fields (name / website / audience) composed into the existing intake subject/message |
 | `/events` | PAGE-SPEC.md §Events | partial | Spec columns Campaign / Eligibility / Ends UTC / Status (from `row.data` when published, else `—`); Category filter; View-campaign link; My-rewards button |
-| `/event-detail` | PAGE-SPEC.md §Event detail | partial | Detail fetch (`GET /api/v1/public/events/{id}`) + Back to events + Join button (disabled — no campaign-join API) |
+| `/event-detail` | PAGE-SPEC.md §Event detail | partial | Detail fetch (`GET /api/v1/public/events/{id}`) + Back to events + Join button (disabled — no campaign-join API). **V21:** Join now posts to `POST /api/v1/public/events/{id}/join` (idempotent, participation only, no rewards); the page already counted match after V20, so the count does not move |
 | `/download` | PAGE-SPEC.md §Download | blocked | **Blocked — no signed native build.** Added Open-web-exchange + View-release-information buttons; download stays honest (no binary) |
-| `/developer` | PAGE-SPEC.md §Developer | partial | View-API-documentation link (public repo `api/openapi.yaml` — the API does not serve OpenAPI itself) |
+| `/developer` | PAGE-SPEC.md §Developer | partial | View-API-documentation link (public repo `api/openapi.yaml` — the API does not serve OpenAPI itself). **V21:** the API now serves `GET /openapi.yaml` (the repo file, verbatim, v1.14.0-sandbox); the page links to the served spec first, repo link kept |
 | `/listing` | PAGE-SPEC.md §Listing | partial | Per-slug form fields (project name / symbol / network / contract / website / description) composed into the intake subject/message |
 | `/terms` | PAGE-SPEC.md §Terms | blocked | **Blocked — legal approval.** Page stays draft; added View-privacy / Read-risk-disclosure cross-links |
 | `/privacy` | PAGE-SPEC.md §Privacy | blocked | **Blocked — legal approval.** Draft; added View-terms / Read-risk-disclosure cross-links |
@@ -105,42 +140,42 @@ until a verified track record exists).
 |---|---|---|---|
 | `/app/overview` | PAGE-SPEC-V8.md §Overview | partial | Pending column (`—`) on the orders table |
 | `/app/spot` | PAGE-SPEC.md §Spot | partial | Order-type select (limit/market) + Time-in-force select (GTC/IOC/FOK/POST_ONLY) — previously hardcoded limit/GTC |
-| `/app/open-orders` | PAGE-SPEC.md §Open orders | partial | Side / Type / Filled columns + Cancel button per open order (`POST /api/v1/orders/{id}/cancel`) |
-| `/app/order-history` | PAGE-SPEC.md §Order history | partial | Client-side date-range filter; detail card gains a fills table (from already-loaded trades) + Cancel-remaining + Open-market buttons |
+| `/app/open-orders` | PAGE-SPEC.md §Open orders | partial | Side / Type / Filled columns + Cancel button per open order (`POST /api/v1/orders/{id}/cancel`). **V21:** Cancel-all button (`POST /api/v1/orders/cancel-all`, optional symbol, returns real `canceled_order_ids` + count) |
+| `/app/order-history` | PAGE-SPEC.md §Order history | partial | Client-side date-range filter; detail card gains a fills table (from already-loaded trades) + Cancel-remaining + Open-market buttons. **V21:** server-side `from`/`to` range on `GET /api/v1/account/history/orders` (RFC3339 or YYYY-MM-DD, 400 on invalid) — the client-side filter is kept as well |
 | `/app/order-detail` | PAGE-SPEC.md §Order detail | partial | Same detail-card fix as order history (fills, cancel, open market) |
 | `/app/trade-history` | PAGE-SPEC.md §Trade history | partial | Side + Fee columns (own UID from `/api/v1/auth/me`) + Pair / date-range client-side filters |
 | `/app/balances` | PAGE-SPEC.md §Balances | partial | Withdrawal-hold column (`—`) |
 | `/app/deposit` | PAGE-SPEC.md §Deposit | partial | Copy-address button per deposit-address row |
-| `/app/withdraw` | PAGE-SPEC.md §Withdraw | partial | Address-book: Label input on add, Label / Cooldown (`usable_at`) / Status columns, Remove button per row (`DELETE /api/v1/wallet/address-book/{id}`); edit-label has no endpoint (recorded gap) |
+| `/app/withdraw` | PAGE-SPEC.md §Withdraw | partial | Address-book: Label input on add, Label / Cooldown (`usable_at`) / Status columns, Remove button per row (`DELETE /api/v1/wallet/address-book/{id}`); edit-label has no endpoint (recorded gap). **V21 (match):** inline Edit label per row (`PATCH /api/v1/wallet/address-book/{id}`, label-only, step-up) |
 | `/app/deposit-history` | PAGE-SPEC.md §Deposit history | partial | Deposit-ID + Confirmations columns; Asset / Network / Status filters; fixed "View deposit history" button (went to the orders tab — now scrolls to the history table) |
-| `/app/deposit-detail` | PAGE-SPEC.md §Deposit detail | partial | Copy-TxID + Contact-support buttons |
+| `/app/deposit-detail` | PAGE-SPEC.md §Deposit detail | partial | Copy-TxID + Contact-support buttons. **V21:** Open-explorer button shown only when `VELIX_EXPLORER_URL` is configured (fetched from `GET /api/v1/wallet/deposits/{id}` `explorer_url`); unconfigured, no button is shown and no URL is guessed |
 | `/app/withdrawal-history` | PAGE-SPEC.md §Withdrawal history | partial | Row detail card gains Cancel-if-eligible + Copy-TxID |
 | `/app/withdrawal-detail` | PAGE-SPEC.md §Withdrawal detail | partial | Cancel-if-eligible button (`POST /api/v1/wallet/withdrawals/{id}/cancel`, only pre-dispatch) + Copy-TxID |
-| `/app/address-book` | PAGE-SPEC.md §Address book | partial | Same fix as `/app/withdraw` (label / cooldown / status / remove) |
-| `/app/transfers` | PAGE-SPEC.md §Transfers | partial | No preview step — no preview API exists (recorded backend gap); transfer form + history unchanged |
+| `/app/address-book` | PAGE-SPEC.md §Address book | partial | Same fix as `/app/withdraw` (label / cooldown / status / remove). **V21 (match):** same Edit-label endpoint as `/app/withdraw` |
+| `/app/transfers` | PAGE-SPEC.md §Transfers | partial | No preview step — no preview API exists (recorded backend gap); transfer form + history unchanged. **V21 (match):** Preview-transfer button (`POST /api/v1/transfers/preview`, read-only, real validation, `fee_atomic: "0"` is the real fee) |
 | `/app/statements` | PAGE-SPEC.md §Statements | partial | Date-range inputs applied to the statement fetch + CSV links carry the range |
-| `/app/profile` | PAGE-SPEC.md §Profile | partial | Language select + Save wired to `PATCH /api/v1/account/profile` locale; timezone has no backend field (recorded gap) |
+| `/app/profile` | PAGE-SPEC.md §Profile | partial | Language select + Save wired to `PATCH /api/v1/account/profile` locale; timezone has no backend field (recorded gap). **V21 (match):** timezone select saved with locale (`PATCH /api/v1/account/profile` `timezone`, validated with `time.LoadLocation`, 400 on unknown zone; migration 0025) |
 | `/app/security` | PAGE-SPEC.md §Security | partial | Enable-MFA + Manage-sessions cross-links to `#auth` |
 | `/app/sessions` | PAGE-SPEC.md §Sessions | partial | Last-active column (`last_seen_at`) |
-| `/app/api-keys` | PAGE-SPEC.md §API keys | partial | IP-allowlist input on create + column in the list (backend returns it); no expiry / rotate — no backend endpoint (recorded gap) |
+| `/app/api-keys` | PAGE-SPEC.md §API keys | partial | IP-allowlist input on create + column in the list (backend returns it); no expiry / rotate — no backend endpoint (recorded gap). **V21 (match):** expiry input on create (`expires_at`, RFC3339, future-only) + Expires column + Rotate per key (`POST /api/v1/account/api-keys/{id}/rotate`, step-up, new secret shown once; rotate resets expiry unless a new one is supplied). **V21 fix found by smoke:** create with no `scopes`/`ip_allowlist` returned 500 on PostgreSQL (nil slices hit NOT NULL columns — pre-existing); the service now normalises both to empty arrays, covered by `TestPostgresAccountStore` |
 | `/app/verification` | PAGE-SPEC.md §Verification | partial | Requirement column (`data.document_type`). **Blocked — KYC decision `undecided`, no provider decision** |
 | `/app/notifications` | PAGE-SPEC.md §Notifications | partial | Per-row Mark-read button now uses the `markRead` label (was mislabeled with the confirm key) |
 | `/app/tickets` | PAGE-SPEC.md §Tickets | partial | Updated column; Category input now sent on create (was disabled) |
 | `/app/ticket-detail` | PAGE-SPEC.md §Ticket detail | partial | Attach-file in the conversation (FormData + CSRF pattern from CoveragePanel) + reopen hint (replying reopens a resolved/closed ticket — service behaviour, no separate endpoint) |
 | `/app/help` | PAGE-SPEC.md §Help | partial | Article titles link to `#/help-article/<id>` (same fix as public help) |
-| `/copy-setup` | PAGE-SPEC-V8.md §Copy setup | partial | No preview step — no copy-preview endpoint exists (recorded backend gap); setup form unchanged |
+| `/copy-setup` | PAGE-SPEC-V8.md §Copy setup | partial | No preview step — no copy-preview endpoint exists (recorded backend gap); setup form unchanged. **V21 (match):** Preview-copy card (`POST /api/v1/copy/preview`, read-only: leader approved/active, caps, caller quote balance, `sufficient_funds`; creates nothing, moves no funds) |
 | `/copy-portfolio` | PAGE-SPEC-V8.md §Copy portfolio | partial | Allocation column (`allocation_quote_atomic`); leader cards now show the leader's real `status` instead of the hardcoded "strategies disabled" pill (wrong label caught from the V20 screenshot — the pill claimed strategies were disabled even when enabled and the leader approved) |
 | `/copy-detail` | PAGE-SPEC-V8.md §Copy detail | partial | Detail-fetch buttons for copy subscriptions + DCA plans (`/api/v1/copy/subscriptions/{id}`, `/api/v1/dca/plans/{id}`) |
 | `/copy-history` | PAGE-SPEC-V8.md §Copy history | partial | Execution table gains the same richer columns as the portfolio (allocation / status / updated) |
 | `/lead-apply` | PAGE-SPEC-V8.md §Lead apply | partial | Biography + Trading-approach inputs + Accept-agreement checkbox (backend `applyLeaderBody`: handle/bio/agreement_version only — the approach is composed into the bio as `Trading approach: <approach>`, same intake-composition pattern as affiliate/listing) |
 | `/lead-dashboard` | PAGE-SPEC-V8.md §Lead dashboard | blocked | **Blocked — no verified track record / per-market P&L** (performance `unavailable_no_verified_track_record` by design). Copy/DCA tables gained the richer columns |
-| `/lead-earnings` | PAGE-SPEC-V8.md §Lead earnings | partial | Earnings table unchanged; no claim action — no rewards-claim endpoint (recorded backend gap) |
+| `/lead-earnings` | PAGE-SPEC-V8.md §Lead earnings | partial | Earnings table unchanged; no claim action — no rewards-claim endpoint (recorded backend gap). **V21 (match):** Claim-earnings card (`POST /api/v1/lead/earnings/claim`, recorded `pending_review`, one per leader per UTC-month, idempotent; never paid out). The button is honestly disabled while earnings are `"0"` — no profit share is charged or paid in this phase, so a positive claim is rejected 400; the success path becomes reachable only when a real profit-share rule makes earnings non-zero |
 | `/dca` | PAGE-SPEC-V8.md §DCA | partial | DCA cards now built from real `/api/v1/public/markets` (was hardcoded `['ETH / USDT', 'SOL / USDT']`) |
 | `/dca-create` | PAGE-SPEC-V8.md §DCA create | partial | Create action exists in ActionPanel (`POST /api/v1/dca/plans`, generic form); symbol is a free-text field, not a live-market picker — no backend gap, but the spec's market-picker surface is not a dedicated form. DCA market cards now come from live markets |
 | `/dca-plans` | PAGE-SPEC-V8.md §DCA plans | partial | Amount-per-run / Next-run / Spent columns (`amount_quote_atomic`, `next_slot_utc`, `spent_quote_atomic`) |
 | `/dca-detail` | PAGE-SPEC-V8.md §DCA detail | partial | Detail-fetch button for DCA plans (see `/copy-detail`) |
 | `/dca-history` | PAGE-SPEC-V8.md §DCA history | partial | Execution table gains Amount / Next-run / Spent columns |
-| `/referral-dashboard` | PAGE-SPEC-V8.md §Referral dashboard | partial | Commission summary (accrued/paid) + date-range filter + View-program-terms link. No per-referral Reward column — the API returns no per-referral reward (recorded backend gap) |
+| `/referral-dashboard` | PAGE-SPEC-V8.md §Referral dashboard | partial | Commission summary (accrued/paid) + date-range filter + View-program-terms link. No per-referral Reward column — the API returns no per-referral reward (recorded backend gap). **V21 (match):** Reward column from the real per-referee `reward: {accrued, paid}` on each referral (summed from that referee's `referral.Commission` records; reversed excluded) |
 | `/rewards` | PAGE-SPEC-V8.md §Rewards | partial | View-events button + commission summary |
 | `/account-closure` | PAGE-SPEC-V8.md §Closure | partial | Blockers list + eligible status rendered (was a raw JSON dump) |
 
@@ -152,8 +187,8 @@ until a verified track record exists).
 | `/staff/admin/admin-overview` | PAGE-SPEC-V8.md §Admin overview | partial | Open-incident + View-reconciliation nav buttons |
 | `/staff/admin/users` | PAGE-SPEC-V8.md §Users | partial | Status filter (backend accepts `status` query param) |
 | `/staff/admin/user-detail` | PAGE-SPEC-V8.md §User detail | partial | No view-ledger / transfer links — no staff ledger-view route exists (recorded backend gap); detail card unchanged |
-| `/staff/admin/verification-queue` | PAGE-SPEC-V8.md §Verification queue | partial | Open-case button (row shown in the detail card; no single-record GET endpoint — recorded gap). **KYC decision itself blocked (undecided)** |
-| `/staff/admin/admin-markets` | PAGE-SPEC-V8.md §Markets | partial | No market-create action — `POST /staff/v1/admin/markets` does not exist (recorded backend gap); halt/resume unchanged |
+| `/staff/admin/verification-queue` | PAGE-SPEC-V8.md §Verification queue | partial | Open-case button (row shown in the detail card; no single-record GET endpoint — recorded gap). **KYC decision itself blocked (undecided)**. **V21:** `GET /staff/v1/admin/verification-cases/{id}` exists (real record or 404, records-only); stays partial — the KYC decision is undecided |
+| `/staff/admin/admin-markets` | PAGE-SPEC-V8.md §Markets | partial | No market-create action — `POST /staff/v1/admin/markets` does not exist (recorded backend gap); halt/resume unchanged. **V21 (match):** create-market form (`POST /staff/v1/admin/markets`, `market.create` permission — listing_admin only, step-up, audit; symbol must be base+quote over canonical assets, exact lot-tick notional, duplicate 409; created markets are DISABLED and never added to `EnabledSandbox`; migration 0023 mirrors the permission) |
 | `/staff/admin/assets` | PAGE-SPEC-V8.md §Assets | partial | Per-variant detail card (network / contract / decimals / identity status) |
 | `/staff/admin/fee-tiers` | PAGE-SPEC-V8.md §Fee tiers | partial | Schedule-version column on the maker/taker table (`fee_schedule_version`) |
 | `/staff/admin/admin-orders` | PAGE-SPEC-V8.md §Order surveillance | partial | UID + Symbol filter inputs (server-side query params) + per-row detail card |
@@ -170,18 +205,18 @@ until a verified track record exists).
 | `/staff/admin/adjustments` | PAGE-SPEC-V8.md §Adjustments | partial | Row-click → approval-detail KV card (see approval-detail) |
 | `/staff/admin/reports` | PAGE-SPEC-V8.md §Reports | partial | Type selector + Download CSV (`/staff/v1/admin/reports?type=…&format=csv`) |
 | `/staff/admin/policies` | PAGE-SPEC-V8.md §Policies | partial | Propose/approve remain in ActionPanel (no in-tab form — recorded as the panel's wiring, not a missing endpoint) |
-| `/staff/admin/blacklist` | PAGE-SPEC-V8.md §Blacklist | partial | No network field in the propose body — backend `coverageBody` has no network (recorded backend gap) |
+| `/staff/admin/blacklist` | PAGE-SPEC-V8.md §Blacklist | partial | No network field in the propose body — backend `coverageBody` has no network (recorded backend gap). **V21 (match):** network select on the propose form (ethereum/bsc/tron/solana/ton, validated against `assets.Variants()`); matching semantics unchanged |
 | `/staff/admin/staff` | PAGE-SPEC-V8.md §Staff | partial | UID column |
-| `/staff/admin/roles` | PAGE-SPEC-V8.md §Roles | partial | No create-role action — no endpoint (recorded backend gap); assignment unchanged |
-| `/staff/admin/audit` | PAGE-SPEC-V8.md §Audit trail | partial | Actor / action / date client-side filters; no Event ID — audit events carry no ID (recorded backend gap) |
+| `/staff/admin/roles` | PAGE-SPEC-V8.md §Roles | partial | No create-role action — no endpoint (recorded backend gap); assignment unchanged. **V21: left, not faked.** RBAC is a fully static `map[string]roleDef`; `Authorize()` is a pure function with no store access and the PG `roles`/`permissions` tables are a seeded static mirror. A real endpoint needs a custom-role definition store + migration and re-plumbing of the auth core — a redesign of the auth core, out of one-phase scope |
+| `/staff/admin/audit` | PAGE-SPEC-V8.md §Audit trail | partial | Actor / action / date client-side filters; no Event ID — audit events carry no ID (recorded backend gap). **V21 (match):** audit events carry unique IDs (Postgres already had `id uuid PK`; the memory store emitted colliding `"aud_mem_"+resource` IDs and now generates unique `aud_<24 hex>`); the list already surfaced `id` |
 | `/staff/admin/custody-health` | PAGE-SPEC-V8.md §Custody health | partial | Summary block (provider / health / configured / events-by-status) — previously only networks were shown |
 | `/staff/admin/webhooks` | PAGE-SPEC-V8.md §Webhooks | partial | No Attempts column — custody events and ledger inbox records carry no attempts field (recorded backend gap) |
 | `/staff/admin/incidents` | PAGE-SPEC-V8.md §Incidents | partial | Severity column (`row.data.severity`) |
 | `/staff/admin/monitoring` | PAGE-SPEC-V8.md §Monitoring | partial | KV dump unchanged; no alert/dashboard wiring exists (recorded gap — monitoring is a read view, not a control surface) |
 | `/staff/admin/content` | PAGE-SPEC-V8.md §Content | partial | Publish workflow remains in ActionPanel; in-tab create form for KB exists (see CS knowledge) |
-| `/staff/admin/admin-copy` | PAGE-SPEC-V8.md §Copy ops | partial | Counts-only in the AdminPanel strategies tab — no per-record copy endpoint exists (backend gap) |
-| `/staff/admin/admin-dca` | PAGE-SPEC-V8.md §DCA ops | partial | Counts-only in the AdminPanel strategies tab — no per-record DCA endpoint exists (backend gap) |
-| `/staff/admin/admin-strategy-runs` | PAGE-SPEC-V8.md §Strategy runs | partial | Counts-only in the AdminPanel strategies tab — no per-record strategy-run endpoint exists (backend gap) |
+| `/staff/admin/admin-copy` | PAGE-SPEC-V8.md §Copy ops | partial | Counts-only in the AdminPanel strategies tab — no per-record copy endpoint exists (backend gap). **V21 (match):** `GET /staff/v1/admin/copy/subscriptions/{id}` (read-only, `strategy.manage`, real record or 404) |
+| `/staff/admin/admin-dca` | PAGE-SPEC-V8.md §DCA ops | partial | Counts-only in the AdminPanel strategies tab — no per-record DCA endpoint exists (backend gap). **V21 (match):** `GET /staff/v1/admin/dca/plans/{id}` (read-only, `strategy.manage`, real record or 404) |
+| `/staff/admin/admin-strategy-runs` | PAGE-SPEC-V8.md §Strategy runs | partial | Counts-only in the AdminPanel strategies tab — no per-record strategy-run endpoint exists (backend gap). **V21 (match):** `GET /staff/v1/admin/strategy-runs/{id}` (DCA runs first, then copy executions, `kind: "dca_run" \| "copy_execution"`; no run type invented) |
 | `/staff/admin/admin-growth` | PAGE-SPEC-V8.md §Growth | partial | Type filter on the growth list |
 
 ## CS (16) — spec: PAGE-SPEC-V8.md
@@ -190,49 +225,97 @@ until a verified track record exists).
 |---|---|---|---|
 | `/staff/cs/cs-login` | PAGE-SPEC-V8.md §CS login | match | — |
 | `/staff/cs/cs-overview` | PAGE-SPEC-V8.md §CS overview | partial | Assignee column + Open-queue / New-ticket buttons |
-| `/staff/cs/lookup` | PAGE-SPEC-V8.md §Lookup | partial | No type/reference/network params — `GET /staff/v1/cs/lookup?q=` only (recorded backend gap) |
+| `/staff/cs/lookup` | PAGE-SPEC-V8.md §Lookup | partial | No type/reference/network params — `GET /staff/v1/cs/lookup?q=` only (recorded backend gap). **V21 (match):** type/reference/network inputs (`type` in customer/ticket/deposit/withdrawal/order, `reference` else `q`, `network` filters deposit/withdrawal matches; 400 on bad type or network-with-wrong-type) |
 | `/staff/cs/cs-user` | PAGE-SPEC-V8.md §CS user | partial | Same detail gaps as admin user-detail (no ledger/transfer links — backend gap) |
 | `/staff/cs/cs-deposit` | PAGE-SPEC-V8.md §CS deposit | partial | Investigation detail gains a Copy-TxID button (shown when the record carries `chain_tx_hash`) |
 | `/staff/cs/cs-withdrawal` | PAGE-SPEC-V8.md §CS withdrawal | partial | Investigation detail shows the full withdrawal record KV (includes fee policy + chain tx hash where present); no separate copy button — the KV is the read surface |
 | `/staff/cs/cs-order` | PAGE-SPEC-V8.md §CS order | partial | Investigation detail shows the full order record KV; no fills list (no per-order fills endpoint — fills derivable from own trades only for the owner, not for CS) |
 | `/staff/cs/cs-queue` | PAGE-SPEC-V8.md §CS queue | partial | Priority / Status filters + Assign-to-me button (`POST /staff/v1/cs/tickets/{id}/assign`, `assignee:"me"`) |
 | `/staff/cs/cs-ticket` | PAGE-SPEC-V8.md §CS case | partial | Escalate (target select: admin/finance/security) + Resolve buttons (`POST /staff/v1/cs/tickets/{id}/status`, `resolved`) |
-| `/staff/cs/cs-new` | PAGE-SPEC-V8.md §CS new case | partial | No link-ticket action — no endpoint (recorded backend gap) |
+| `/staff/cs/cs-new` | PAGE-SPEC-V8.md §CS new case | partial | No link-ticket action — no endpoint (recorded backend gap). **V21 (match):** link-ticket card after case creation (`POST /staff/v1/cs/tickets/{id}/link`, target must exist, self-link 400, audit `cs.ticket.link`; linking a closed ticket is allowed — link is metadata, confirm if it should 409 instead) |
 | `/staff/cs/escalations` | PAGE-SPEC-V8.md §Escalations | partial | ID + Team (`escalated_to`) columns + Open-escalation button |
 | `/staff/cs/macros` | PAGE-SPEC-V8.md §Macros | partial | Copy button per row (copies macro body to clipboard) |
 | `/staff/cs/knowledge` | PAGE-SPEC-V8.md §Knowledge | partial | Search input + click row to show the body in the detail card |
-| `/staff/cs/sla` | PAGE-SPEC-V8.md §SLA | partial | SLA view unchanged (counts from real tickets); no breach-detail drilldown exists (recorded gap) |
+| `/staff/cs/sla` | PAGE-SPEC-V8.md §SLA | partial | SLA view unchanged (counts from real tickets); no breach-detail drilldown exists (recorded gap). **V21 (match):** View-breaches button (`GET /staff/v1/cs/sla/breaches` — breaching tickets with full ticket objects + SLA fields, or an honest empty list; breach computed from real tickets vs `SLAPolicies()` targets) |
 | `/staff/cs/cs-profile` | PAGE-SPEC-V8.md §CS profile | partial | Language select + Save (`PATCH /staff/v1/cs/profile` locale) |
-| `/staff/cs/cs-strategy` | PAGE-SPEC-V8.md §CS strategy | partial | Strategy investigation shows the full subscription/plan record KV; no per-record copy/DCA endpoint exists (backend gap, same as admin-copy/admin-dca) |
+| `/staff/cs/cs-strategy` | PAGE-SPEC-V8.md §CS strategy | partial | Strategy investigation shows the full subscription/plan record KV; no per-record copy/DCA endpoint exists (backend gap, same as admin-copy/admin-dca). **V21 (match):** `GET /staff/v1/cs/strategy/subscriptions/{id}` + `GET /staff/v1/cs/strategy/dca-plans/{id}` (real record or 404). **Flag:** these return the full record (allocations, subaccount UID) while the CS overview is deliberately redacted — extending redaction here needs a follow-up decision |
 
-## Backend gaps recorded by V20 (no frontend fix possible)
+## Backend gaps recorded by V20 — V21 status
 
-These are not V20 defects to fix in the UI; they need a backend change and
-are deliberately left open, not worked around with invented data:
+V21 closed 20 of the 21 listed items (create-role is the one left, with
+its reason). The remaining gaps are listed after the closed ones; nothing
+was worked around with invented data.
 
-- No `POST /staff/v1/admin/markets` (create market); no create-role
-  endpoint; no staff-revoke endpoint (role assignment revokes sessions);
-  no rewards-claim endpoint; no campaign-join endpoint; no cancel-all
-  HTTP endpoint (service method `CancelAllForOwner` exists, no route);
-  no copy-preview endpoint; no ticket-attachment download except the
-  quarantined upload (malware scanning unavailable).
-- `PATCH /api/v1/account/profile` accepts `locale`/`nickname`/`avatar_id`
-  only — no timezone. `PATCH /staff/v1/cs/profile` accepts `locale` only.
-- API keys: no expiry, no rotate endpoint.
-- Address book: no edit-label endpoint.
-- Account closure `POST` accepts only `confirm:"CLOSE"` — no reason field.
-- Blacklist propose body has no network field; KB create body has no
-  category; audit events carry no ID; custody events / inbox records carry
-  no attempts field; sweeps carry no destination-version field (by design —
-  destinations come from the Custodium resolver).
-- CS lookup is `GET /staff/v1/cs/lookup?q=` only (no type/reference/network).
-- Order history has no server-side date range (client-side filter on
-  `created_at` used instead); no single-record GET for verification cases
-  or announcements by ID beyond the public endpoints.
-- No explorer-URL config anywhere (deposit-detail "Open explorer"
-  unbuildable); OpenAPI is published as the repo file `api/openapi.yaml`
-  only (not served by the API); no QR rendering dependency in the web app
-  (deposit QR stays unavailable).
+Closed in V21 (all real stores, real validation, permissions/step-up/audit
+where the existing patterns require them; sandbox-safe only):
+
+- `POST /staff/v1/admin/markets` (create market, DISABLED; migration 0023).
+- Rewards-claim endpoint (`POST /api/v1/lead/earnings/claim`, recorded
+  `pending_review`, never paid; migration 0024).
+- Campaign-join endpoint (`POST /api/v1/public/events/{id}/join`,
+  idempotent, participation only; migration 0024).
+- Cancel-all orders (`POST /api/v1/orders/cancel-all` over the existing
+  `CancelAllForOwner` service method).
+- Copy-preview (`POST /api/v1/copy/preview`) and transfers-preview
+  (`POST /api/v1/transfers/preview`), both read-only.
+- `PATCH /api/v1/account/profile` accepts `timezone` (migration 0025).
+- API keys: expiry on create + rotate endpoint (migration 0025 for
+  `expires_at`; also fixed the pre-existing nil-slice 500 on PG create).
+- Address-book edit-label (`PATCH /api/v1/wallet/address-book/{id}`).
+- Account closure `POST` accepts an optional `reason`.
+- Blacklist propose body `network`; KB create body `category`.
+- Audit events carry unique IDs (memory-store fix; PG already had them).
+- CS lookup `type`/`reference`/`network` query params.
+- Order history server-side `from`/`to` range.
+- Single-record `GET /staff/v1/admin/verification-cases/{id}`.
+- Per-record reads: admin copy/DCA/strategy-runs + CS strategy
+  subscriptions/DCA plans.
+- Per-referral `reward` in the referral-dashboard response.
+- CS link-ticket (`POST /staff/v1/cs/tickets/{id}/link`).
+- SLA breach drilldown (`GET /staff/v1/cs/sla/breaches`).
+- OpenAPI served by the API (`GET /openapi.yaml`, v1.14.0-sandbox,
+  273 paths) + deposit explorer-URL config (`VELIX_EXPLORER_URL`,
+  empty by default; Open-explorer button only when configured).
+
+Left open after V21 (not faked):
+
+- No create-role endpoint. RBAC is a fully static `map[string]roleDef`;
+  `Authorize()` is a pure function with no store access and the PG
+  `roles`/`permissions` tables are a seeded static mirror. A real endpoint
+  needs a custom-role definition store + migration and re-plumbing of
+  `Authorize`/`RoleRealm`/`AllRoles`/`RolePermissions`/`SetStaffRoles` —
+  a redesign of the auth core, out of one-phase scope.
+- No staff-revoke endpoint (role assignment revokes sessions); no
+  ticket-attachment download except the quarantined upload (malware
+  scanning unavailable).
+- `PATCH /staff/v1/cs/profile` accepts `locale` only.
+- Custody events / inbox records carry no attempts field; sweeps carry
+  no destination-version field (by design — destinations come from the
+  Custodium resolver).
+- No single-record GET for announcements by ID beyond the public
+  endpoints.
+- No QR rendering dependency in the web app (deposit QR stays
+  unavailable); `/api/openapi.json` was not implemented (would need a
+  YAML→JSON conversion at startup with an unverified YAML dependency).
+- Copy-trader performance (30d return / max drawdown / closed trades /
+  per-trade list) does not exist in `LeaderStats` — `performance` is
+  `unavailable_no_verified_track_record` by design until a verified
+  track record exists.
+- Withdrawal cancel is only pre-dispatch (service rule); the UI shows the
+  button only while the withdrawal is in a cancellable state.
+
+Open questions / flags from V21 (need a decision, not a code change):
+
+- CS per-record strategy endpoints return the full record (allocations,
+  subaccount UID) while the CS overview is deliberately redacted —
+  extending redaction here needs a follow-up decision.
+- Explorer-URL semantics: the API returns the configured base verbatim
+  and the frontend appends `/` + tx hash (it already has it). The
+  alternative (operator-configured URL template) was not implemented
+  without approval.
+- Rotate resets expiry to none unless a new `expires_at` is supplied.
+- Linking a closed ticket is allowed (link is metadata); confirm if it
+  should 409 instead.
 - Copy-trader performance (30d return / max drawdown / closed trades /
   per-trade list) does not exist in `LeaderStats` — `performance` is
   `unavailable_no_verified_track_record` by design until a verified

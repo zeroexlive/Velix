@@ -81,6 +81,7 @@ const detail = ref<Record<string, unknown> | null>(null)
 const detailEnabled = ref(false)
 const detailFallback = ref(false)
 const detailNotFound = ref(false)
+const joinState = ref('')
 const data = ref<Record<string, unknown> | null>(null)
 const error = ref('')
 const notice = ref('')
@@ -238,6 +239,17 @@ async function resetDemoBalance() {
     notice.value = props.t.resetDemoBalance ?? ''
   } catch (e) {
     error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+  }
+}
+
+async function joinCampaign() {
+  if (!detailId.value) return
+  joinState.value = ''
+  try {
+    await api(`/api/v1/public/events/${encodeURIComponent(detailId.value)}/join`, { method: 'POST' })
+    joinState.value = 'joined'
+  } catch (e) {
+    joinState.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
   }
 }
 
@@ -559,7 +571,8 @@ onMounted(() => {
       <h3>{{ t[current.key] }}</h3>
       <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.emptyPublished }}</p>
       <p v-if="slug === 'developer'" style="margin:0 18px 18px" class="flex flex-wrap gap-3">
-        <a class="vx-btn vx-btn-accent" href="https://github.com/zeroexlive/Velix/blob/main/api/openapi.yaml" target="_blank" rel="noopener">{{ t.viewApiDocs }}</a>
+        <a class="vx-btn vx-btn-accent" href="/openapi.yaml" target="_blank" rel="noopener">{{ t.viewOpenApi }}</a>
+        <a class="vx-btn" href="https://github.com/zeroexlive/Velix/blob/main/api/openapi.yaml" target="_blank" rel="noopener">{{ t.viewApiDocs }}</a>
         <button type="button" class="vx-btn" @click="go('help-public')">{{ t.helpCenter }}</button>
       </p>
     </div>
@@ -815,9 +828,9 @@ onMounted(() => {
       </tbody></table>
     </div>
 
-    <!-- V20 event detail: real campaign record from
-         GET /api/v1/public/events/{id}; Join stays disabled (no
-         campaign-join endpoint). -->
+    <!-- V21 event detail: Join now posts to the campaign-join
+         endpoint (POST /api/v1/public/events/{id}/join); signed-out
+         visitors are asked to sign in first. -->
     <div v-else-if="slug === 'event-detail' && detailId" class="vx-tablecard mt-5">
       <template v-if="detailNotFound">
         <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.events }}</span>
@@ -831,9 +844,10 @@ onMounted(() => {
         <p style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.category }}: {{ (detail.data as Record<string, unknown> | undefined)?.category ?? '—' }} · {{ t.status }}: {{ detail.status ?? '—' }}</p>
         <p style="margin:0 18px 18px">{{ detail.body ?? '—' }}</p>
         <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
-          <button type="button" class="vx-btn vx-btn-accent" disabled>{{ t.joinCampaign }}</button>
+          <button type="button" class="vx-btn vx-btn-accent" :disabled="joinState === 'joined'" @click="joinCampaign">{{ joinState === 'joined' ? t.joinedCampaign : t.joinCampaign }}</button>
           <button type="button" class="vx-btn" @click="go('events')">{{ t.backToEvents }}</button>
         </p>
+        <p v-if="joinState && joinState !== 'joined'" style="margin:0 18px 18px" class="text-sm text-subdued">{{ joinState }}</p>
       </template>
     </div>
 

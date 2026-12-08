@@ -176,6 +176,18 @@ func (s *MemoryStore) DeleteAddressBookEntry(_ context.Context, uid, id string) 
 	return nil
 }
 
+func (s *MemoryStore) UpdateAddressBookLabel(_ context.Context, uid, id, label string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.addressBook[id]
+	if !ok || e.OwnerUID != uid {
+		return ErrNotFound
+	}
+	e.Label = label
+	s.addressBook[id] = e
+	return nil
+}
+
 func (s *MemoryStore) AddressBookLookup(_ context.Context, uid, network, assetID, address, memo string) (AddressBookEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -202,7 +202,7 @@ func accountView(acc auth.Account) map[string]any {
 		// Customers see/share only the 10-digit public UID; the internal
 		// vx_ principal id never leaves the server for customers.
 		"uid": acc.DisplayUID(), "realm": acc.Realm, "email": acc.Email,
-		"locale": acc.Locale, "status": acc.Status, "roles": acc.Roles,
+		"locale": acc.Locale, "timezone": acc.Timezone, "status": acc.Status, "roles": acc.Roles,
 		"permissions": permStrs, "mfa_enabled": acc.TOTPEnabled,
 		"mfa_required":   acc.MFARequired,
 		"email_verified": acc.EmailVerifiedAt != nil,

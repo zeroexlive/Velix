@@ -198,6 +198,14 @@ func (s *PostgresStore) DeleteAddressBookEntry(ctx context.Context, uid, id stri
 	return err
 }
 
+func (s *PostgresStore) UpdateAddressBookLabel(ctx context.Context, uid, id, label string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE address_book SET label=$3 WHERE id=$1 AND owner_uid=$2`, id, uid, label)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (s *PostgresStore) AddressBookLookup(ctx context.Context, uid, network, assetID, address, memo string) (AddressBookEntry, error) {
 	return scanAddressBook(s.Pool.QueryRow(ctx, `SELECT `+abCols+` FROM address_book
 		WHERE owner_uid=$1 AND network=$2 AND asset_id=$3 AND address=$4 AND memo=$5`,

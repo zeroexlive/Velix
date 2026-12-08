@@ -62,6 +62,8 @@ func (s *Server) registerSupportRoutes() {
 		staff(rbac.PermSupportMacroManage, s.handleCSDeleteMacro))
 	s.mux.HandleFunc("GET /staff/v1/cs/lookup",
 		staff(rbac.PermSupportCaseRead, s.handleCSLookup))
+	s.mux.HandleFunc("POST /staff/v1/cs/tickets/{id}/link",
+		staff(rbac.PermSupportTicketReply, s.handleCSLinkTicket))
 	s.mux.HandleFunc("GET /staff/v1/cs/customers/{uid}",
 		staff(rbac.PermSupportCaseRead, s.handleCSCustomer))
 	s.mux.HandleFunc("GET /staff/v1/cs/orders/{id}",
@@ -280,6 +282,26 @@ func (s *Server) csReply(w http.ResponseWriter, r *http.Request, visibility stri
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": t})
 }
 
+func (s *Server) handleCSLinkTicket(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		TicketID string `json:"ticket_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.TicketID) == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "ticket_id required")
+		return
+	}
+	t, err := s.support.LinkTicket(r.Context(), r.PathValue("id"), req.TicketID)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "cs.ticket.link", t.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": t})
+}
+
 func (s *Server) handleCSTicketReply(w http.ResponseWriter, r *http.Request) {
 	s.csReply(w, r, support.VisibilityCustomer)
 }
@@ -443,44 +465,76 @@ func redactedCustomer(acc auth.Account) map[string]any {
 // or ticket id to a redacted summary. No secrets, no full contact data.
 func (s *Server) handleCSLookup(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "q required")
+	ref := strings.TrimSpace(r.URL.Query().Get("reference"))
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
+	network := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("network")))
+	value := ref
+	if value == "" {
+		value = q
+	}
+	if value == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "q or reference required")
+		return
+	}
+	switch kind {
+	case "", "customer", "ticket", "deposit", "withdrawal", "order":
+	default:
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown lookup type")
+		return
+	}
+	if network != "" && kind != "" && kind != "deposit" && kind != "withdrawal" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "network only applies to deposit/withdrawal lookups")
 		return
 	}
 	ctx := r.Context()
-	if acc, err := s.resolveCustomerUID(ctx, q); err == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "customer", "customer": redactedCustomer(acc)})
-		return
-	}
-	if acc, err := s.auth.Store.AccountByEmail(ctx, identity.RealmCustomer, strings.ToLower(q)); err == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "customer", "customer": redactedCustomer(acc)})
-		return
-	}
-	if t, err := s.support.Store.TicketByID(ctx, q); err == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "ticket", "ticket": t})
-		return
-	}
-	if d, err := s.deposits.GetDepositStaff(ctx, q); err == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "deposit", "deposit": map[string]any{
-			"id": d.ID, "owner_uid_masked": s.maskedCustomerUID(ctx, d.OwnerUID), "network": d.Network,
-			"asset_id": d.AssetID, "status": d.Status, "tx_hash_masked": maskMiddle(d.TxHash),
-			"canonical_amount_atomic": d.CanonicalAmountAtomic, "created_at": d.CreatedAt,
-		}})
-		return
-	}
-	if wd, err := s.withdrawals.StaffGet(ctx, q); err == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "withdrawal", "withdrawal": map[string]any{
-			"id": wd.ID, "owner_uid_masked": s.maskedCustomerUID(ctx, wd.OwnerUID), "network": wd.Network,
-			"asset_id": wd.AssetID, "status": wd.Status,
-			"destination_masked": maskMiddle(wd.DestinationAddress),
-			"gross_atomic":       wd.GrossAtomic, "created_at": wd.CreatedAt,
-		}})
-		return
-	}
-	for _, m := range s.trading.Markets() {
-		if o, err := s.trading.OrderByID(ctx, m.Symbol, "", q); err == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"kind": "order", "order": redactedOrder(o)})
+	want := func(k string) bool { return kind == "" || kind == k }
+	if want("customer") {
+		if acc, err := s.resolveCustomerUID(ctx, value); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"kind": "customer", "customer": redactedCustomer(acc)})
 			return
+		}
+		if acc, err := s.auth.Store.AccountByEmail(ctx, identity.RealmCustomer, strings.ToLower(value)); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"kind": "customer", "customer": redactedCustomer(acc)})
+			return
+		}
+	}
+	if want("ticket") {
+		if t, err := s.support.Store.TicketByID(ctx, value); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"kind": "ticket", "ticket": t})
+			return
+		}
+	}
+	if want("deposit") {
+		if d, err := s.deposits.GetDepositStaff(ctx, value); err == nil {
+			if network == "" || d.Network == network {
+				writeJSON(w, http.StatusOK, map[string]any{"kind": "deposit", "deposit": map[string]any{
+					"id": d.ID, "owner_uid_masked": s.maskedCustomerUID(ctx, d.OwnerUID), "network": d.Network,
+					"asset_id": d.AssetID, "status": d.Status, "tx_hash_masked": maskMiddle(d.TxHash),
+					"canonical_amount_atomic": d.CanonicalAmountAtomic, "created_at": d.CreatedAt,
+				}})
+				return
+			}
+		}
+	}
+	if want("withdrawal") {
+		if wd, err := s.withdrawals.StaffGet(ctx, value); err == nil {
+			if network == "" || wd.Network == network {
+				writeJSON(w, http.StatusOK, map[string]any{"kind": "withdrawal", "withdrawal": map[string]any{
+					"id": wd.ID, "owner_uid_masked": s.maskedCustomerUID(ctx, wd.OwnerUID), "network": wd.Network,
+					"asset_id": wd.AssetID, "status": wd.Status,
+					"destination_masked": maskMiddle(wd.DestinationAddress),
+					"gross_atomic":       wd.GrossAtomic, "created_at": wd.CreatedAt,
+				}})
+				return
+			}
+		}
+	}
+	if want("order") {
+		for _, m := range s.trading.Markets() {
+			if o, err := s.trading.OrderByID(ctx, m.Symbol, "", value); err == nil {
+				writeJSON(w, http.StatusOK, map[string]any{"kind": "order", "order": redactedOrder(o)})
+				return
+			}
 		}
 	}
 	writeError(w, idFrom(r), http.StatusNotFound, "not_found", "no match for lookup")

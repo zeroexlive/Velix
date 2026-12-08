@@ -132,6 +132,12 @@ func main() {
 
 	// Phase 8: copy/DCA/MM gated workstreams, disabled unless
 	// VELIX_STRATEGIES=true in sandbox.
+	// V21: restore runtime-created (DISABLED) markets persisted by admin
+	// create first, so LoadHalts below covers them too; modelled
+	// registry symbols are skipped by LoadMarkets.
+	if err := trd.LoadMarkets(context.Background()); err != nil {
+		log.Warn("market load failed", "error", err.Error())
+	}
 	if err := trd.LoadHalts(context.Background()); err != nil {
 		log.Warn("market halt load failed", "error", err.Error())
 	}

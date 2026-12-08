@@ -40,6 +40,7 @@ type APIKey struct {
 	Scopes      []string   `json:"scopes"`
 	IPAllowlist []string   `json:"ip_allowlist"`
 	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"` // nil = never expires
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
 }

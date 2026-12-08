@@ -42,6 +42,7 @@ const (
 	PermPolicyPropose          Permission = "policy.propose"
 	PermPolicyApprove          Permission = "policy.approve"
 	PermMarketList             Permission = "market.list"
+	PermMarketCreate           Permission = "market.create" // V21: create a DISABLED market (listing_admin only; enabling stays operator config)
 	PermMarketPauseEmergency   Permission = "market.pause.emergency"
 	PermStaffProvision         Permission = "staff.provision"
 	PermUserRestrictPropose    Permission = "admin.user.restrict.propose"
@@ -130,7 +131,7 @@ var roles = map[string]roleDef{
 		PermMarketPauseEmergency, PermEmergencyHalt, PermEmergencyResumeApprove, PermAuditRead,
 		PermStrategyHalt, PermLaunchGateRead, PermLaunchGatePropose, PermLaunchGateApprove, PermIncidentManage, PermEmailRead, PermBlacklistPropose, PermBlacklistApprove, PermVerificationRead, PermVerificationReview, PermMonitoringRead, PermWebhooksRead, PermCustodyRead, PermGrowthRead, PermGrowthPolicyApprove),
 	RoleListingAdmin: def(identity.RealmStaff,
-		PermAdminUserRead, PermMarketList, PermMarketMakerManage),
+		PermAdminUserRead, PermMarketList, PermMarketCreate, PermMarketMakerManage),
 	RoleAuditor: def(identity.RealmStaff,
 		PermAdminUserRead, PermFinanceRead, PermTreasuryRead, PermAuditRead, PermAuditExport, PermLaunchGateRead, PermMonitoringRead, PermEmailRead, PermWebhooksRead, PermCustodyRead, PermVerificationRead, PermGrowthRead),
 }

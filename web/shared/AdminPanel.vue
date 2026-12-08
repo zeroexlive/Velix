@@ -36,6 +36,38 @@ const customers = ref<{ uid: string; email: string; status: string; created_at?:
 const staffList = ref<{ uid: string; email: string; status: string; roles?: string[]; mfa_enabled?: boolean }[]>([])
 const search = ref('')
 const markets = ref<{ symbol: string; display: string; status: string; tick_atomic?: string; lot_atomic?: string; min_notional_atomic?: string }[]>([])
+const newMarketSymbol = ref('')
+const newMarketBase = ref('')
+const newMarketTick = ref('')
+const newMarketLot = ref('')
+const newMarketMinNotional = ref('')
+const marketNotice = ref('')
+
+async function createMarket() {
+  marketNotice.value = ''
+  try {
+    await api('/staff/v1/admin/markets', {
+      method: 'POST',
+      body: JSON.stringify({
+        symbol: newMarketSymbol.value,
+        base_asset: newMarketBase.value,
+        quote_asset: 'USDT',
+        tick_atomic: newMarketTick.value,
+        lot_atomic: newMarketLot.value,
+        min_notional_atomic: newMarketMinNotional.value,
+      }),
+    })
+    marketNotice.value = 'marketCreated'
+    newMarketSymbol.value = ''
+    newMarketBase.value = ''
+    newMarketTick.value = ''
+    newMarketLot.value = ''
+    newMarketMinNotional.value = ''
+    await load()
+  } catch (e) {
+    marketNotice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
+  }
+}
 const audit = ref<{ action: string; actor_uid: string; resource: string; created_at: string }[]>([])
 const strategyOverview = ref<Record<string, unknown> | null>(null)
 const announcements = ref<{ id: string; slug: string; status: string; category?: string; titles?: Record<string, string>; updated_at?: string }[]>([])
@@ -380,6 +412,15 @@ onMounted(load)
     <div v-else-if="tab === 'markets'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.markets }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.marketSymbol }}<input v-model="newMarketSymbol" placeholder="BNBUSDT" /></label>
+          <label>{{ props.t.baseAsset }}<input v-model="newMarketBase" placeholder="BNB" /></label>
+          <label>{{ props.t.tickAtomic }}<input v-model="newMarketTick" placeholder="10000000000000000" /></label>
+          <label>{{ props.t.lotAtomic }}<input v-model="newMarketLot" placeholder="1000000000000000" /></label>
+          <label>{{ props.t.minNotionalAtomic }}<input v-model="newMarketMinNotional" placeholder="10000000000000000000" /></label>
+          <button type="button" class="vx-btn vx-btn-dark" @click="createMarket">{{ props.t.createMarket }}</button>
+        </div>
+        <p v-if="marketNotice" class="vx-noticebox">{{ marketNotice === 'marketCreated' ? props.t.marketCreated : marketNotice }}</p>
         <table>
           <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.tickSize }}</th><th>{{ props.t.lotSize }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
           <tbody>

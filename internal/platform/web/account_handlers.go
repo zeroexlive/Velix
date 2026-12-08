@@ -88,6 +88,7 @@ func (s *Server) registerAccountRoutes() {
 	s.mux.HandleFunc("GET /api/v1/account/api-keys", cust(profile, s.handleListAPIKeys))
 	s.mux.HandleFunc("POST /api/v1/account/api-keys", cust(profile, s.requireStepUp(s.handleCreateAPIKey)))
 	s.mux.HandleFunc("DELETE /api/v1/account/api-keys/{id}", cust(profile, s.requireStepUp(s.handleRevokeAPIKey)))
+	s.mux.HandleFunc("POST /api/v1/account/api-keys/{id}/rotate", cust(profile, s.requireStepUp(s.handleRotateAPIKey)))
 
 	s.mux.HandleFunc("GET /api/v1/account/notifications", cust(profile, s.handleNotifications))
 	s.mux.HandleFunc("POST /api/v1/account/notifications/{id}/read", cust(profile, s.handleNotificationRead))
@@ -200,6 +201,7 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	ac := authFrom(r)
 	var body struct {
 		Locale   *string `json:"locale"`
+		Timezone *string `json:"timezone"`
 		Nickname *string `json:"nickname"`
 		AvatarID *string `json:"avatar_id"`
 	}
@@ -217,6 +219,17 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		acc.Locale = *body.Locale
+	}
+	if body.Timezone != nil {
+		if _, err := time.LoadLocation(*body.Timezone); err != nil {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown timezone")
+			return
+		}
+		if err := s.auth.Store.UpdateTimezone(r.Context(), identity.RealmCustomer, ac.Account.UID, *body.Timezone); err != nil {
+			s.authError(w, r, err)
+			return
+		}
+		acc.Timezone = *body.Timezone
 	}
 	if body.Nickname != nil || body.AvatarID != nil {
 		nickname, avatarID := acc.Nickname, acc.AvatarID
@@ -248,10 +261,42 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"account": accountView(acc)})
 }
 
+// parseHistoryDate accepts RFC3339 or a YYYY-MM-DD date (UTC day).
+func parseHistoryDate(v string, endOfDay bool) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	d, err := time.Parse("2006-01-02", v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("date must be RFC3339 or YYYY-MM-DD")
+	}
+	if endOfDay {
+		return d.Add(24*time.Hour - time.Nanosecond), nil
+	}
+	return d, nil
+}
+
 func (s *Server) handleHistoryOrders(w http.ResponseWriter, r *http.Request) {
 	ac := authFrom(r)
 	symbol := strings.ToUpper(r.URL.Query().Get("symbol"))
 	status := r.URL.Query().Get("status")
+	var from, to time.Time
+	if v := r.URL.Query().Get("from"); v != "" {
+		t, err := parseHistoryDate(v, false)
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", err.Error())
+			return
+		}
+		from = t
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		t, err := parseHistoryDate(v, true)
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", err.Error())
+			return
+		}
+		to = t
+	}
 	var orders []*trading.Order
 	var err error
 	if symbol != "" {
@@ -272,6 +317,19 @@ func (s *Server) handleHistoryOrders(w http.ResponseWriter, r *http.Request) {
 			if string(o.Status) == status {
 				filtered = append(filtered, o)
 			}
+		}
+		orders = filtered
+	}
+	if !from.IsZero() || !to.IsZero() {
+		var filtered []*trading.Order
+		for _, o := range orders {
+			if !from.IsZero() && o.CreatedAt.Before(from) {
+				continue
+			}
+			if !to.IsZero() && o.CreatedAt.After(to) {
+				continue
+			}
+			filtered = append(filtered, o)
 		}
 		orders = filtered
 	}
@@ -561,12 +619,22 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		Name        string   `json:"name"`
 		Scopes      []string `json:"scopes"`
 		IPAllowlist []string `json:"ip_allowlist"`
+		ExpiresAt   string   `json:"expires_at"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	key, secret, err := s.account.CreateAPIKey(r.Context(), ac.Account.UID,
-		body.Name, body.Scopes, body.IPAllowlist)
+	var expiresAt *time.Time
+	if strings.TrimSpace(body.ExpiresAt) != "" {
+		t, err := time.Parse(time.RFC3339, body.ExpiresAt)
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "expires_at must be RFC3339")
+			return
+		}
+		expiresAt = &t
+	}
+	key, secret, err := s.account.CreateAPIKeyWithExpiry(r.Context(), ac.Account.UID,
+		body.Name, body.Scopes, body.IPAllowlist, expiresAt)
 	if err != nil {
 		s.accountError(w, r, err)
 		return
@@ -576,6 +644,36 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"api_key": key, "secret": secret,
 		"note": "secret is shown once and stored only as a hash; keys cannot withdraw or change security settings",
+	})
+}
+
+func (s *Server) handleRotateAPIKey(w http.ResponseWriter, r *http.Request) {
+	ac := authFrom(r)
+	var body struct {
+		ExpiresAt string `json:"expires_at"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	var expiresAt *time.Time
+	if strings.TrimSpace(body.ExpiresAt) != "" {
+		t, err := time.Parse(time.RFC3339, body.ExpiresAt)
+		if err != nil {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "expires_at must be RFC3339")
+			return
+		}
+		expiresAt = &t
+	}
+	key, secret, err := s.account.RotateAPIKey(r.Context(), ac.Account.UID, r.PathValue("id"), expiresAt)
+	if err != nil {
+		s.accountError(w, r, err)
+		return
+	}
+	s.notifySecurity(r.Context(), ac.Account.UID, "api_key_rotated:"+key.ID,
+		"API key rotated: "+key.Name)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"api_key": key, "secret": secret,
+		"note": "old secret revoked; new secret is shown once and stored only as a hash",
 	})
 }
 

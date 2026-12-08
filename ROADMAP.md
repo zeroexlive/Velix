@@ -333,6 +333,42 @@ shots. CI is still not live (V14 403 stands;
 `.github/workflows/ci.yml` not in this commit's scope). No custody,
 matching, ledger, RBAC, launch-gate, or production change.
 
+### V21 — Backend gaps from the V20 audit (this branch, not pushed)
+
+Closes the V20 backend gaps implementable without external evidence
+and wires the frontend to them: market creation (disabled),
+rewards-claim (recorded, never paid), campaign-join (participation
+only), cancel-all orders, copy/transfer previews (read-only), profile
+timezone, API-key expiry + rotate, address-book edit-label, closure
+reason, blacklist network, KB category, audit event IDs, CS lookup
+type/reference/network, order-history server-side date range,
+per-record admin + CS reads (verification cases, copy subscriptions,
+DCA plans, strategy runs), per-referral reward, link-ticket, SLA
+breach drilldown, OpenAPI served at `GET /openapi.yaml` + deposit
+explorer-URL config (`VELIX_EXPLORER_URL`, empty by default; no URL
+ever guessed). Spec fidelity: match 93 / partial 28 / blocked 10 →
+match 110 / partial 11 / blocked 10 — 17 pages moved partial to
+match; the per-page table is in `docs/reference-fidelity.md`. Left
+open: create-role (needs a custom-role store + RBAC redesign, not
+faked) and the 11 remaining partial pages (copy-trading/copy-trader
+performance values, verification KYC, user-detail ledger links,
+verification-queue KYC, roles, webhooks attempts, monitoring alerts,
+CS user/order/withdrawal detail gaps) plus the 10 blocked-external
+pages. 37 new i18n keys × 9 locales (574/locale, English fallback,
+unreviewed). Full verification re-run (gofmt clean, go vet pass, go
+test 166/166 with live PostgreSQL 16 — fresh migrate 25/25 twice,
+govulncheck clean, npm build pass, API smoke incl. a 41-check live
+endpoint smoke, OpenAPI v1.14.0-sandbox, 273 paths). Locale matrix
+re-run: **1,179/1,179, 131/131 in every locale**. Screenshots
+re-captured (1440×900), including every page changed/wired in V21.
+CI is still not live (V14 403 stands; `.github/workflows/ci.yml`
+not in this commit's scope). No custody, matching, ledger, RBAC,
+launch-gate, or production change. One real bug found and fixed by
+the V21 smoke: API-key creation with no scopes/allowlist returned
+500 on PostgreSQL (nil slices hit NOT NULL columns — pre-existing);
+the service now normalises both to empty arrays, covered by
+`TestPostgresAccountStore`.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

@@ -32,6 +32,7 @@ func (s *Server) registerWithdrawalRoutes() {
 	s.mux.HandleFunc("GET /api/v1/wallet/address-book", cust(s.handleListAddressBook))
 	s.mux.HandleFunc("POST /api/v1/wallet/address-book", cust(s.requireStepUp(s.handleAddAddressBook)))
 	s.mux.HandleFunc("DELETE /api/v1/wallet/address-book/{id}", cust(s.requireStepUp(s.handleDeleteAddressBook)))
+	s.mux.HandleFunc("PATCH /api/v1/wallet/address-book/{id}", cust(s.requireStepUp(s.handleUpdateAddressBookLabel)))
 
 	staff := func(perm rbac.Permission, h http.HandlerFunc) http.HandlerFunc {
 		return s.authed(identity.RealmStaff, s.requirePerm(perm, h))
@@ -240,6 +241,22 @@ func (s *Server) handleDeleteAddressBook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
+}
+
+func (s *Server) handleUpdateAddressBookLabel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Label string `json:"label"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	entry, err := s.withdrawals.UpdateAddressBookLabel(r.Context(),
+		authFrom(r).Account.UID, r.PathValue("id"), body.Label)
+	if err != nil {
+		s.withdrawalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"address_book_entry": entry})
 }
 
 // --- Staff finance ---
