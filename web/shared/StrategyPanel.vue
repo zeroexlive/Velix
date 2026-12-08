@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
-import identityArt from './assets/identity.webp'
-import tradeArt from './assets/trade.webp'
+import identityArt from './assets/identity.svg'
+import tradeArt from './assets/trade.svg'
 
 // Phase 8 copy/DCA panel: real APIs, honest disabled/empty states.
 // Leaders show actual local fills only; performance is unavailable,

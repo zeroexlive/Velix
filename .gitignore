@@ -4,3 +4,6 @@ web/dist/
 .env
 .env.*
 !.env.example
+# Pack brand-art renders are untracked by design (V15): the frontend uses
+# original tracked SVG illustrations in web/shared/assets/*.svg instead.
+web/shared/assets/*.webp

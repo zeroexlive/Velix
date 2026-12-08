@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 512" role="img" aria-label="Identity">
+  <!-- Original Velix illustration, created for V15 (2026-12-08). Replaces the
+       untracked pack photo-render `identity.webp`; no pack content is used. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f6ea"/>
+      <stop offset="1" stop-color="#d9e6c6"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e8ebe2"/>
+      <stop offset="0.55" stop-color="#c3c9bb"/>
+      <stop offset="1" stop-color="#9aa392"/>
+    </linearGradient>
+  </defs>
+  <rect width="768" height="512" fill="url(#bg)"/>
+  <circle cx="648" cy="86" r="118" fill="#b7f99b" opacity="0.35"/>
+  <circle cx="84" cy="436" r="96" fill="#ffffff" opacity="0.35"/>
+  <path d="M-20 428 C 180 316 330 478 520 384 S 700 306 792 348" fill="none" stroke="#c9cec2" stroke-width="26" stroke-linecap="round"/>
+  <rect x="150" y="96" width="320" height="320" rx="46" fill="#b7f99b" opacity="0.38" stroke="#246344" stroke-width="4"/>
+  <rect x="174" y="120" width="272" height="272" rx="34" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.7"/>
+  <circle cx="310" cy="222" r="60" fill="#246344"/>
+  <path d="M206 416 C206 330 252 296 310 296 C368 296 414 330 414 416 Z" fill="#246344"/>
+  <circle cx="596" cy="238" r="104" fill="url(#silver)" stroke="#8f978c" stroke-width="3"/>
+  <circle cx="596" cy="238" r="84" fill="none" stroke="#f4f4ef" stroke-width="4" opacity="0.8"/>
+  <text x="596" y="272" text-anchor="middle" font-family="Arial, sans-serif" font-size="124" font-weight="800" fill="#246344">&#8383;</text>
+</svg>

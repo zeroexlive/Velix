@@ -3,14 +3,14 @@ import { computed, onMounted, ref, watchEffect } from 'vue'
 import { LOCALES, lookupLocale } from './i18n/registry'
 import messages from './i18n/messages.json'
 import logoUrl from './assets/velix-logo.svg'
-import tradeArt from './assets/trade.webp'
-import tradeSmall from './assets/trade-small.webp'
-import identityArt from './assets/identity.webp'
-import identitySmall from './assets/identity-small.webp'
-import securitySmall from './assets/security-small.webp'
-import walletSmall from './assets/wallet-small.webp'
-import walletArt from './assets/wallet.webp'
-import securityArt from './assets/security.webp'
+import tradeArt from './assets/trade.svg'
+import tradeSmall from './assets/trade.svg'
+import identityArt from './assets/identity.svg'
+import identitySmall from './assets/identity.svg'
+import securitySmall from './assets/security.svg'
+import walletSmall from './assets/wallet.svg'
+import walletArt from './assets/wallet.svg'
+import securityArt from './assets/security.svg'
 import AuthPanel from './AuthPanel.vue'
 import TraderPanel from './TraderPanel.vue'
 import FinancePanel from './FinancePanel.vue'
@@ -30,7 +30,8 @@ import { api } from './api'
 // Shell layout per pack previews: customer = editorial top nav + hero
 // (home.webp) + shortcut cards + auth split (login.webp, identity art);
 // staff = console rail + top bar (admin-overview/cs-overview.webp).
-// Brand art is the exact supplied WebP (SHA-verified, asset inventory).
+// Brand art is original Velix SVG illustration (V15), tracked in
+// web/shared/assets/*.svg; the pack's untracked .webp renders are gone.
 // Markets/withdrawals disabled by default; no fake data is ever shown.
 const props = defineProps<{ workspace: 'trader' | 'admin' | 'support' }>()
 

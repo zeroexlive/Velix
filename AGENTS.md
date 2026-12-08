@@ -1241,3 +1241,78 @@ the snapshot-push file list (as `ci.yml` was in V11); the pushable
 files are `docs/ci-workflow.md`, `docs/verification.md`,
 `AGENTS.md`, `README.md`, `ROADMAP.md`. Not pushed; push/merge
 awaits user approval (one commit, push, merge).
+
+## V15 — Frontend art gap fixed (2026-12-08, branch `v15-frontend-art`, not pushed)
+
+Delivered: the 8 untracked pack `.webp` brand-art files (no licence
+covered them; a fresh clone could not build the frontend) are gone
+from the build. 4 original SVG illustrations created for this
+commit — `web/shared/assets/trade.svg` (silver ₿ coin + rising
+chart line/arrow), `wallet.svg` (wallet + clasp + coin),
+`security.svg` (shield + checkmark in a glass tile),
+`identity.svg` (person tile + coin) — flat geometric style in the
+site's own tokens (`--vx-green` `#246344`, `--vx-accent` `#b7f99b`,
+pale-green gradient), 768×512 like the renders they replace. All 10
+importing Vue files updated (`AppShell`, `HomeMarketing`,
+`PublicPanel`, `TraderPanel`, `CoveragePanel`, `DemoPanel`,
+`ReferralPanel`, `StrategyPanel`, `TicketsPanel`,
+`WithdrawalPanel`); the 4 `-small` imports in `AppShell.vue` reuse
+the same SVGs (smalls were half-size copies of the same art). No
+layout, CSS, or component logic changed; every image is still a
+decorative `<img alt="">` with the same `object-fit: cover` sizing.
+`.gitignore` now excludes `web/shared/assets/*.webp`. The pack
+`.webp` files were not tracked, copied into the repo, or claimed
+under any licence; the working-tree copies are kept only outside
+the repo at `/tmp/velix-v15-webp-backup/`. `docs/verification.md`
+(V15 section + Brand art rewritten), `docs/ci-workflow.md` (art
+caveat corrected), `README.md` (build note), `ROADMAP.md` (V15
+section) updated in the same commit.
+
+Verified (exact):
+- Frontend build with the 8 `.webp` files moved out of the tree:
+  `npm run build` (`vue-tsc --noEmit` + Vite, Node v24.22.1) pass,
+  3 entries. All 4 SVGs confirmed in the built bundle (3 base64
+  data URLs + `security.svg` URL-encoded — Vite's two inlining
+  forms; decoded and checked: aria-labels, shield path, checkmark).
+  Counter-check: deleting `security.svg` fails the build, so the
+  import is live. Wallet coin nudged up in-frame after the first
+  capture showed it half-clipped by the card crop; rebuilt + re-shot.
+- Fresh-clone proof: `git clone` of this branch into
+  `~/workspace/velix-v15-fresh`, `npm ci`, `npm run build` — pass,
+  exit 0, with no `.webp` anywhere in the clone. (First attempt in
+  `/tmp` failed on a corrupt `npm ci`: the 512M `/tmp` tmpfs was
+  100% full and truncated `node_modules/typescript/package.json`
+  to 0 bytes — environment failure, not repo failure; re-ran on
+  disk-backed `~/workspace`.)
+- `go vet ./...` pass; `gofmt -l cmd internal sdk` clean;
+  `go test -count=1 ./...` pass, 23 packages, 144 `func Test…`
+  without PG and 144/144 with live PostgreSQL 16
+  (`VELIX_TEST_DATABASE_URL`, DB `velix_test`, role `velix` —
+  recreated on this cell); all 5 `TestPostgres…` PASS (account,
+  auth, ledger conservation, trading, withdrawals).
+- Fresh migrate twice on a fresh DB: 21/21 applied, then "no
+  pending migrations" (`VELIX_DATABASE_URL`).
+- `govulncheck ./...`: No vulnerabilities found.
+- API smoke (in-memory sandbox): `/healthz` ok, `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`; home 200, faq fa 200,
+  markets losers 200, bogus 400. OpenAPI parses, v1.11.0-sandbox,
+  256 paths.
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0
+  (`/tmp/chs/`, re-downloaded — the dir was gone) in
+  `~/workspace/your_files/velix-v15-screenshots/` (home, markets,
+  faq, network-status, all 1440×900, plus trust-cards): new art
+  visible in hero, trust cards, splitcards, shortcut cards; layout
+  and states unchanged vs V14. Look change, stated honestly: flat
+  vector art instead of photorealistic 3D renders — same palette
+  and framing, flatter/more graphic read.
+
+Failed / unrun (honest):
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V14);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

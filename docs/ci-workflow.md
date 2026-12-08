@@ -72,12 +72,11 @@ Notes on the first run:
   verbose output; two immediate re-runs passed 144/144. Cause not
   captured — treat a lone first-run failure as a flake to re-run,
   not as a code defect, unless it reproduces.
-- `npm ci` in the `web` job will fail on a fresh clone until the 8
-  `.webp` art files are tracked or replaced (see
-  `docs/verification.md`, "Brand art"). They are untracked local
-  files copied from the agent pack; the `web` job as written does
-  not have them. If the `web` job fails on missing art, that is the
-  known art gap, not a workflow bug.
+- `npm ci` in the `web` job works on a fresh clone since V15: the
+  8 untracked pack `.webp` art files were replaced by tracked
+  original SVGs (`web/shared/assets/*.svg`), so no pack files are
+  needed (see `docs/verification.md`, V15 section). Before V15
+  the `web` job failed on missing art; that gap is closed.
 - The workflow runs on push to `main` and on pull requests to
   `main`. It needs no secrets and touches no live service: sandbox
   only, no real funds, no live Custodium/Ourbit.

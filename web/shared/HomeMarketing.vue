@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api } from './api'
-import tradeArt from './assets/trade.webp'
-import walletArt from './assets/wallet.webp'
-import securityArt from './assets/security.webp'
-import identityArt from './assets/identity.webp'
+import tradeArt from './assets/trade.svg'
+import walletArt from './assets/wallet.svg'
+import securityArt from './assets/security.svg'
+import identityArt from './assets/identity.svg'
 import { FOOTER_GROUPS } from './publicNav'
 
 // Home marketing sequence per PUBLIC-SITE-V10.md: announcement strip,

@@ -3,8 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
 import { formatAssetAtomic, formatAtomic } from './format'
-import walletArt from './assets/wallet.webp'
-import identityArt from './assets/identity.webp'
+import walletArt from './assets/wallet.svg'
+import identityArt from './assets/identity.svg'
 
 // Coverage tranche 1 panel: dedicated detail views, help/KB, incidents,
 // blacklist, verification records, transfers, closure, attachments,
