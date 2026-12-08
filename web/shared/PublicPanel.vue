@@ -21,18 +21,16 @@ const sections: { slug: string; key: string; path?: string }[] = [
   { slug: 'status', key: 'systemStatus', path: '/api/v1/public/status' },
   { slug: 'network-status', key: 'networkStatus', path: '/api/v1/public/network-status' },
   { slug: 'announcements', key: 'announcements' },
-  // V17: announcement-detail had no section, so the hash silently fell
-  // back to home. It renders the real published list (pathFor below);
-  // a per-announcement #/announcement-detail/<id> detail view using
-  // GET /api/v1/public/announcements/{id} is still open.
+  // V18: #/announcement-detail/<id> renders the per-announcement
+  // detail (GET /api/v1/public/announcements/{id}); without an id it
+  // renders the real published list (pathFor below).
   { slug: 'announcement-detail', key: 'announcements' },
   { slug: 'help-public', key: 'helpCenter' },
   { slug: 'faq', key: 'faq' },
   { slug: 'copy-trading', key: 'copyTrading', path: '/api/v1/public/copy/leaders' },
-  // V17: copy-trader (leader detail concept) had no section, so the hash
-  // silently fell back to home. It renders the real leaders list, same
-  // endpoint as copy-trading (help/help-article precedent); a per-leader
-  // #/copy-trader/<id> detail view is still open (see docs/public-site.md).
+  // V18: #/copy-trader/<id> renders the per-leader detail (GET
+  // /api/v1/public/copy/leaders/{id}); without an id it renders the
+  // real leaders list, same endpoint as copy-trading.
   { slug: 'copy-trader', key: 'copyTrading', path: '/api/v1/public/copy/leaders' },
   { slug: 'dca', key: 'dca', path: '/api/v1/public/pages/dca' },
   { slug: 'strategy-risk', key: 'strategies', path: '/api/v1/public/pages/strategy-risk' },
@@ -61,11 +59,26 @@ const sections: { slug: string; key: string; path?: string }[] = [
   { slug: 'help-article', key: 'helpArticle' },
 ]
 
-function slugFromHash(): string {
-  const raw = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] ?? ''
-  return sections.some((s) => s.slug === raw) ? raw : 'home'
+function hashParts(): { slug: string; id: string } {
+  const parts = location.hash.replace(/^#\/?/, '').split(/[/?]/)
+  const raw = parts[0] ?? ''
+  const slug = sections.some((s) => s.slug === raw) ? raw : 'home'
+  // V18: per-item detail id, e.g. #/copy-trader/<id> or
+  // #/announcement-detail/<id>. Only the two detail slugs use it;
+  // any other slug ignores the extra segment and renders its list.
+  const id = slug === raw && ['copy-trader', 'announcement-detail'].includes(slug) ? (parts[1] ?? '') : ''
+  return { slug, id }
 }
-const slug = ref<string>(slugFromHash())
+const slug = ref<string>(hashParts().slug)
+const detailId = ref<string>(hashParts().id)
+// V18 detail state: the inner record from the detail endpoint
+// (leader stats / announcement), the leader endpoint's `enabled`
+// flag, the announcement endpoint's locale-fallback flag, and the
+// honest not-found state for an unknown id (never home, never fake).
+const detail = ref<Record<string, unknown> | null>(null)
+const detailEnabled = ref(false)
+const detailFallback = ref(false)
+const detailNotFound = ref(false)
 const data = ref<Record<string, unknown> | null>(null)
 const error = ref('')
 const notice = ref('')
@@ -165,6 +178,42 @@ async function load() {
   error.value = ''
   notice.value = ''
   data.value = null
+  detail.value = null
+  detailEnabled.value = false
+  detailFallback.value = false
+  detailNotFound.value = false
+  // V18 detail views: real data from the existing backend detail
+  // endpoints. Unknown id -> honest not-found state (404), never a
+  // fake record. No follow/copy action is offered here: the shell
+  // has no copy-setup flow, and copy trading stays disabled in
+  // sandbox (see detailEnabled / strategiesDisabled).
+  if (detailId.value && slug.value === 'copy-trader') {
+    try {
+      const res = await api<Record<string, unknown>>(
+        `/api/v1/public/copy/leaders/${encodeURIComponent(detailId.value)}`,
+      )
+      detail.value = res.leader as Record<string, unknown>
+      detailEnabled.value = res.enabled === true
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 404) detailNotFound.value = true
+      else error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+    }
+    return
+  }
+  if (detailId.value && slug.value === 'announcement-detail') {
+    try {
+      const res = await api<Record<string, unknown>>(
+        `/api/v1/public/announcements/${encodeURIComponent(detailId.value)}?locale=${props.locale}`,
+      )
+      const ann = res.announcement as Record<string, unknown>
+      detail.value = ann
+      detailFallback.value = ann?.locale_fallback_en === true
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 404) detailNotFound.value = true
+      else error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+    }
+    return
+  }
   const path = pathFor(slug.value)
   if (!path) return
   try {
@@ -174,9 +223,10 @@ async function load() {
   }
 }
 
-async function go(s: string) {
+async function go(s: string, id = '') {
   slug.value = s
-  location.hash = `/${s}`
+  detailId.value = id
+  location.hash = id ? `/${s}/${id}` : `/${s}`
   await load()
 }
 
@@ -216,7 +266,9 @@ async function submitForm() {
 
 onMounted(() => {
   window.addEventListener('hashchange', () => {
-    slug.value = slugFromHash()
+    const parts = hashParts()
+    slug.value = parts.slug
+    detailId.value = parts.id
     void load()
   })
   void load()
@@ -423,14 +475,88 @@ onMounted(() => {
       </table>
     </div>
 
-    <div v-else-if="slug === 'announcements'" class="vx-tablecard mt-5">
+    <!-- V18 announcement detail: title, body, published date, slug.
+         Category is not served by the backend (no category field on
+         announcements), so none is shown — never invented. -->
+    <div v-else-if="slug === 'announcement-detail' && detailId" class="vx-tablecard mt-5">
+      <template v-if="detailNotFound">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.announcements }}</span>
+        <h3>{{ t.announcementNotFound }}</h3>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.notFoundHint }}</p>
+        <p style="margin:0 18px 18px"><button type="button" class="vx-btn" @click="go('announcements')">{{ t.backToAnnouncements }}</button></p>
+      </template>
+      <template v-else-if="detail">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.announcements }}</span>
+        <h3>{{ detail.title ?? detail.slug ?? '—' }}</h3>
+        <p style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.publishedAt }}: {{ String(detail.published_at ?? '—').slice(0, 10) }} · {{ detail.slug ?? '—' }}</p>
+        <p v-if="detailFallback" style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.localeFallbackEn }}</p>
+        <p style="margin:0 18px 18px">{{ detail.body ?? '—' }}</p>
+        <p style="margin:0 18px 18px"><button type="button" class="vx-btn" @click="go('announcements')">{{ t.backToAnnouncements }}</button></p>
+      </template>
+    </div>
+
+    <!-- V18 leader detail (pack: Lead trader profile): handle, status,
+         followers, local fills, volume in atomic quote units, honest
+         performance-unavailable, earnings (no profit share), the
+         backend risk disclosure, and the sandbox disabled state. No
+         follow/copy button: the shell has no copy-setup flow. -->
+    <div v-else-if="slug === 'copy-trader' && detailId" class="vx-tablecard mt-5">
+      <template v-if="detailNotFound">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.copyTrading }}</span>
+        <h3>{{ t.leaderNotFound }}</h3>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.notFoundHint }}</p>
+        <p style="margin:0 18px 18px"><button type="button" class="vx-btn" @click="go('copy-trading')">{{ t.backToCopyTrading }}</button></p>
+      </template>
+      <template v-else-if="detail">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.copyTraderDetail }}</span>
+        <h3>{{ detail.handle ?? detail.leader_id ?? '—' }}</h3>
+        <table>
+          <tbody>
+            <tr><td><b>{{ t.status }}</b></td><td><span class="vx-status warn">{{ detail.status ?? '—' }}</span></td></tr>
+            <tr><td><b>{{ t.followers }}</b></td><td>{{ detail.followers ?? '—' }}</td></tr>
+            <tr><td><b>{{ t.localFills }}</b></td><td>{{ detail.local_fills ?? '—' }}</td></tr>
+            <tr><td><b>{{ t.volumeAtomic }}</b></td><td>{{ detail.volume_quote_atomic ?? '—' }}</td></tr>
+            <tr><td><b>{{ t.performance }}</b></td><td>{{ t.performanceUnavailable }}</td></tr>
+            <tr><td><b>{{ t.earningsAtomic }}</b></td><td>{{ detail.earnings_atomic ?? '—' }}</td></tr>
+          </tbody>
+        </table>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued"><b>{{ t.riskDisclosure }}:</b> {{ detail.risk_disclosure ?? t.strategyRisk }}</p>
+        <p v-if="!detailEnabled" style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.strategiesDisabled }}</p>
+        <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+          <button type="button" class="vx-btn" @click="go('strategy-risk')">{{ t.viewRiskDisclosure }}</button>
+          <button type="button" class="vx-btn" @click="go('copy-trading')">{{ t.backToCopyTrading }}</button>
+        </p>
+      </template>
+    </div>
+
+    <!-- V18 leaders list: rows link to the per-leader detail view. -->
+    <div v-else-if="['copy-trading', 'copy-trader'].includes(slug)" class="vx-tablecard mt-5">
+      <h3>{{ t.copyLeaders }}</h3>
+      <p v-if="data && data.enabled === false" style="margin:0 18px 12px" class="text-sm text-subdued">{{ t.strategiesDisabled }}</p>
+      <table>
+        <thead><tr><th>{{ t.copyLeaders }}</th><th>{{ t.followers }}</th><th>{{ t.localFills }}</th><th>{{ t.performance }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ row.handle ?? row.leader_id ?? '—' }}</b></td>
+            <td>{{ row.followers ?? '—' }}</td>
+            <td>{{ row.local_fills ?? '—' }}</td>
+            <td>{{ t.performanceUnavailable }}</td>
+            <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+            <td><a class="vx-btn" :href="`#/copy-trader/${row.leader_id}`">{{ t.viewDetail }}</a></td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="6"><div class="vx-directory-empty">{{ t.noLeaders }}</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div v-else-if="['announcements', 'announcement-detail'].includes(slug)" class="vx-tablecard mt-5">
       <h3>{{ t.stayInformed }}</h3>
       <div class="vx-filters"><label>{{ t.category }}<input v-model="category" :placeholder="t.category" /></label>
       <label>{{ t.search }}<input v-model="query" :placeholder="t.search" /></label></div>
       <table><thead><tr><th>{{ t.subject }}</th><th>{{ t.category }}</th><th>{{ t.updated }}</th><th>{{ t.status }}</th></tr></thead>
       <tbody>
         <tr v-for="(row, i) in visibleRows" :key="i">
-          <td><b>{{ row.title ?? row.slug ?? '—' }}</b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
+          <td><b><a :href="`#/announcement-detail/${row.id}`">{{ row.title ?? row.slug ?? '—' }}</a></b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
           <td>{{ row.category ?? '—' }}</td><td>{{ String(row.updated_at ?? row.published_at ?? '—').slice(0, 10) }}</td>
           <td><span class="vx-status warn">{{ row.status ?? 'published' }}</span></td>
         </tr>

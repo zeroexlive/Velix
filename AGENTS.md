@@ -1507,3 +1507,80 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V18 — Per-item detail views (2026-12-08, branch `v18-detail-views`, not pushed)
+
+Closes the V17 open item: `#/copy-trader/<id>` and
+`#/announcement-detail/<id>` are built in `web/shared/PublicPanel.vue`
+(hashParts parses the id segment; load() fetches the existing backend
+detail endpoints; unknown id → honest not-found state, never home or
+a fake record). Leader detail shows handle, status, followers, local
+fills, volume in atomic quote units, performance unavailable, earnings
+(no profit share), backend risk disclosure, enabled state; no
+follow/copy button (no copy-setup flow exists in the shell). Announcement
+detail shows title, body, published date, slug, locale-fallback notice;
+no category (backend serves none — not invented). Lists link to details
+(announcement titles, leader rows via a new dedicated copy table).
+16 new i18n keys x9 locales (468/locale, English fallback, unreviewed,
+`V18_FALLBACK_EN_KEYS`). New `TestPublicDetailViewsV18` (announcement
+by id/slug, fa fallback, draft/pending 404, unknown id 404, bad locale
+400; leader apply → ops approve → detail 200). `docs/public-site.md`
+rows for both routes updated.
+
+Verified (exact):
+- `gofmt -l cmd internal sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (23 pkgs, 142 PASS +
+  5 SKIP = 147 `func Test…`, was 146; new `TestPublicDetailViewsV18`)
+  and with live PostgreSQL 16 (`VELIX_TEST_DATABASE_URL`, DB
+  `velix_test` migrated 21/21) **147/147**; all 5 `TestPostgres…` PASS.
+- Fresh migrate twice on fresh DB `velix_v18_fresh`: 21/21, then
+  "no pending migrations".
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass, 3 entries.
+- Locale matrix re-run (same V17 script, Chrome path updated to the
+  persistent `~/workspace/tools/chrome-headless-shell-linux64/`):
+  **1,179/1,179, 131/131 every locale, 0 failures**; key parity
+  468/468. Detail-route checks (`detail-matrix.py`, 5 cases × 9
+  locales = 45 cells, known id/slug + unknown id): **45/45, 5/5
+  every locale, 0 failures**; invalid-locale probe on the detail
+  endpoint 400 `invalid_locale`.
+- API smoke (built API, PG-backed `velix_test` with one seeded
+  published announcement + one seeded approved leader inserted
+  directly into the local DB — no seed endpoint exists — and
+  `VELIX_STRATEGIES=1`): `/healthz` ok; `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`,
+  `strategies:enabled_sandbox`; coverage admin 34/1/0, trader
+  38/1/1, CS 16/0/0, public 35/5/0; home fa 200 (1 seeded
+  announcement, flag true), faq ja 200 (seeded_faq 7, flag true),
+  markets bogus tab 400; `?locale=xx` 400, `?locale=en-US`
+  fallback false, `?locale=zh` fallback true; live register 201 +
+  login 200 + me 200 (`v18smoke@example.com`).
+- OpenAPI parses, v1.12.0-sandbox, 257 paths (unchanged).
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0 in
+  `~/workspace/your_files/velix-v18-screenshots/` (all 1440×900;
+  panel shots are crops from taller full-page captures, offsets in
+  `~/workspace/velix-v18-scratch/crop-v18.py`): home, markets, faq,
+  network-status (en), home in fa (RTL), plus
+  `velix-v18-copy-trader-detail-en.png` and
+  `velix-v18-announcement-detail-en.png` proving the two new detail
+  views render real seeded data. RTL renders cleanly; the fa shot
+  shows the seeded announcement title in English (English content,
+  documented above).
+
+Failed / unrun (honest):
+- This cell had no PostgreSQL at the start of V18 (V17 cluster
+  gone after a cell rebuild); PostgreSQL 16.16 installed from the
+  Ubuntu package and `velix_test` recreated per the V12 setup.
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V17);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; no follow/copy action in the
+  leader detail (no copy-setup flow in the shell); announcement
+  category not shown (backend serves none); register/staff-provision
+  body `locale` still stored unvalidated.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

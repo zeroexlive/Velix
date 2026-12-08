@@ -2,11 +2,14 @@ package web
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/zeroexlive/Velix/internal/auth"
+	"github.com/zeroexlive/Velix/internal/config"
 	"github.com/zeroexlive/Velix/internal/rbac"
 )
 
@@ -154,5 +157,112 @@ func TestPublicSiteHonestSurfaces(t *testing.T) {
 		if path == "/sitemap.xml" && strings.Contains(string(out), "#/admin") {
 			t.Fatalf("sitemap leaks non-public route: %s", out)
 		}
+	}
+}
+
+// V18 detail views: per-announcement and per-leader detail served from
+// the real backend endpoints. Draft/pending items stay invisible (404);
+// published/approved items serve their real fields; unknown ids 404;
+// unknown locales 400. No category exists on announcements, so none is
+// asserted (and none is shown in the UI).
+func TestPublicDetailViewsV18(t *testing.T) {
+	cfg, err := config.Load(func(k string) string {
+		if k == "VELIX_STRATEGIES" {
+			return "1"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 7)
+	}
+	cfg.MFAKey = key
+	mailer := &captureMailer{}
+	svc := auth.NewService(auth.NewMemoryStore(), mailer, key)
+	svc.Params = auth.PasswordParams{MemoryKiB: 1024, Iterations: 1, Parallel: 1, SaltLen: 16, KeyLen: 32}
+	log := slog.New(RedactingHandler(slog.NewTextHandler(io.Discard, nil)))
+	h := NewWithAuth(cfg, log, svc, "memory_dev_only").Handler()
+	base := &client{t: t, h: h}
+
+	seedStaff(t, svc, mailer, "ops18@example.com", []string{rbac.RoleAdminOperations})
+	ops := enrolStaffMFA(t, h, svc, "ops18@example.com")
+	stepUp(t, ops)
+
+	// Announcement: draft is invisible, published serves real fields.
+	code, body, _ := ops.do("POST", "/staff/v1/admin/content/announcements", map[string]any{
+		"slug":   "v18-detail-note",
+		"titles": map[string]any{"en": "V18 detail check"},
+		"bodies": map[string]any{"en": "Detail views now serve real data."},
+	}, true)
+	if code != 201 {
+		t.Fatalf("create announcement %d %v", code, body)
+	}
+	annID := body["announcement"].(map[string]any)["id"].(string)
+	if code, _, _ := base.do("GET", "/api/v1/public/announcements/"+annID, nil, false); code != 404 {
+		t.Fatalf("draft detail %d, want 404", code)
+	}
+	if code, _, _ := ops.do("POST", "/staff/v1/admin/content/announcements/"+annID+"/status",
+		map[string]any{"status": "published"}, true); code != 200 {
+		t.Fatalf("publish %d", code)
+	}
+	code, body, _ = base.do("GET", "/api/v1/public/announcements/"+annID+"?locale=en", nil, false)
+	if code != 200 {
+		t.Fatalf("detail by id %d %v", code, body)
+	}
+	ann := body["announcement"].(map[string]any)
+	if ann["title"] != "V18 detail check" || ann["body"] != "Detail views now serve real data." ||
+		ann["slug"] != "v18-detail-note" || ann["locale_fallback_en"] != false ||
+		ann["published_at"] == nil {
+		t.Fatalf("detail fields %v", ann)
+	}
+	// Same record by slug, fa locale falls back to English honestly.
+	code, body, _ = base.do("GET", "/api/v1/public/announcements/v18-detail-note?locale=fa", nil, false)
+	if code != 200 || body["announcement"].(map[string]any)["locale_fallback_en"] != true {
+		t.Fatalf("detail by slug fa %d %v", code, body)
+	}
+	if code, _, _ := base.do("GET", "/api/v1/public/announcements/nope?locale=en", nil, false); code != 404 {
+		t.Fatalf("unknown announcement %d, want 404", code)
+	}
+	if code, body, _ := base.do("GET", "/api/v1/public/announcements/"+annID+"?locale=xx", nil, false); code != 400 ||
+		body["code"] != "invalid_locale" {
+		t.Fatalf("bad locale %d %v, want 400 invalid_locale", code, body)
+	}
+
+	// Leader: pending is invisible, approved serves real stats.
+	alice := makeCustomer(t, base, mailer, "alice18@example.com")
+	code, body, _ = alice.do("POST", "/api/v1/copy/leader-applications",
+		map[string]any{"handle": "v18leader", "bio": "", "agreement_version": "v1"}, true)
+	if code != 201 {
+		t.Fatalf("apply leader %d %v", code, body)
+	}
+	leaderID := body["leader"].(map[string]any)["id"].(string)
+	if code, _, _ := base.do("GET", "/api/v1/public/copy/leaders/"+leaderID, nil, false); code != 404 {
+		t.Fatalf("pending leader detail %d, want 404", code)
+	}
+	if code, _, _ := ops.do("POST", "/staff/v1/admin/copy/leaders/"+leaderID+"/review",
+		map[string]any{"approve": true}, true); code != 200 {
+		t.Fatalf("review leader %d", code)
+	}
+	code, body, _ = base.do("GET", "/api/v1/public/copy/leaders/"+leaderID, nil, false)
+	if code != 200 || body["enabled"] != true {
+		t.Fatalf("leader detail %d %v", code, body)
+	}
+	leader := body["leader"].(map[string]any)
+	if leader["handle"] != "v18leader" || leader["leader_id"] != leaderID ||
+		leader["status"] != "approved" || leader["followers"] != float64(0) ||
+		leader["local_fills"] != float64(0) ||
+		leader["performance"] != "unavailable_no_verified_track_record" ||
+		leader["risk_disclosure"] == "" || leader["risk_disclosure"] == nil {
+		t.Fatalf("leader fields %v", leader)
+	}
+	if code, body, _ := base.do("GET", "/api/v1/public/copy/leaders", nil, false); code != 200 ||
+		len(body["leaders"].([]any)) != 1 {
+		t.Fatalf("leaders list %d %v", code, body)
+	}
+	if code, _, _ := base.do("GET", "/api/v1/public/copy/leaders/nope", nil, false); code != 404 {
+		t.Fatalf("unknown leader %d, want 404", code)
 	}
 }
