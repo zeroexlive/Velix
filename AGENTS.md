@@ -1204,3 +1204,40 @@ GitHub CI (workflow file refused on push, not in main), live
 Custodium/Ourbit/SMTP, 9-locale E2E, native review. Gates BLOCKED,
 pilot NO-GO. Not pushed; push/merge awaits user approval (one
 commit, push, merge).
+
+## V14 — Get CI live (local branch v14-ci-live, not pushed)
+Workflow file recovered from diverged V11 commit `57041a3`
+(`git show 57041a3:.github/workflows/ci.yml`; branch not used as a
+base). Two latent bugs fixed in it: `cmd/migrate` requires
+`VELIX_DATABASE_URL` (V11 file only set `VELIX_TEST_DATABASE_URL`,
+so the migrate step would have failed in CI) and the OpenAPI job
+imported `yaml` without installing PyYAML (`pip install pyyaml`
+added). Push re-attempted 2026-12-08: remote throwaway branch
+`v14-ci-test` created from main `2c83249`, snapshot push of only
+`ci.yml` refused again at tree creation — `failed to create tree:
+POST https://api.github.com/repos/zeroexlive/Velix/git/trees: 403
+Resource not accessible by integration` — stopped immediately, no
+retry. Actions page shows the generic "no workflows" page and
+`.github/workflows/ci.yml` does not exist on main: **CI is still
+not live.** New `docs/ci-workflow.md` documents the manual install
+route (full workflow YAML verbatim + web-UI steps + expected first
+run). Every workflow step executed by hand and passed: YAML parses
+(jobs go/web/openapi); `gofmt` clean; `go vet` pass; fresh migrate
+21/21 then "no pending migrations" (DB `velix_v14_fresh`, with
+`VELIX_DATABASE_URL` set); `go test -count=1 ./...` 144/144 with
+live PG 16 (first run reported FAIL overall with all packages ok
+and no failing test in verbose output — flake, two re-runs passed
+unchanged; recorded in `docs/verification.md`); `govulncheck` "No
+vulnerabilities found"; `npm run build` pass (2.59s); OpenAPI
+v1.11.0-sandbox, 256 paths. Screenshots re-captured on this branch
+(vanilla Chrome Headless Shell 161, /tmp/chs) in
+`~/workspace/your_files/velix-v14-screenshots/` — no visual
+regression vs V13 (no UI code changed). Unrun: live PostgreSQL 17,
+GitHub CI run itself, live Custodium/Ourbit/SMTP, 9-locale E2E,
+native review. Gates BLOCKED, pilot NO-GO. **Push caution:** this
+commit contains `.github/workflows/ci.yml`, which the GitHub App
+cannot push (403, twice). At push time it MUST be excluded from
+the snapshot-push file list (as `ci.yml` was in V11); the pushable
+files are `docs/ci-workflow.md`, `docs/verification.md`,
+`AGENTS.md`, `README.md`, `ROADMAP.md`. Not pushed; push/merge
+awaits user approval (one commit, push, merge).

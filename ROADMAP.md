@@ -23,7 +23,7 @@ order and exit criteria rather than calendar dates.
 | Launch gates | 8 of 8 BLOCKED |
 | Markets | ETH/USDT and SOL/USDT, disabled by default |
 | Deposits, withdrawals, copy / DCA | Disabled by default |
-| CI | **Not live** — `.github/workflows/ci.yml` was refused on push (GitHub App 403, see below) and is not in `main` |
+| CI | **Not live** — `.github/workflows/ci.yml` was refused on push twice (GitHub App 403, V11 and V14); manual install route in `docs/ci-workflow.md` |
 | PostgreSQL | Integration tests run locally on PostgreSQL 16: 5 of 5 pass in V13 (144/144 Go tests with live PG; V12 found 2 defects, both fixed in V13) — see below |
 
 Markets, deposits, withdrawals, and copy / DCA stay disabled until
@@ -151,6 +151,21 @@ Go tests pass **144/144 with live PostgreSQL 16** (V12: 143/144).
 No custody, matching, ledger, RBAC, launch-gate, or UI change.
 Screenshots re-captured, no visual regression.
 
+### V14 — Get CI live (this branch)
+
+Workflow file recovered from the diverged V11 commit (branch not
+used as a base) and two latent bugs fixed: `cmd/migrate` needs
+`VELIX_DATABASE_URL`, and the OpenAPI job needs `pip install
+pyyaml`. Push re-attempted on throwaway branch `v14-ci-test` and
+refused again with the same GitHub App 403, so **CI is still not
+live** — the manual install route (full workflow YAML verbatim +
+web-UI steps + expected first run) is now in
+`docs/ci-workflow.md`. Every workflow step was executed by hand
+and passed (fresh migrate 21/21 twice, go test 144/144 with live
+PostgreSQL 16, govulncheck clean, npm build pass, OpenAPI 256
+paths). No custody, matching, ledger, RBAC, launch-gate, or UI
+change. Screenshots re-captured, no visual regression.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.
@@ -195,8 +210,10 @@ exact commands and outcomes) — **both fixed in V13**:
   migration 0015 were never read. Any PostgreSQL read of a
   withdrawal failed the same way. V13: the scan reads all 29
   columns, and the round-trip test asserts the fee fields.
-- **CI is not live.** The workflow file exists only on the local
-  `v11-verification` branch; it was refused on push (403).
+- **CI is not live.** The workflow file exists only locally (V11
+  branch, then V14 branch); it was refused on push twice (403).
+  V14 fixed two latent bugs in it and documented the manual install
+  route in `docs/ci-workflow.md`.
 - **PostgreSQL version note.** Local verification ran on
   PostgreSQL 16 (Ubuntu package); the repo targets PostgreSQL 17
   in Compose/CI. The two defects above are version-independent
@@ -247,12 +264,14 @@ is a new feature phase.
 2. **Stand up real verification.** The two PostgreSQL defects
    found in V12 are fixed in V13 (migration 0002/0016
    `email_outbox` conflict and the withdrawals scan mismatch).
-   Remaining: get the CI workflow file pushed by a route the
-   GitHub App permits and confirm a run in the Actions tab, and
-   re-run the PostgreSQL integration tests (preferably on
-   PostgreSQL 17). `govulncheck` is clean (V11, re-run clean in
-   V13). The current record is local verification on PostgreSQL
-   16 with 144/144 tests passing (V13).
+   Remaining: get the CI workflow file installed by the manual
+   route in `docs/ci-workflow.md` (the GitHub App refuses
+   `.github/workflows/` pushes — V11 and V14 both 403) and confirm
+   a run in the Actions tab, and re-run the PostgreSQL integration
+   tests (preferably on PostgreSQL 17). `govulncheck` is clean
+   (V11, re-run clean in V13 and V14). The current record is local
+   verification on PostgreSQL 16 with 144/144 tests passing
+   (V13, re-verified V14).
 3. **Qualify custody on testnet.** Replace the contract double
    with a live Custodium sandbox / testnet integration, fund it,
    and produce reconciliation evidence for gate 3 and a funded
