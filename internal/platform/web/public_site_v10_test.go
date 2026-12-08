@@ -78,3 +78,48 @@ func TestPublicSiteV10(t *testing.T) {
 		t.Fatalf("feedback with email %d want 201", code)
 	}
 }
+
+// V17: ?locale= is validated against the nine-locale registry on every
+// locale-aware public endpoint. Unknown values are 400 (previously 200
+// serving English while claiming locale_fallback_en); aliases normalize
+// (zh -> zh-CN, en-US -> en, so en-US is NOT flagged as fallback).
+func TestPublicLocaleValidation(t *testing.T) {
+	h, _, _ := authTestServer(t)
+	base := &client{t: t, h: h}
+	endpoints := []string{"/api/v1/public/home", "/api/v1/public/faq",
+		"/api/v1/public/announcements", "/api/v1/public/help"}
+	locales := []string{"en", "fa", "zh-CN", "ar", "tr", "ru", "de", "vi", "ja"}
+	for _, loc := range locales {
+		for _, ep := range endpoints {
+			code, body, _ := base.do("GET", ep+"?locale="+loc, nil, false)
+			if code != 200 {
+				t.Fatalf("%s?locale=%s %d want 200 (%v)", ep, loc, code, body)
+			}
+		}
+		// home/faq carry the fallback flag at top level.
+		if code, body, _ := base.do("GET", "/api/v1/public/home?locale="+loc, nil, false); code != 200 || body["locale_fallback_en"] != (loc != "en") {
+			t.Fatalf("home?locale=%s flag %d %v", loc, code, body)
+		}
+		if code, body, _ := base.do("GET", "/api/v1/public/faq?locale="+loc, nil, false); code != 200 || body["locale_fallback_en"] != (loc != "en") {
+			t.Fatalf("faq?locale=%s flag %d %v", loc, code, body)
+		}
+	}
+	// Unknown locale: 400 with the invalid_locale code on all six
+	// locale-aware endpoints (detail endpoints 400 before any lookup).
+	for _, ep := range append(endpoints, "/api/v1/public/announcements/nope", "/api/v1/public/help/nope") {
+		if code, body, _ := base.do("GET", ep+"?locale=xx", nil, false); code != 400 || body["code"] != "invalid_locale" {
+			t.Fatalf("%s?locale=xx %d want 400 invalid_locale (%v)", ep, code, body)
+		}
+	}
+	// Aliases normalize: zh -> zh-CN (fallback), en-US -> en (no fallback).
+	if code, body, _ := base.do("GET", "/api/v1/public/home?locale=zh", nil, false); code != 200 || body["locale_fallback_en"] != true {
+		t.Fatalf("home?locale=zh %d %v", code, body)
+	}
+	if code, body, _ := base.do("GET", "/api/v1/public/home?locale=en-US", nil, false); code != 200 || body["locale_fallback_en"] != false {
+		t.Fatalf("home?locale=en-US %d %v", code, body)
+	}
+	// Valid locale + unknown id still 404s (locale check passes, lookup fails).
+	if code, _, _ := base.do("GET", "/api/v1/public/announcements/nope?locale=fa", nil, false); code != 404 {
+		t.Fatalf("announcement detail fa bogus id %d want 404", code)
+	}
+}

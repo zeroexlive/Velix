@@ -93,9 +93,9 @@ func (s *Server) handlePublicFees(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicFAQ(w http.ResponseWriter, r *http.Request) {
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	locale, ok := requireQueryLocale(w, r, s.cfg.DefaultLocale)
+	if !ok {
+		return
 	}
 	articles, err := s.coverage.PublicKB(r.Context(), locale)
 	if err != nil {
@@ -117,9 +117,9 @@ func (s *Server) handlePublicFAQ(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicAnnouncementDetail(w http.ResponseWriter, r *http.Request) {
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = "en"
+	locale, ok := requireQueryLocale(w, r, "en")
+	if !ok {
+		return
 	}
 	list, err := s.support.Announcements(r.Context(), "published", 200)
 	if err != nil {

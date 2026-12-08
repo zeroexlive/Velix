@@ -32,12 +32,12 @@ external-evidence-dependent.
 | recover | implemented | implemented | recovery flow |
 | reset | implemented | implemented | reset flow |
 | copy-trading | partial | implemented | `/public/copy/leaders`, disabled, fills-only |
-| copy-trader | pending | implemented | `/public/copy/leaders/{id}` detail |
+| copy-trader | implemented (list) | implemented | shell section renders the real leaders list (same endpoint as copy-trading); per-leader `#/copy-trader/<id>` detail still open |
 | dca | partial | implemented | `/public/pages/dca`, disabled-by-default |
 | strategy-risk | partial | implemented | `/public/pages/strategy-risk` |
 | help-public | implemented | implemented | published KB only |
 | help-article | implemented | implemented | KB detail, fallback marked |
-| announcement-detail | pending | implemented | `/public/announcements/{id}` |
+| announcement-detail | implemented (list) | implemented | shell section renders the real published list; per-announcement `#/announcement-detail/<id>` detail still open |
 | about | partial | implemented | `/public/pages/about` |
 | trust-center | pending | implemented | gates-blocked honesty, no audit claim |
 | reserves | partial | partial | no custody reserve evidence (external gate) |

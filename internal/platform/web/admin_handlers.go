@@ -681,9 +681,9 @@ func (s *Server) handleAdminAnnouncementStatus(w http.ResponseWriter, r *http.Re
 // handlePublicAnnouncements serves published announcements only, in the
 // requested locale with honest en fallback marking.
 func (s *Server) handlePublicAnnouncements(w http.ResponseWriter, r *http.Request) {
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = "en"
+	locale, ok := requireQueryLocale(w, r, "en")
+	if !ok {
+		return
 	}
 	list, err := s.support.Announcements(r.Context(), "published", 100)
 	if err != nil {

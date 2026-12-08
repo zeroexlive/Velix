@@ -21,9 +21,19 @@ const sections: { slug: string; key: string; path?: string }[] = [
   { slug: 'status', key: 'systemStatus', path: '/api/v1/public/status' },
   { slug: 'network-status', key: 'networkStatus', path: '/api/v1/public/network-status' },
   { slug: 'announcements', key: 'announcements' },
+  // V17: announcement-detail had no section, so the hash silently fell
+  // back to home. It renders the real published list (pathFor below);
+  // a per-announcement #/announcement-detail/<id> detail view using
+  // GET /api/v1/public/announcements/{id} is still open.
+  { slug: 'announcement-detail', key: 'announcements' },
   { slug: 'help-public', key: 'helpCenter' },
   { slug: 'faq', key: 'faq' },
   { slug: 'copy-trading', key: 'copyTrading', path: '/api/v1/public/copy/leaders' },
+  // V17: copy-trader (leader detail concept) had no section, so the hash
+  // silently fell back to home. It renders the real leaders list, same
+  // endpoint as copy-trading (help/help-article precedent); a per-leader
+  // #/copy-trader/<id> detail view is still open (see docs/public-site.md).
+  { slug: 'copy-trader', key: 'copyTrading', path: '/api/v1/public/copy/leaders' },
   { slug: 'dca', key: 'dca', path: '/api/v1/public/pages/dca' },
   { slug: 'strategy-risk', key: 'strategies', path: '/api/v1/public/pages/strategy-risk' },
   { slug: 'about', key: 'about', path: '/api/v1/public/pages/about' },
@@ -106,7 +116,7 @@ const bannerArt = computed(() =>
   slug.value === 'fees' || slug.value === 'strategy-risk' ? tradeArt
     : ['reserves', 'reserve-inclusion', 'status', 'trust-center'].includes(slug.value) ? securityArt
     : slug.value === 'events' || slug.value === 'referral' ? walletArt
-    : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'dca', 'announcements', 'affiliate',
+    : ['about', 'help-public', 'demo-trading', 'download', 'community', 'buy-crypto', 'copy-trading', 'copy-trader', 'dca', 'announcements', 'announcement-detail', 'affiliate',
       'terms', 'privacy', 'risk-disclosure', 'careers', 'listing', 'official-verify', 'developer', 'event-detail', 'faq', 'feedback', 'help', 'help-article',
       'network-status', 'support-inquiry'].includes(slug.value) ? identityArt : '',
 )
@@ -114,7 +124,7 @@ const components = computed(() =>
   Object.entries((data.value?.components as Record<string, string> | undefined) ?? {}))
 
 function pathFor(s: string): string {
-  if (s === 'announcements') return `/api/v1/public/announcements?locale=${props.locale}`
+  if (s === 'announcements' || s === 'announcement-detail') return `/api/v1/public/announcements?locale=${props.locale}`
   if (s === 'help-public' || s === 'help' || s === 'help-article') return `/api/v1/public/help?locale=${props.locale}`
   if (s === 'faq') return `/api/v1/public/faq?locale=${props.locale}`
   if (s === 'markets') return `/api/v1/public/markets?tab=${marketTab.value}`
