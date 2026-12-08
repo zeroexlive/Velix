@@ -73,6 +73,15 @@ const docRef = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const webhookQuery = ref('')
 const webhookStatus = ref('')
+// V20: knowledge + journals search, reports type, detail fetchers,
+// rewards date filter.
+const knowledgeQuery = ref('')
+const journalQuery = ref('')
+const reportType = ref('operations')
+const detailSubId = ref('')
+const detailDcaId = ref('')
+const rewardFrom = ref('')
+const rewardTo = ref('')
 const feePolicies = ref<Record<string, unknown>[]>([])
 const inboxRows = computed<Record<string, unknown>[]>(() =>
   Array.isArray(data.value?.inbox) ? (data.value.inbox as Record<string, unknown>[]) : [])
@@ -119,7 +128,11 @@ const endpoints: Record<string, string> = {
 async function load() {
   error.value = ''
   detail.value = null
-  const path = endpoints[`${props.workspace}:${tab.value}`]
+  let path = endpoints[`${props.workspace}:${tab.value}`]
+  // V20: reports type selector — the endpoint takes ?type=.
+  if (tab.value === 'reports' && props.workspace === 'admin') {
+    path = `/staff/v1/admin/reports?type=${reportType.value}`
+  }
   if (!path) {
     data.value = null
     return
@@ -163,6 +176,28 @@ const rows = computed<Record<string, unknown>[]>(() => {
 
 const breaches = computed<Record<string, unknown>[]>(() =>
   Array.isArray(data.value?.breaches) ? (data.value.breaches as Record<string, unknown>[]) : [])
+// V20: tab-scoped client-side filters (knowledge search, journals
+// search, rewards date range). Other tabs pass through unchanged.
+const visibleRows = computed(() =>
+  rows.value.filter((row) => {
+    if (tab.value === 'knowledge' && knowledgeQuery.value) {
+      return JSON.stringify(row).toLowerCase().includes(knowledgeQuery.value.toLowerCase())
+    }
+    if (tab.value === 'journals' && journalQuery.value) {
+      return JSON.stringify(row).toLowerCase().includes(journalQuery.value.toLowerCase())
+    }
+    if (tab.value === 'rewards' && (rewardFrom.value || rewardTo.value)) {
+      const d = String(row.joined_at ?? row.created_at ?? '').slice(0, 10)
+      if (rewardFrom.value && d < rewardFrom.value) return false
+      if (rewardTo.value && d > rewardTo.value) return false
+    }
+    return true
+  }),
+)
+function goPublicEvents() {
+  location.hash = '#/events'
+  document.getElementById('public')?.scrollIntoView({ behavior: 'smooth' })
+}
 const kvRows = computed(() =>
   Object.entries(data.value ?? {})
     .filter(([k]) => k !== 'activity_series')
@@ -370,26 +405,33 @@ onMounted(load)
 
     <div v-if="isTableTab" class="vx-tablecard mt-4 text-sm">
       <h3>{{ tab === 'incidents' ? props.t.incidentsMaintenance : tab === 'reports' ? props.t.financialReports : tab === 'policies' ? props.t.riskWithdrawalPolicies : props.t[tabs.find((x) => x.id === tab)?.key ?? ''] ?? tab }}</h3>
+      <div v-if="tab === 'knowledge'" class="vx-filters">
+        <label style="flex: 1">{{ props.t.search }}<input v-model="knowledgeQuery" :placeholder="props.t.search" /></label>
+      </div>
       <table v-if="tab === 'knowledge'">
         <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.category }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
-          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+          <tr v-for="(row, i) in visibleRows" :key="String(row.id ?? i)" class="cursor-pointer" @click="detail = row">
             <td>{{ row.title ?? '—' }}</td><td>{{ (row.data as Record<string, string> | undefined)?.category ?? row.locale ?? '—' }}</td>
             <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
             <td><span :class="row.status === 'published' ? 'vx-status ok' : 'vx-status warn'">{{ row.status ?? '—' }}</span></td>
           </tr>
-          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
+      <div v-if="tab === 'journals'" class="vx-filters">
+        <label style="flex: 1">{{ props.t.search }}<input v-model="journalQuery" :placeholder="props.t.search" /></label>
+        <a class="vx-btn" href="/staff/v1/admin/reports?type=journals&format=csv">{{ props.t.downloadCsv }}</a>
+      </div>
       <table v-else-if="tab === 'journals'">
         <thead><tr><th>ID</th><th>{{ props.t.operation }}</th><th>{{ props.t.debit }}</th><th>{{ props.t.credit }}</th><th>{{ props.t.actor }}</th><th>{{ props.t.created }}</th></tr></thead>
         <tbody>
-          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+          <tr v-for="(row, i) in visibleRows" :key="String(row.id ?? i)">
             <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td><td>{{ row.operation ?? '—' }}</td>
             <td>{{ journalTotals(row, 'debit_atomic') }}</td><td>{{ journalTotals(row, 'credit_atomic') }}</td>
             <td class="font-mono">{{ row.actor_id ?? '—' }}</td><td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
           </tr>
-          <tr v-if="rows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
       <table v-else-if="tab === 'sla'">
@@ -418,15 +460,16 @@ onMounted(load)
       </table>
       <template v-else-if="tab === 'fees'">
         <table>
-          <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.maker }}</th><th>{{ props.t.taker }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.maker }}</th><th>{{ props.t.taker }}</th><th>{{ props.t.scheduleVersion }}</th><th>{{ props.t.status }}</th></tr></thead>
           <tbody>
             <tr v-for="(row, i) in rows" :key="String(row.symbol ?? i)">
               <td><b>{{ row.symbol ?? '—' }}</b></td>
               <td>{{ row.maker_fee_bps != null ? (Number(row.maker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
               <td>{{ row.taker_fee_bps != null ? (Number(row.taker_fee_bps) / 100).toFixed(2) + '%' : '—' }}</td>
+              <td>{{ row.fee_schedule_version ?? '—' }}</td>
               <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
             </tr>
-            <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+            <tr v-if="rows.length === 0"><td colspan="5" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
           </tbody>
         </table>
         <h3>{{ props.t.networkFeePolicies }}</h3>
@@ -444,6 +487,13 @@ onMounted(load)
           </tbody>
         </table>
       </template>
+      <div v-if="tab === 'custody'" class="vx-kv" style="margin: 0 18px 12px">
+        <div><small>Provider</small><b>{{ data?.provider ?? '—' }}</b></div>
+        <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ data?.health ?? '—' }}</span></b></div>
+        <div><small>Configured</small><b>{{ String(data?.configured ?? '—') }}</b></div>
+        <div><small>Events by status</small><b class="font-mono">{{ JSON.stringify(data?.custody_events_by_status ?? {}) }}</b></div>
+        <div><small>Reconciliation</small><b class="font-mono">{{ JSON.stringify(data?.reconciliation ?? {}) }}</b></div>
+      </div>
       <table v-else-if="tab === 'custody'">
         <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
@@ -455,30 +505,44 @@ onMounted(load)
         </tbody>
       </table>
       <table v-else-if="tab === 'gas'">
-        <thead><tr><th>{{ props.t.network }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th><th>{{ props.t.gasThreshold }}</th><th>{{ props.t.gasTopUpAmount }}</th><th>{{ props.t.gasTopUp }}</th></tr></thead>
+        <thead><tr><th>{{ props.t.network }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th><th>{{ props.t.nativeBalance }}</th><th>{{ props.t.gasThreshold }}</th><th>{{ props.t.gasTopUpAmount }}</th><th>{{ props.t.gasTopUp }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in rows" :key="i">
             <td>{{ row.network ?? '—' }}</td><td>{{ row.asset_id ?? '—' }}</td>
             <td><span class="vx-status warn">{{ row.deposit_status ?? row.status ?? '—' }}</span></td>
+            <td>{{ row.native_balance != null && row.native_balance !== '' ? formatAssetAtomic(row.native_balance, row.asset_id) : '—' }}</td>
             <td>{{ row.threshold_atomic != null ? formatAssetAtomic(row.threshold_atomic, row.asset_id) : '—' }}</td>
             <td>{{ row.topup_atomic != null ? formatAssetAtomic(row.topup_atomic, row.asset_id) : '—' }}</td>
             <td><span class="vx-status warn">{{ props.t.gasTopUpUnavailable }}</span></td>
           </tr>
-          <tr v-if="rows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          <tr v-if="rows.length === 0"><td colspan="7" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
+      <div v-if="tab === 'reports' && props.workspace === 'admin'" class="vx-filters">
+        <label>{{ props.t.reports }}
+          <select v-model="reportType" @change="load">
+            <option value="operations">operations</option>
+            <option value="trial_balance">trial_balance</option>
+            <option value="reconciliation">reconciliation</option>
+            <option value="journals">journals</option>
+          </select>
+        </label>
+        <a class="vx-btn" :href="`/staff/v1/admin/reports?type=${reportType}&format=csv`">{{ props.t.downloadCsv }}</a>
+      </div>
       <table v-else-if="['incidents', 'reports', 'policies', 'verification', 'details'].includes(tab)">
-        <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+        <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th v-if="tab === 'incidents'">{{ props.t.severity }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th><th v-if="tab === 'verification' && props.workspace === 'admin'">{{ props.t.action }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
             <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
             <td><button v-if="tab === 'details' && row.id" type="button" class="vx-pillbtn"
               @click="showDetail(`/api/v1/orders/${row.id}?symbol=${row.symbol ?? ''}`)">{{ row.symbol ?? props.t.viewDetail }}</button>
               <span v-else>{{ row.title ?? row.subject ?? row.symbol ?? row.kind ?? '—' }}</span></td>
+            <td v-if="tab === 'incidents'">{{ (row.data as Record<string, unknown> | undefined)?.severity ?? '—' }}</td>
             <td><span class="vx-status warn">{{ row.status ?? row.state ?? '—' }}</span></td>
             <td>{{ String(row.updated_at ?? row.created_at ?? '—').slice(0, 10) }}</td>
+            <td v-if="tab === 'verification' && props.workspace === 'admin'"><button type="button" class="vx-pillbtn" @click="detail = row">{{ props.t.viewDetail }}</button></td>
           </tr>
-          <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+          <tr v-if="rows.length === 0"><td :colspan="tab === 'incidents' ? 5 : tab === 'verification' && props.workspace === 'admin' ? 5 : 4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
       <template v-else-if="tab === 'webhooks'">
@@ -558,7 +622,7 @@ onMounted(load)
           <tr v-if="kvRows.length === 0"><td class="text-subdued">{{ props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
-      <p class="vx-rowcount"><span>{{ tab === 'monitoring' ? kvRows.length : tab === 'webhooks' ? webhookRows.length : rows.length }}</span><span>1 / 1</span></p>
+      <p class="vx-rowcount"><span>{{ tab === 'monitoring' ? kvRows.length : tab === 'webhooks' ? webhookRows.length : visibleRows.length }}</span><span>1 / 1</span></p>
       <p v-if="['custody', 'gas', 'fees', 'incidents', 'reports', 'policies', 'verification', 'webhooks'].includes(tab)" class="text-subdued" style="margin:0 18px 16px">
         {{ props.t.operationalGuardrails }} · {{ data?.gas_station_status ?? data?.health ?? props.t.noResults }}
       </p>
@@ -575,6 +639,13 @@ onMounted(load)
             >
               {{ rowLabel(row) }} · {{ row.status ?? '' }}
             </button>
+            <a
+              v-else-if="props.workspace === 'trader' && tab === 'help' && row.id"
+              class="text-start underline"
+              :href="`#/help-article/${row.id}`"
+            >
+              {{ rowLabel(row) }} · {{ row.status ?? '' }}
+            </a>
             <span v-else>{{ rowLabel(row) }} · {{ row.status ?? '' }}</span>
           </li>
         </ul>
@@ -591,6 +662,14 @@ onMounted(load)
           <button class="rounded-full border border-line px-3 py-1" @click="showDetail('/api/v1/account/history/withdrawals?limit=1')">
             {{ props.t.withdrawalDetail }}
           </button>
+          <label class="flex items-center gap-1 text-sm">{{ props.t.copyDetail }}
+            <input v-model="detailSubId" class="rounded-[11px] border border-line px-2 py-1" placeholder="subscription id" />
+            <button type="button" class="rounded-full border border-line px-3 py-1" :disabled="!detailSubId" @click="showDetail(`/api/v1/copy/subscriptions/${detailSubId}`)">{{ props.t.viewDetail }}</button>
+          </label>
+          <label class="flex items-center gap-1 text-sm">{{ props.t.dcaDetail }}
+            <input v-model="detailDcaId" class="rounded-[11px] border border-line px-2 py-1" placeholder="plan id" />
+            <button type="button" class="rounded-full border border-line px-3 py-1" :disabled="!detailDcaId" @click="showDetail(`/api/v1/dca/plans/${detailDcaId}`)">{{ props.t.viewDetail }}</button>
+          </label>
         </div>
 
         <div v-if="tab === 'knowledge'" class="mt-4 space-y-2">
@@ -626,14 +705,15 @@ onMounted(load)
               <button type="button" class="vx-pillbtn" @click="submitVerificationCase">{{ props.t.submitInformation }}</button>
             </div>
             <table>
-              <thead><tr><th>ID</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
+              <thead><tr><th>ID</th><th>{{ props.t.requirement }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
               <tbody>
                 <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
                   <td class="font-mono">{{ String(row.id ?? '—').slice(0, 8) }}</td>
+                  <td>{{ (row.data as Record<string, unknown> | undefined)?.document_type ?? '—' }}</td>
                   <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
                   <td>{{ String(row.updated_at ?? row.created_at ?? '—').slice(0, 10) }}</td>
                 </tr>
-                <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+                <tr v-if="rows.length === 0"><td colspan="4" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
               </tbody>
             </table>
           </div>
@@ -649,15 +729,23 @@ onMounted(load)
           </div>
           <div class="vx-tablecard">
             <h3>{{ props.t.rewards }}</h3>
+            <p style="margin:0 18px 12px" class="text-sm text-subdued">
+              Commission — accrued: {{ (data?.commission as Record<string, unknown> | undefined)?.accrued ?? '—' }} · paid: {{ (data?.commission as Record<string, unknown> | undefined)?.paid ?? '—' }}
+            </p>
+            <div class="vx-filters">
+              <label>{{ props.t.dateFrom }}<input v-model="rewardFrom" type="date" /></label>
+              <label>{{ props.t.dateTo }}<input v-model="rewardTo" type="date" /></label>
+              <button type="button" class="vx-btn" @click="goPublicEvents">{{ props.t.viewEvents }}</button>
+            </div>
             <table>
               <thead><tr><th>ID</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
               <tbody>
-                <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+                <tr v-for="(row, i) in visibleRows" :key="String(row.id ?? i)">
                   <td class="font-mono">{{ String(row.masked_uid ?? row.id ?? '—') }}</td>
                   <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
                   <td>{{ String(row.updated_at ?? row.created_at ?? '—').slice(0, 10) }}</td>
                 </tr>
-                <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+                <tr v-if="visibleRows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
               </tbody>
             </table>
           </div>
@@ -716,6 +804,11 @@ onMounted(load)
             <div class="vx-formcard">
               <h3>{{ props.t.beforeYouSubmit }}</h3>
               <p class="text-sm text-subdued">{{ props.t.foundationNotice }}</p>
+              <div v-if="data" class="vx-kv">
+                <div><small>Eligible</small><b>{{ String(data.eligible ?? '—') }}</b></div>
+                <div v-if="Array.isArray(data.blockers) && data.blockers.length"><small>Blockers</small><b>{{ (data.blockers as unknown[]).join(' · ') }}</b></div>
+                <div v-else><small>Blockers</small><b>—</b></div>
+              </div>
             </div>
           </div>
         </div>

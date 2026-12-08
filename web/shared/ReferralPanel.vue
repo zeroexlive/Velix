@@ -20,6 +20,22 @@ const rateBps = ref('0')
 const payoutUid = ref('')
 const payoutAsset = ref('USDT')
 const payoutAmount = ref('')
+// V20: referral-dashboard date filter; admin growth type filter.
+const refFrom = ref('')
+const refTo = ref('')
+const growthType = ref('')
+const visibleReferrals = computed(() =>
+  referrals.value.filter((row) => {
+    const d = String(row.joined_at ?? '').slice(0, 10)
+    if (refFrom.value && d < refFrom.value) return false
+    if (refTo.value && d > refTo.value) return false
+    return true
+  }),
+)
+function goTerms() {
+  location.hash = '#/terms'
+  document.getElementById('public')?.scrollIntoView({ behavior: 'smooth' })
+}
 
 const endpoint = computed(() =>
   props.workspace === 'trader'
@@ -181,22 +197,34 @@ onMounted(load)
       <p>
         {{ props.t.referredUsers }}: {{ data.referred_count }} · {{ props.t.activeReferrals }}:
         {{ data.active_count }}
+        <button class="ms-2 rounded-full border border-line px-2 py-0.5" @click="goTerms">
+          {{ props.t.viewProgramTerms }}
+        </button>
       </p>
       <div class="vx-tablecard">
         <h3>{{ props.t.referral }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.dateFrom }}<input v-model="refFrom" type="date" /></label>
+          <label>{{ props.t.dateTo }}<input v-model="refTo" type="date" /></label>
+        </div>
         <table>
           <thead><tr><th>{{ props.t.referredUsers }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
           <tbody>
-            <tr v-for="(row, i) in referrals" :key="i">
+            <tr v-for="(row, i) in visibleReferrals" :key="i">
               <td class="font-mono">{{ row.uid_masked }}</td>
               <td>{{ String(row.joined_at).slice(0, 10) }}</td>
               <td><span class="vx-status">{{ row.status }}</span></td>
             </tr>
-            <tr v-if="referrals.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="visibleReferrals.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
       </div>
-      <pre class="overflow-auto whitespace-pre-wrap">{{ JSON.stringify(data.commission, null, 2) }}</pre>
+      <p class="text-sm text-subdued">
+        Commission — policy enabled: {{ (data.commission as Record<string, unknown> | undefined)?.policy_enabled ?? '—' }} ·
+        rate: {{ (data.commission as Record<string, unknown> | undefined)?.rate_bps ?? '—' }}bps ·
+        accrued: {{ (data.commission as Record<string, unknown> | undefined)?.accrued ?? '—' }} ·
+        paid: {{ (data.commission as Record<string, unknown> | undefined)?.paid ?? '—' }}
+      </p>
       <div class="flex flex-wrap gap-2">
         <input
           v-model="verifyUid"
@@ -238,24 +266,40 @@ onMounted(load)
       </div>
       <div class="vx-tablecard">
         <h3>{{ props.t.growth }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.category }}
+            <select v-model="growthType">
+              <option value="">{{ props.t.category }}</option>
+              <option value="policies">{{ props.t.policies }}</option>
+              <option value="affiliate">{{ props.t.affiliate }}</option>
+              <option value="commission">{{ props.t.commission }}</option>
+            </select>
+          </label>
+        </div>
         <table>
           <thead><tr><th>{{ props.t.category }}</th><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
-            <tr v-for="p in policies" :key="`pol-${String(p.id)}`">
-              <td>{{ props.t.policies }}</td><td>v{{ p.version }} · {{ p.rate_bps }}bps</td>
-              <td><span class="vx-status warn">{{ p.status }}</span></td>
-              <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/policy/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
-            </tr>
-            <tr v-for="a in applications" :key="`app-${String(a.id)}`">
-              <td>{{ props.t.affiliate }}</td><td>{{ a.requested_code || a.uid }}</td>
-              <td><span class="vx-status warn">{{ a.status }}</span></td>
-              <td><button v-if="a.status === 'pending'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/affiliate/${a.id}/review`, true)">{{ props.t.confirm }}</button></td>
-            </tr>
-            <tr v-for="p in payouts" :key="`pay-${String(p.id)}`">
-              <td>{{ props.t.commission }}</td><td>{{ formatAssetAtomic(p.amount_atomic, p.asset_id) }} {{ p.asset_id }}</td>
-              <td><span class="vx-status warn">{{ p.status }}</span></td>
-              <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/payouts/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
-            </tr>
+            <template v-for="p in policies" :key="`pol-${String(p.id)}`">
+              <tr v-if="!growthType || growthType === 'policies'">
+                <td>{{ props.t.policies }}</td><td>v{{ p.version }} · {{ p.rate_bps }}bps</td>
+                <td><span class="vx-status warn">{{ p.status }}</span></td>
+                <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/policy/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
+              </tr>
+            </template>
+            <template v-for="a in applications" :key="`app-${String(a.id)}`">
+              <tr v-if="!growthType || growthType === 'affiliate'">
+                <td>{{ props.t.affiliate }}</td><td>{{ a.requested_code || a.uid }}</td>
+                <td><span class="vx-status warn">{{ a.status }}</span></td>
+                <td><button v-if="a.status === 'pending'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/affiliate/${a.id}/review`, true)">{{ props.t.confirm }}</button></td>
+              </tr>
+            </template>
+            <template v-for="p in payouts" :key="`pay-${String(p.id)}`">
+              <tr v-if="!growthType || growthType === 'commission'">
+                <td>{{ props.t.commission }}</td><td>{{ formatAssetAtomic(p.amount_atomic, p.asset_id) }} {{ p.asset_id }}</td>
+                <td><span class="vx-status warn">{{ p.status }}</span></td>
+                <td><button v-if="p.status === 'proposed'" class="vx-pillbtn" @click="review(`/staff/v1/admin/growth/payouts/${p.id}/review`, true)">{{ props.t.confirm }}</button></td>
+              </tr>
+            </template>
             <tr v-if="!policies.length && !applications.length && !payouts.length"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>

@@ -26,6 +26,7 @@ const password = ref('')
 const mfaCode = ref('')
 const token = ref('')
 const newPassword = ref('')
+const resetConfirm = ref('')
 const totpSecret = ref('')
 const recoveryCodes = ref<string[]>([])
 const mfaEnrolmentRequired = ref(false)
@@ -127,12 +128,14 @@ const requestReset = () =>
 
 const confirmReset = () =>
   submit(async () => {
+    if (newPassword.value !== resetConfirm.value) throw new Error(props.t.confirmPassword)
     await api('/api/v1/auth/password-reset/confirm', {
       method: 'POST',
       body: JSON.stringify({ token: token.value, password: newPassword.value }),
     })
     token.value = ''
     newPassword.value = ''
+    resetConfirm.value = ''
     view.value = 'login'
   })
 
@@ -221,17 +224,18 @@ onMounted(loadMe)
       <div class="vx-tablecard mt-6">
         <h3>{{ t.sessionsDevices }}</h3>
         <table>
-          <thead><tr><th>ID</th><th>{{ t.device }}</th><th>{{ t.ipPrefix }}</th><th>{{ t.created }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
+          <thead><tr><th>ID</th><th>{{ t.device }}</th><th>{{ t.ipPrefix }}</th><th>{{ t.created }}</th><th>{{ t.lastActive }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
           <tbody>
             <tr v-for="s in sessions" :key="s.id">
               <td class="font-mono">{{ s.id.slice(0, 8) }}</td>
               <td>{{ [s.browser, s.os, s.device_class].filter(Boolean).join(' · ') || '—' }}</td>
               <td class="font-mono">{{ s.ip_prefix || '—' }}</td>
               <td>{{ String(s.created_at).slice(0, 16).replace('T', ' ') }}</td>
+              <td>{{ String(s.last_seen_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
               <td><span :class="s.current ? 'vx-status ok' : 'vx-status warn'">{{ s.current ? t.currentSession : s.active ? t.sessions : t.revoke }}</span></td>
               <td><button v-if="s.active && !s.current" type="button" class="vx-pillbtn" :disabled="busy" @click="revoke(s.id)">{{ t.revoke }}</button></td>
             </tr>
-            <tr v-if="sessions.length === 0"><td colspan="6" class="text-subdued">{{ t.noResults }}</td></tr>
+            <tr v-if="sessions.length === 0"><td colspan="7" class="text-subdued">{{ t.noResults }}</td></tr>
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ sessions.length }}</span><span>1 / 1</span></p>
@@ -274,6 +278,7 @@ onMounted(loadMe)
       <label v-if="view === 'login'" class="block text-sm">
         {{ t.twoFactorVerification }} · {{ t.mfaCode }}
         <input v-model="mfaCode" autocomplete="one-time-code" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+        <span class="text-subdued">{{ t.mfaRecoveryHint }}</span>
       </label>
       <label v-if="view === 'verify' || view === 'reset' || view === 'invite'" class="block text-sm">
         {{ view === 'invite' ? t.inviteToken : view === 'verify' ? t.verificationCode : t.verificationToken }}
@@ -284,6 +289,10 @@ onMounted(loadMe)
       <label v-if="view === 'reset' || view === 'invite'" class="block text-sm">
         {{ t.newPassword }}
         <input v-model="newPassword" type="password" required minlength="12" autocomplete="new-password" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" />
+      </label>
+      <label v-if="view === 'reset'" class="block text-sm">
+        {{ t.confirmPassword }}
+        <input v-model="resetConfirm" type="password" required minlength="12" autocomplete="new-password" class="mt-1 w-full rounded-[11px] border border-line px-3 py-2" :placeholder="t.confirmPassword" />
       </label>
       <button type="submit" class="rounded-full bg-brand px-5 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="busy">
         {{ busy ? t.loading : view === 'register' ? t.signUp : view === 'verify' ? t.verifyAction : view === 'reset' ? t.resetPassword : view === 'invite' ? t.acceptInvite : t.signIn }}

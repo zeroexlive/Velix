@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import { formatAssetAtomic } from './format'
 import NavIcon from './NavIcon.vue'
 import identityArt from './assets/identity.svg'
 import tradeArt from './assets/trade.svg'
@@ -64,9 +65,10 @@ function hashParts(): { slug: string; id: string } {
   const raw = parts[0] ?? ''
   const slug = sections.some((s) => s.slug === raw) ? raw : 'home'
   // V18: per-item detail id, e.g. #/copy-trader/<id> or
-  // #/announcement-detail/<id>. Only the two detail slugs use it;
-  // any other slug ignores the extra segment and renders its list.
-  const id = slug === raw && ['copy-trader', 'announcement-detail'].includes(slug) ? (parts[1] ?? '') : ''
+  // #/announcement-detail/<id>. V20: help-article and event-detail
+  // also use a detail id. Only the detail slugs use it; any other
+  // slug ignores the extra segment and renders its list.
+  const id = slug === raw && ['copy-trader', 'announcement-detail', 'help-article', 'event-detail'].includes(slug) ? (parts[1] ?? '') : ''
   return { slug, id }
 }
 const slug = ref<string>(hashParts().slug)
@@ -94,6 +96,47 @@ const category = ref('')
 // only. Values stay dash until local trades exist (see API ranking note).
 const marketTab = ref('hot')
 const marketTabs = ['hot', 'new', 'gainers', 'losers', 'volume'] as const
+
+// V20: markets favorites (localStorage, same key as the spot terminal;
+// favorites sort first). Copy-trading sort. Fee-schedule detail card.
+// Status incidents. DCA markets table (real markets, not a page stub).
+const FAVORITES_KEY = 'velix-favorites'
+const favorites = ref<Set<string>>(new Set(JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]') as string[]))
+function isFavorite(symbol: string): boolean { return favorites.value.has(symbol) }
+function toggleFavorite(symbol: string) {
+  const next = new Set(favorites.value)
+  if (next.has(symbol)) next.delete(symbol)
+  else next.add(symbol)
+  favorites.value = next
+  localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next]))
+}
+const leaderSort = ref('followers')
+const selectedFee = ref<Record<string, unknown> | null>(null)
+const statusIncidents = ref<Record<string, unknown>[]>([])
+// V20: per-slug intake fields (affiliate / listing). Composed into the
+// existing intake subject/message on submit; no new endpoint.
+const affiliateName = ref('')
+const affiliateWebsite = ref('')
+const affiliateAudience = ref('')
+const listingProject = ref('')
+const listingSymbol = ref('')
+const listingNetwork = ref('')
+const listingContract = ref('')
+const listingWebsite = ref('')
+const listingDescription = ref('')
+
+function goTrader(tab: string) {
+  location.href = `/trader/?tab=${tab}`
+}
+function goCoverage(coverage: string) {
+  location.href = `/trader/?coverage=${coverage}`
+}
+function networkFeeFor(symbol: unknown): string {
+  const base = String(symbol ?? '').split('/')[0] ?? ''
+  const network = data.value?.network as Record<string, { fee_atomic?: string }> | undefined
+  const fee = network?.[base]?.fee_atomic
+  return fee === undefined ? '—' : formatAssetAtomic(fee, base)
+}
 
 const current = computed(() => sections.find((s) => s.slug === slug.value) ?? sections[0]!)
 const isForm = computed(() =>
@@ -125,6 +168,16 @@ const visibleRows = computed(() =>
   }),
 )
 
+// V20: markets with favorites first; leaders sorted by the selected key.
+const favSortedRows = computed(() =>
+  [...visibleRows.value].sort((a, b) =>
+    (isFavorite(String(b.symbol ?? '')) ? 1 : 0) - (isFavorite(String(a.symbol ?? '')) ? 1 : 0)),
+)
+const sortedLeaders = computed(() => {
+  const key = leaderSort.value === 'fills' ? 'local_fills' : 'followers'
+  return [...visibleRows.value].sort((a, b) => Number(b[key] ?? 0) - Number(a[key] ?? 0))
+})
+
 // V19: announcement category display label. The backend serves the raw
 // category id (listing/delisting/maintenance/policy/general); the label
 // comes from i18n (announcementCategory*, English fallback pending
@@ -152,6 +205,9 @@ function pathFor(s: string): string {
   if (s === 'help-public' || s === 'help' || s === 'help-article') return `/api/v1/public/help?locale=${props.locale}`
   if (s === 'faq') return `/api/v1/public/faq?locale=${props.locale}`
   if (s === 'markets') return `/api/v1/public/markets?tab=${marketTab.value}`
+  // V20: the DCA page renders a markets-based table (real markets,
+  // spec columns Asset / Reference price / Local market status).
+  if (s === 'dca') return '/api/v1/public/markets?tab=hot'
   return current.value.path ?? ''
 }
 
@@ -193,6 +249,8 @@ async function load() {
   detailEnabled.value = false
   detailFallback.value = false
   detailNotFound.value = false
+  statusIncidents.value = []
+  selectedFee.value = null
   // V18 detail views: real data from the existing backend detail
   // endpoints. Unknown id -> honest not-found state (404), never a
   // fake record. No follow/copy action is offered here: the shell
@@ -225,12 +283,49 @@ async function load() {
     }
     return
   }
+  // V20: help-article detail (GET /api/v1/public/help/{id}) and
+  // event detail (GET /api/v1/public/events/{id}). Unknown id ->
+  // honest not-found, never a fake article or campaign.
+  if (detailId.value && slug.value === 'help-article') {
+    try {
+      const res = await api<Record<string, unknown>>(
+        `/api/v1/public/help/${encodeURIComponent(detailId.value)}?locale=${props.locale}`,
+      )
+      detail.value = (res.article ?? res) as Record<string, unknown>
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 404) detailNotFound.value = true
+      else error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+    }
+    return
+  }
+  if (detailId.value && slug.value === 'event-detail') {
+    try {
+      const res = await api<Record<string, unknown>>(
+        `/api/v1/public/events/${encodeURIComponent(detailId.value)}`,
+      )
+      detail.value = (res.event ?? res) as Record<string, unknown>
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 404) detailNotFound.value = true
+      else error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+    }
+    return
+  }
   const path = pathFor(slug.value)
   if (!path) return
   try {
     data.value = await api<Record<string, unknown>>(path)
   } catch (e) {
     error.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'unavailable'
+  }
+  // V20: the status page also lists public incidents (spec: status
+  // shows incidents, not just component states).
+  if (slug.value === 'status') {
+    try {
+      const res = await api<Record<string, unknown>>('/api/v1/public/incidents')
+      statusIncidents.value = (res.incidents ?? res.records ?? []) as Record<string, unknown>[]
+    } catch {
+      statusIncidents.value = []
+    }
   }
 }
 
@@ -259,12 +354,39 @@ async function submitForm() {
         : slug.value === 'listing'
           ? '/api/v1/public/listing-applications'
           : '/api/v1/public/inquiries' // affiliate public interest also via inquiry intake
+    // V20: affiliate / listing per-slug fields are composed into the
+    // existing intake subject/message; no new endpoint.
+    let submitSubject = subject.value
+    let submitMessage = message.value
+    if (slug.value === 'affiliate') {
+      submitSubject = `Affiliate application — ${affiliateName.value || 'unnamed'}`
+      submitMessage = [
+        `Name: ${affiliateName.value || '—'}`,
+        `Website: ${affiliateWebsite.value || '—'}`,
+        `Audience: ${affiliateAudience.value || '—'}`,
+        '',
+        message.value,
+      ].join('\n')
+    }
+    if (slug.value === 'listing') {
+      submitSubject = `Listing application — ${listingProject.value || 'unnamed'} (${listingSymbol.value || '—'})`
+      submitMessage = [
+        `Project: ${listingProject.value || '—'}`,
+        `Symbol: ${listingSymbol.value || '—'}`,
+        `Network: ${listingNetwork.value || '—'}`,
+        `Contract: ${listingContract.value || '—'}`,
+        `Website: ${listingWebsite.value || '—'}`,
+        `Description: ${listingDescription.value || '—'}`,
+        '',
+        message.value,
+      ].join('\n')
+    }
     const res = await api<Record<string, unknown>>(path, {
       method: 'POST',
       body: JSON.stringify({
         category: category.value,
-        subject: subject.value,
-        message: message.value,
+        subject: submitSubject,
+        message: submitMessage,
         contact_email: contactEmail.value,
         consent: consent.value,
       }),
@@ -335,12 +457,42 @@ onMounted(() => {
       <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.information }}</span>
       <h3>{{ t[current.key] }} ({{ slug }})</h3>
       <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.draftNotice }}</p>
+      <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+        <button v-if="slug !== 'terms'" type="button" class="vx-btn" @click="go('terms')">{{ t.legal }} (terms)</button>
+        <button v-if="slug !== 'privacy'" type="button" class="vx-btn" @click="go('privacy')">{{ t.legal }} (privacy)</button>
+        <button v-if="slug !== 'risk-disclosure'" type="button" class="vx-btn" @click="go('risk-disclosure')">{{ t.legal }} (risk-disclosure)</button>
+      </p>
     </div>
-    <div v-if="['network-status', 'status', 'reserve-inclusion', 'referral', 'strategy-risk', 'trust-center'].includes(slug)" class="vx-tablecard mt-5">
+    <div v-if="['network-status', 'status', 'reserve-inclusion', 'referral', 'strategy-risk', 'trust-center', 'about'].includes(slug)" class="vx-tablecard mt-5">
       <h3>{{ slug === 'status' ? t.operationalTransparency : t[current.key] }}</h3>
       <div class="flex flex-wrap gap-3" v-if="slug === 'network-status'">
+        <input v-model="query" :placeholder="t.asset" :aria-label="t.asset" class="rounded-[11px] border border-line bg-surface px-2 py-2 text-sm" />
+        <input v-model="category" :placeholder="t.network" :aria-label="t.network" class="rounded-[11px] border border-line bg-surface px-2 py-2 text-sm" />
         <button type="button" class="vx-btn" @click="refreshNetworkStatus">{{ t.refreshNetworkStatus }}</button>
         <button type="button" class="vx-btn" @click="go('status')">{{ t.viewSystemStatus }}</button>
+      </div>
+      <div class="flex flex-wrap gap-3" v-if="slug === 'about'">
+        <button type="button" class="vx-btn vx-btn-accent" @click="go('markets')">{{ t.exploreMarkets }}</button>
+        <button type="button" class="vx-btn" @click="go('trust-center')">{{ t.trustCenter }}</button>
+        <button type="button" class="vx-btn" @click="contactRecruiting">{{ t.contactRecruiting }}</button>
+      </div>
+      <div class="flex flex-wrap gap-3" v-if="slug === 'referral'">
+        <a class="vx-btn vx-btn-accent" href="#referral">{{ t.myReferrals }}</a>
+        <button type="button" class="vx-btn" @click="go('terms')">{{ t.viewProgramTerms }}</button>
+      </div>
+      <div class="flex flex-wrap gap-3" v-if="slug === 'reserve-inclusion'">
+        <button type="button" class="vx-btn vx-btn-accent" disabled :title="t.restrictedEvidence">{{ t.verifyProof }}</button>
+        <button type="button" class="vx-btn" @click="go('reserves')">{{ t.viewReserveDisclosures }}</button>
+      </div>
+      <div class="flex flex-wrap gap-3" v-if="slug === 'strategy-risk'">
+        <button type="button" class="vx-btn vx-btn-accent" @click="go('copy-trading')">{{ t.copyTrading }}</button>
+        <button type="button" class="vx-btn" @click="go('dca')">{{ t.readDcaGuide }}</button>
+        <button type="button" class="vx-btn" @click="go('help-public')">{{ t.helpCenter }}</button>
+      </div>
+      <div class="flex flex-wrap gap-3" v-if="slug === 'trust-center'">
+        <button type="button" class="vx-btn vx-btn-accent" @click="goTrader('security')">{{ t.viewSecurity }}</button>
+        <button type="button" class="vx-btn" @click="go('reserves')">{{ t.viewReserveDisclosures }}</button>
+        <button type="button" class="vx-btn" @click="go('risk-disclosure')">{{ t.viewRiskDisclosure }}</button>
       </div>
       <table v-if="slug === 'network-status'">
         <thead><tr><th>{{ t.asset }}</th><th>{{ t.networkStatus }}</th><th>{{ t.deposit }}</th><th>{{ t.withdraw }}</th><th>{{ t.confirmations }}</th><th>{{ t.updated }}</th></tr></thead>
@@ -363,6 +515,21 @@ onMounted(() => {
           <tr v-if="components.length === 0"><td colspan="2"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
         </tbody>
       </table>
+      <template v-if="slug === 'status'">
+        <h3>{{ t.incidents }}</h3>
+        <table>
+          <thead><tr><th>{{ t.subject }}</th><th>{{ t.status }}</th><th>{{ t.updated }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, i) in statusIncidents" :key="i">
+              <td><b>{{ row.title ?? row.id ?? '—' }}</b></td>
+              <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+              <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
+            </tr>
+            <tr v-if="statusIncidents.length === 0"><td colspan="3"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+          </tbody>
+        </table>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.subscribeUnavailable }}</p>
+      </template>
       <template v-else>
         <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.emptyPublished }}</p>
         <p class="vx-rowcount"><span>0</span><span>1 / 1</span></p>
@@ -387,10 +554,14 @@ onMounted(() => {
         <button type="button" class="vx-btn" @click="go('announcements')">{{ t.viewAnnouncements }}</button>
       </template>
     </div>
-    <div v-if="['developer', 'event-detail'].includes(slug)" class="vx-tablecard mt-5">
+    <div v-if="slug === 'developer' || (slug === 'event-detail' && !detailId)" class="vx-tablecard mt-5">
       <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.information }}</span>
       <h3>{{ t[current.key] }}</h3>
       <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ summary || t.emptyPublished }}</p>
+      <p v-if="slug === 'developer'" style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+        <a class="vx-btn vx-btn-accent" href="https://github.com/zeroexlive/Velix/blob/main/api/openapi.yaml" target="_blank" rel="noopener">{{ t.viewApiDocs }}</a>
+        <button type="button" class="vx-btn" @click="go('help-public')">{{ t.helpCenter }}</button>
+      </p>
     </div>
     <p v-else-if="summary && !bannerArt" class="mt-3 max-w-3xl text-sm text-subdued">{{ summary }}</p>
     <p v-if="error" class="mt-2 text-sm text-red-700" role="alert">{{ error }}</p>
@@ -425,17 +596,18 @@ onMounted(() => {
         <p class="text-sm text-subdued">{{ t.marketsRankingNote }} {{ t.sparklineUnavailable }}</p>
         <table>
           <thead><tr>
-            <th>{{ t.pair }}</th><th>{{ t.localLastTrade }}</th><th>{{ t.change24h }}</th>
+            <th>{{ t.favorites }}</th><th>{{ t.pair }}</th><th>{{ t.localLastTrade }}</th><th>{{ t.change24h }}</th>
             <th>{{ t.volume }} (USDT)</th><th>{{ t.status }}</th><th>{{ t.action }}</th>
           </tr></thead>
           <tbody>
-            <tr v-for="row in visibleRows" :key="String(row.symbol)">
+            <tr v-for="row in favSortedRows" :key="String(row.symbol)">
+              <td><button type="button" class="vx-btn" :aria-label="t.favorites" @click="toggleFavorite(String(row.symbol ?? ''))">{{ isFavorite(String(row.symbol ?? '')) ? '★' : '☆' }}</button></td>
               <td><b>{{ String(row.symbol ?? '').replace(/USDT$/, '/USDT') }}</b></td>
               <td>—</td><td>—</td><td>—</td>
               <td><span class="vx-status warn">{{ row.status }}</span></td>
               <td><a class="vx-btn vx-btn-dark" href="#trade">{{ t.trade }}</a></td>
             </tr>
-            <tr v-if="visibleRows.length === 0"><td colspan="6" class="text-subdued">{{ t.emptyPublished }}</td></tr>
+            <tr v-if="favSortedRows.length === 0"><td colspan="7" class="text-subdued">{{ t.emptyPublished }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -446,29 +618,79 @@ onMounted(() => {
       <h3>{{ t.fees }}</h3>
       <div class="vx-filters">
         <label>{{ t.asset }}<input v-model="query" :placeholder="t.asset" /></label>
-        <button type="button" class="vx-btn">{{ t.filter }}</button>
+        <button type="button" class="vx-btn" @click="notice = `${t.filter}: ${visibleRows.length}`">{{ t.filter }}</button>
       </div>
       <table>
         <thead><tr>
           <th>{{ t.asset }}</th><th>{{ t.maker }}</th><th>{{ t.taker }}</th>
-          <th>{{ t.status }}</th><th>{{ t.action }}</th>
+          <th>{{ t.networkFee }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="row in visibleRows" :key="String(row.symbol)">
             <td><b>{{ row.symbol }}</b></td>
             <td>{{ (Number(row.maker_fee_bps) / 100).toFixed(2) }}%</td>
             <td>{{ (Number(row.taker_fee_bps) / 100).toFixed(2) }}%</td>
+            <td>{{ networkFeeFor(row.symbol) }}</td>
             <td><span class="vx-status warn">{{ row.status }}</span></td>
-            <td><button type="button" class="vx-btn" @click="go('fees')">{{ t.fees }}</button></td>
+            <td><button type="button" class="vx-btn" @click="selectedFee = row">{{ t.viewSchedule }}</button></td>
           </tr>
-          <tr v-if="visibleRows.length === 0"><td colspan="5" class="text-subdued">{{ t.emptyPublished }}</td></tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="6" class="text-subdued">{{ t.emptyPublished }}</td></tr>
         </tbody>
       </table>
+      <div v-if="selectedFee" class="vx-tablecard mt-5">
+        <h3>{{ selectedFee.symbol }} — {{ t.viewSchedule }}</h3>
+        <table><tbody>
+          <tr><td><b>{{ t.scheduleVersion }}</b></td><td>{{ selectedFee.fee_schedule_version ?? '—' }}</td></tr>
+          <tr><td><b>{{ t.maker }}</b></td><td>{{ (Number(selectedFee.maker_fee_bps) / 100).toFixed(2) }}%</td></tr>
+          <tr><td><b>{{ t.taker }}</b></td><td>{{ (Number(selectedFee.taker_fee_bps) / 100).toFixed(2) }}%</td></tr>
+          <tr><td><b>{{ t.networkFee }}</b></td><td>{{ networkFeeFor(selectedFee.symbol) }}</td></tr>
+          <tr><td><b>{{ t.status }}</b></td><td>{{ selectedFee.status ?? '—' }}</td></tr>
+        </tbody></table>
+      </div>
+    </div>
+
+    <!-- V20 help-article detail: full article body from
+         GET /api/v1/public/help/{id}; unknown id is an honest
+         not-found, never the list. -->
+    <div v-else-if="slug === 'help-article' && detailId" class="vx-tablecard mt-5">
+      <template v-if="detailNotFound">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.helpCenter }}</span>
+        <h3>{{ t.announcementNotFound }}</h3>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.notFoundHint }}</p>
+        <p style="margin:0 18px 18px"><button type="button" class="vx-btn" @click="go('help-public')">{{ t.backToHelp }}</button></p>
+      </template>
+      <template v-else-if="detail">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.helpCenter }}</span>
+        <h3>{{ detail.title ?? detail.id ?? '—' }}</h3>
+        <p style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.category }}: {{ (detail.data as Record<string, unknown> | undefined)?.category ?? '—' }} · {{ t.updated }}: {{ String(detail.updated_at ?? '—').slice(0, 10) }}</p>
+        <p style="margin:0 18px 18px">{{ detail.body ?? '—' }}</p>
+        <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+          <button type="button" class="vx-btn" @click="go('help-public')">{{ t.backToHelp }}</button>
+          <button type="button" class="vx-btn" @click="go('support-inquiry')">{{ t.contactSupport }}</button>
+        </p>
+      </template>
+    </div>
+
+    <!-- V20 FAQ: accordion (spec) + help-center / contact-support. -->
+    <div v-else-if="slug === 'faq'" class="vx-tablecard mt-5">
+      <h3>{{ t.faq }}</h3>
+      <div class="vx-filters">
+        <label style="flex: 1">{{ t.search }}<input v-model="query" :placeholder="t.search" /></label>
+      </div>
+      <div v-if="visibleRows.length === 0" class="vx-directory-empty">{{ t.emptyPublished }}</div>
+      <details v-for="(row, i) in visibleRows" :key="i" style="margin:0 18px 8px">
+        <summary class="font-semibold">{{ row.title ?? row.id ?? '—' }}</summary>
+        <p class="text-sm text-subdued">{{ row.body ?? '' }}</p>
+      </details>
+      <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+        <button type="button" class="vx-btn" @click="go('help-public')">{{ t.helpCenter }}</button>
+        <button type="button" class="vx-btn" @click="go('support-inquiry')">{{ t.contactSupport }}</button>
+      </p>
     </div>
 
     <!-- Help preview: directory search/category + article table. -->
-    <div v-else-if="['help-public', 'faq', 'help', 'help-article'].includes(slug)" class="vx-tablecard mt-5">
-      <h3>{{ slug === 'faq' ? t.faq : slug === 'help-article' ? t.helpArticle : t.helpCenter }}</h3>
+    <div v-else-if="['help-public', 'help', 'help-article'].includes(slug)" class="vx-tablecard mt-5">
+      <h3>{{ slug === 'help-article' ? t.helpArticle : t.helpCenter }}</h3>
       <div class="vx-filters">
         <label style="flex: 1">{{ t.search }}<input v-model="query" :placeholder="t.search" /></label>
         <label style="flex: 1">{{ t.category }}<input v-model="category" :placeholder="t.category" /></label>
@@ -477,7 +699,7 @@ onMounted(() => {
         <thead><tr><th>{{ t.article }}</th><th>{{ t.category }}</th><th>{{ t.updated }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in visibleRows" :key="i">
-            <td><b>{{ row.title ?? row.id ?? '—' }}</b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
+            <td><b><a :href="`#/help-article/${row.id}`">{{ row.title ?? row.id ?? '—' }}</a></b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
             <td>{{ (row.data as Record<string, unknown> | undefined)?.category ?? '—' }}</td>
             <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
           </tr>
@@ -535,28 +757,45 @@ onMounted(() => {
         <p style="margin:0 18px 18px" class="text-sm text-subdued"><b>{{ t.riskDisclosure }}:</b> {{ detail.risk_disclosure ?? t.strategyRisk }}</p>
         <p v-if="!detailEnabled" style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.strategiesDisabled }}</p>
         <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+          <button type="button" class="vx-btn vx-btn-accent" @click="goTrader('strategies')">{{ t.startCopying }}</button>
           <button type="button" class="vx-btn" @click="go('strategy-risk')">{{ t.viewRiskDisclosure }}</button>
           <button type="button" class="vx-btn" @click="go('copy-trading')">{{ t.backToCopyTrading }}</button>
         </p>
       </template>
     </div>
 
-    <!-- V18 leaders list: rows link to the per-leader detail view. -->
+    <!-- V18 leaders list: rows link to the per-leader detail view.
+         V20: search + sort, and the spec's performance columns as
+         honest dashes (no verified track record exists yet). -->
     <div v-else-if="['copy-trading', 'copy-trader'].includes(slug)" class="vx-tablecard mt-5">
       <h3>{{ t.copyLeaders }}</h3>
       <p v-if="data && data.enabled === false" style="margin:0 18px 12px" class="text-sm text-subdued">{{ t.strategiesDisabled }}</p>
+      <div class="vx-filters">
+        <label style="flex: 1">{{ t.searchTrader }}<input v-model="query" :placeholder="t.searchTrader" /></label>
+        <label>{{ t.sortBy }}<select v-model="leaderSort" class="rounded-[11px] border border-line bg-surface px-2 py-2">
+          <option value="followers">{{ t.followers }}</option>
+          <option value="fills">{{ t.localFills }}</option>
+        </select></label>
+      </div>
+      <p style="margin:0 18px 12px" class="flex flex-wrap gap-3">
+        <button type="button" class="vx-btn vx-btn-accent" @click="goTrader('strategies')">{{ t.copyPortfolio }}</button>
+        <button type="button" class="vx-btn" @click="goTrader('strategies')">{{ t.becomeLeadTrader }}</button>
+      </p>
       <table>
-        <thead><tr><th>{{ t.copyLeaders }}</th><th>{{ t.followers }}</th><th>{{ t.localFills }}</th><th>{{ t.performance }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
+        <thead><tr><th>{{ t.copyLeaders }}</th><th>{{ t.followers }}</th><th>{{ t.localFills }}</th><th>30d {{ t.performance }}</th><th>Max drawdown</th><th>Closed trades</th><th>{{ t.performance }}</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
         <tbody>
-          <tr v-for="(row, i) in visibleRows" :key="i">
+          <tr v-for="(row, i) in sortedLeaders" :key="i">
             <td><b>{{ row.handle ?? row.leader_id ?? '—' }}</b></td>
             <td>{{ row.followers ?? '—' }}</td>
             <td>{{ row.local_fills ?? '—' }}</td>
+            <td>—</td>
+            <td>—</td>
+            <td>—</td>
             <td>{{ t.performanceUnavailable }}</td>
             <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
             <td><a class="vx-btn" :href="`#/copy-trader/${row.leader_id}`">{{ t.viewDetail }}</a></td>
           </tr>
-          <tr v-if="visibleRows.length === 0"><td colspan="6"><div class="vx-directory-empty">{{ t.noLeaders }}</div></td></tr>
+          <tr v-if="sortedLeaders.length === 0"><td colspan="9"><div class="vx-directory-empty">{{ t.noLeaders }}</div></td></tr>
         </tbody>
       </table>
     </div>
@@ -574,13 +813,88 @@ onMounted(() => {
         </tr>
         <tr v-if="visibleRows.length === 0"><td colspan="4"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
       </tbody></table>
-      <h3>{{ t.announcementDetail }}</h3>
-      <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ visibleRows[0]?.body ?? t.emptyPublished }}</p>
     </div>
 
+    <!-- V20 event detail: real campaign record from
+         GET /api/v1/public/events/{id}; Join stays disabled (no
+         campaign-join endpoint). -->
+    <div v-else-if="slug === 'event-detail' && detailId" class="vx-tablecard mt-5">
+      <template v-if="detailNotFound">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.events }}</span>
+        <h3>{{ t.announcementNotFound }}</h3>
+        <p style="margin:0 18px 18px" class="text-sm text-subdued">{{ t.notFoundHint }}</p>
+        <p style="margin:0 18px 18px"><button type="button" class="vx-btn" @click="go('events')">{{ t.backToEvents }}</button></p>
+      </template>
+      <template v-else-if="detail">
+        <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.events }}</span>
+        <h3>{{ detail.title ?? detail.id ?? '—' }}</h3>
+        <p style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.category }}: {{ (detail.data as Record<string, unknown> | undefined)?.category ?? '—' }} · {{ t.status }}: {{ detail.status ?? '—' }}</p>
+        <p style="margin:0 18px 18px">{{ detail.body ?? '—' }}</p>
+        <p style="margin:0 18px 18px" class="flex flex-wrap gap-3">
+          <button type="button" class="vx-btn vx-btn-accent" disabled>{{ t.joinCampaign }}</button>
+          <button type="button" class="vx-btn" @click="go('events')">{{ t.backToEvents }}</button>
+        </p>
+      </template>
+    </div>
+
+    <!-- V20: per-slug spec columns. Events: Campaign / Eligibility /
+         Ends UTC / Status (+ View campaign). Careers: Role / Location /
+         Employment type / Posted. Community: Channel / Purpose / Status.
+         Fields come from the published record's data map when staff
+         publish them, else an honest dash. -->
     <div v-else-if="['demo-trading', 'download', 'community', 'buy-crypto', 'reserves', 'events', 'careers'].includes(slug)" class="vx-tablecard mt-5">
       <h3>{{ slug === 'community' ? t.community : slug === 'download' ? t.tradeOnTheGo : t[current.key] ?? current.slug }}</h3>
-      <table>
+      <p v-if="slug === 'reserves'" style="margin:0 18px 12px" class="flex flex-wrap gap-3">
+        <button type="button" class="vx-btn vx-btn-accent" @click="go('reserve-inclusion')">{{ t.reserveInclusion }}</button>
+      </p>
+      <div v-if="slug === 'events'" class="vx-filters">
+        <label>{{ t.category }}<input v-model="category" :placeholder="t.category" /></label>
+        <label>{{ t.search }}<input v-model="query" :placeholder="t.search" /></label>
+      </div>
+      <p v-if="slug === 'download'" style="margin:0 18px 12px" class="flex flex-wrap gap-3">
+        <a class="vx-btn vx-btn-accent" href="#trade">{{ t.trade }}</a>
+        <button type="button" class="vx-btn" @click="go('announcements')">{{ t.announcements }}</button>
+      </p>
+      <p v-if="slug === 'events'" style="margin:0 18px 12px" class="flex flex-wrap gap-3">
+        <button type="button" class="vx-btn" @click="goCoverage('rewards')">{{ t.rewards }}</button>
+      </p>
+      <table v-if="slug === 'events'">
+        <thead><tr><th>{{ t.events }}</th><th>Eligibility</th><th>Ends UTC</th><th>{{ t.status }}</th><th>{{ t.action }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ row.title ?? row.id ?? '—' }}</b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
+            <td>{{ (row.data as Record<string, unknown> | undefined)?.eligibility ?? '—' }}</td>
+            <td>{{ String((row.data as Record<string, unknown> | undefined)?.ends_at ?? (row.data as Record<string, unknown> | undefined)?.ends ?? '—').slice(0, 16) }}</td>
+            <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+            <td><a class="vx-btn" :href="`#/event-detail/${row.id}`">{{ t.viewCampaign }}</a></td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="5"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="slug === 'careers'">
+        <thead><tr><th>Role</th><th>Location</th><th>Employment type</th><th>Posted</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ (row.data as Record<string, unknown> | undefined)?.role ?? row.title ?? row.id ?? '—' }}</b></td>
+            <td>{{ (row.data as Record<string, unknown> | undefined)?.location ?? '—' }}</td>
+            <td>{{ (row.data as Record<string, unknown> | undefined)?.employment_type ?? '—' }}</td>
+            <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="4"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="slug === 'community'">
+        <thead><tr><th>Channel</th><th>Purpose</th><th>{{ t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in visibleRows" :key="i">
+            <td><b>{{ (row.data as Record<string, unknown> | undefined)?.channel ?? row.title ?? row.id ?? '—' }}</b></td>
+            <td>{{ (row.data as Record<string, unknown> | undefined)?.purpose ?? row.body ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ row.status ?? '—' }}</span></td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="3"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+      <table v-else>
         <thead><tr><th>{{ t.asset }}</th><th>{{ t.status }}</th><th>{{ t.updated }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in visibleRows" :key="i">
@@ -588,6 +902,28 @@ onMounted(() => {
               <p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
             <td><span class="vx-status warn">{{ row.status ?? row.deposit_status ?? row.network ?? '—' }}</span></td>
             <td>{{ String(row.updated_at ?? '—').slice(0, 10) }}</td>
+          </tr>
+          <tr v-if="visibleRows.length === 0"><td colspan="3"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- V20 DCA page: markets-based table (spec columns Asset /
+         Reference price / Local market status) from real markets. -->
+    <div v-else-if="slug === 'dca'" class="vx-tablecard mt-5">
+      <h3>{{ t.dca }}</h3>
+      <p style="margin:0 18px 12px" class="flex flex-wrap gap-3">
+        <button type="button" class="vx-btn vx-btn-accent" @click="goTrader('strategies')">{{ t.createDcaPlan }}</button>
+        <button type="button" class="vx-btn" @click="goTrader('strategies')">{{ t.dcaPlans }}</button>
+        <button type="button" class="vx-btn" @click="go('strategy-risk')">{{ t.readDcaGuide }}</button>
+      </p>
+      <table>
+        <thead><tr><th>{{ t.asset }}</th><th>{{ t.referencePrice }}</th><th>{{ t.status }}</th></tr></thead>
+        <tbody>
+          <tr v-for="row in visibleRows" :key="String(row.symbol)">
+            <td><b>{{ String(row.symbol ?? '').replace(/USDT$/, '/USDT') }}</b></td>
+            <td>—</td>
+            <td><span class="vx-status warn">{{ row.status }}</span></td>
           </tr>
           <tr v-if="visibleRows.length === 0"><td colspan="3"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>
         </tbody>
@@ -632,7 +968,23 @@ onMounted(() => {
           class="rounded-[11px] border border-line px-3 py-2"
           :placeholder="t.category"
         />
+        <!-- V20: per-slug intake fields, composed into the intake
+             subject/message on submit (no new endpoint). -->
+        <template v-if="slug === 'affiliate'">
+          <input v-model="affiliateName" required class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldName" />
+          <input v-model="affiliateWebsite" class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldWebsite" />
+          <input v-model="affiliateAudience" class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldAudience" />
+        </template>
+        <template v-if="slug === 'listing'">
+          <input v-model="listingProject" required class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldProject" />
+          <input v-model="listingSymbol" required class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldSymbol" />
+          <input v-model="listingNetwork" class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.network" />
+          <input v-model="listingContract" class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldContract" />
+          <input v-model="listingWebsite" class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldWebsite" />
+          <textarea v-model="listingDescription" rows="3" class="rounded-[11px] border border-line px-3 py-2" :placeholder="t.fieldDescription" />
+        </template>
         <input
+          v-if="slug !== 'affiliate' && slug !== 'listing'"
           v-model="subject"
           :required="slug !== 'feedback'"
           class="rounded-[11px] border border-line px-3 py-2"
@@ -664,6 +1016,12 @@ onMounted(() => {
       <h3>{{ t.beforeYouSubmit }}</h3>
       <p class="text-sm text-subdued">{{ t.foundationNotice }}</p>
       <p class="mt-2 text-sm text-subdued">{{ t.draftNotice }}</p>
+      <p v-if="slug === 'feedback'" class="mt-3 flex flex-wrap gap-3">
+        <button type="button" class="vx-btn" @click="go('help-public')">{{ t.helpCenter }}</button>
+      </p>
+      <p v-if="slug === 'support-inquiry'" class="mt-3 flex flex-wrap gap-3">
+        <a class="vx-btn" href="#auth">{{ t.signInToViewTickets }}</a>
+      </p>
     </div>
     </div>
   </section>

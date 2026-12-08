@@ -46,6 +46,32 @@ const roles = ref<{ role: string; realm: string; permissions: string[] }[]>([])
 const mmProgrammes = ref<Record<string, unknown>[]>([])
 const userDetail = ref<Record<string, unknown> | null>(null)
 const adjustments = ref<Record<string, unknown>[]>([])
+const selectedAdjustment = ref<Record<string, unknown> | null>(null)
+const survDetail = ref<Record<string, unknown> | null>(null)
+const userStatus = ref('')
+const auditActor = ref('')
+const auditAction = ref('')
+const auditDate = ref('')
+const survUid = ref('')
+const survSymbol = ref('')
+// V20: client-side audit + surveillance filters.
+const visibleAudit = computed(() =>
+  audit.value.filter((e) =>
+    (!auditActor.value || e.actor_uid.toLowerCase().includes(auditActor.value.toLowerCase())) &&
+    (!auditAction.value || e.action.toLowerCase().includes(auditAction.value.toLowerCase())) &&
+    (!auditDate.value || String(e.created_at).slice(0, 10) === auditDate.value)),
+)
+const visibleSurv = computed(() => {
+  const list = surveillance.value[tab.value] ?? []
+  return list.filter((r) => {
+    const uid = String(r.owner_uid ?? r.buyer_uid ?? r.seller_uid ?? '')
+    const sym = String(r.symbol ?? r.asset_id ?? '')
+    if (survUid.value && !uid.toLowerCase().includes(survUid.value.toLowerCase())) return false
+    if (survSymbol.value && !sym.toLowerCase().includes(survSymbol.value.toLowerCase())) return false
+    return true
+  })
+})
+const userStatuses = computed(() => [...new Set(customers.value.map((u) => u.status))])
 async function openUser(uid: string) {
   try { userDetail.value = await api(`/staff/v1/admin/users/${uid}`) } catch (e) { fail(e) }
 }
@@ -125,7 +151,7 @@ async function load() {
   try {
     overview.value = await api('/staff/v1/admin/overview')
     const u = await api<{ customers: typeof customers.value }>(
-      `/staff/v1/admin/users?search=${encodeURIComponent(search.value)}`,
+      `/staff/v1/admin/users?search=${encodeURIComponent(search.value)}${userStatus.value ? `&status=${encodeURIComponent(userStatus.value)}` : ''}`,
     )
     customers.value = u.customers
     try {
@@ -259,6 +285,10 @@ onMounted(load)
         </div>
         <div class="vx-term-panel mt-4">
           <h3>{{ props.t.markets }}</h3>
+          <div class="mb-3 flex flex-wrap gap-2">
+            <a class="vx-btn vx-btn-accent" href="/admin/?coverage=incidents">{{ props.t.incidents }}</a>
+            <a class="vx-btn" href="#finance">{{ props.t.reconciliation }}</a>
+          </div>
           <div v-for="m in ov.markets ?? []" :key="m.symbol" class="vx-allocation-row">
             <span>{{ m.display }}</span><b>{{ m.status }}</b>
           </div>
@@ -275,6 +305,10 @@ onMounted(load)
         <h3>{{ props.t.users }}</h3>
         <div class="vx-filters">
           <label>UID / {{ props.t.email }}<input v-model="search" :placeholder="props.t.lookup" /></label>
+          <label>{{ props.t.status }}
+            <select v-model="userStatus"><option value="">{{ props.t.status }}</option>
+              <option v-for="st in userStatuses" :key="st" :value="st">{{ st }}</option></select>
+          </label>
           <button class="vx-btn vx-btn-accent" @click="load">{{ props.t.search }}</button>
         </div>
         <table>
@@ -365,14 +399,15 @@ onMounted(load)
       <div class="vx-tablecard">
         <h3>{{ props.t.staffAccounts }}</h3>
         <table>
-          <thead><tr><th>{{ props.t.email }}</th><th>{{ props.t.scopes }}</th><th>MFA</th><th>{{ props.t.status }}</th></tr></thead>
+          <thead><tr><th>UID</th><th>{{ props.t.email }}</th><th>{{ props.t.scopes }}</th><th>MFA</th><th>{{ props.t.status }}</th></tr></thead>
           <tbody>
             <tr v-for="a in staffList" :key="a.uid">
+              <td class="font-mono">{{ a.uid.slice(0, 12) }}</td>
               <td>{{ maskEmail(a.email) }}</td><td>{{ (a.roles ?? []).join(', ') || '—' }}</td>
               <td><span :class="a.mfa_enabled ? 'vx-status ok' : 'vx-status warn'">{{ a.mfa_enabled ? 'MFA' : '—' }}</span></td>
               <td><span :class="pill(a.status)">{{ a.status }}</span></td>
             </tr>
-            <tr v-if="staffList.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="staffList.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ staffList.length }}</span><span>1 / 1</span></p>
@@ -399,19 +434,33 @@ onMounted(load)
     <div v-else-if="['orders', 'trades', 'deposits', 'assets'].includes(tab)" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ tab === 'orders' ? props.t.orderSurveillance : tab === 'trades' ? props.t.tradeSurveillance : tab === 'deposits' ? props.t.depositOperations : props.t.assetsNetworks }}</h3>
+        <div class="vx-filters">
+          <label>UID<input v-model="survUid" placeholder="uid" /></label>
+          <label>{{ props.t.pair }} / {{ props.t.asset }}<input v-model="survSymbol" :placeholder="props.t.pair" /></label>
+        </div>
         <table>
-          <thead><tr><th>ID</th><th>{{ props.t.pair }} / {{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <thead><tr><th>ID</th><th>UID</th><th>{{ props.t.pair }} / {{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
-            <tr v-for="(r, i) in (surveillance[tab] ?? [])" :key="String(r.id ?? i)">
+            <tr v-for="(r, i) in visibleSurv" :key="String(r.id ?? i)">
               <td class="font-mono">{{ String(r.id ?? r.asset_id ?? '—').slice(0, 12) }}</td>
+              <td class="font-mono">{{ String(r.owner_uid ?? r.buyer_uid ?? r.seller_uid ?? '—').slice(0, 12) }}</td>
               <td>{{ r.symbol ?? r.asset_id ?? r.network ?? '—' }}</td>
               <td>{{ r.amount_atomic != null ? formatAssetAtomic(r.amount_atomic, r.asset_id) : r.quantity_atomic ?? r.price_atomic ?? '—' }}</td>
               <td><span :class="pill(String(r.status ?? r.deposit_status ?? 'disabled'))">{{ r.status ?? r.deposit_status ?? '—' }}</span></td>
+              <td><button type="button" class="vx-pillbtn" @click="survDetail = r">{{ props.t.viewDetail }}</button></td>
             </tr>
-            <tr v-if="(surveillance[tab] ?? []).length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="visibleSurv.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
-        <p class="vx-rowcount"><span>{{ (surveillance[tab] ?? []).length }}</span><span>1 / 1</span></p>
+        <p class="vx-rowcount"><span>{{ visibleSurv.length }}</span><span>1 / 1</span></p>
+      </div>
+      <div v-if="survDetail" class="vx-formcard">
+        <h3>{{ props.t.orderDetail }}</h3>
+        <div class="vx-kv">
+          <div v-for="[k, v] in Object.entries(survDetail)" :key="k">
+            <small>{{ k }}</small><b class="font-mono">{{ typeof v === 'object' ? JSON.stringify(v) : String(v) }}</b>
+          </div>
+        </div>
       </div>
       <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
         <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
@@ -422,7 +471,7 @@ onMounted(load)
         <h3>{{ props.t.adjustmentRequests }}</h3>
         <table><thead><tr><th>ID</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.created }}</th></tr></thead>
         <tbody>
-          <tr v-for="(r, i) in adjustments" :key="String(r.id ?? i)">
+          <tr v-for="(r, i) in adjustments" :key="String(r.id ?? i)" class="cursor-pointer" @click="selectedAdjustment = r">
             <td class="font-mono">{{ String(r.id ?? '—').slice(0, 12) }}</td>
             <td>{{ r.asset_id ?? '—' }}</td>
             <td>{{ r.direction }} {{ formatAssetAtomic(r.amount_atomic, r.asset_id) }}</td>
@@ -435,7 +484,12 @@ onMounted(load)
       </div>
       <div class="vx-split2">
         <div class="vx-formcard"><h3>{{ props.t.approvalDetail }}</h3>
-          <p class="text-subdued">{{ props.t.noResults }}</p></div>
+          <div v-if="selectedAdjustment" class="vx-kv">
+            <div v-for="[k, v] in Object.entries(selectedAdjustment)" :key="k">
+              <small>{{ k }}</small><b class="font-mono">{{ typeof v === 'object' ? JSON.stringify(v) : String(v) }}</b>
+            </div>
+          </div>
+          <p v-else class="text-subdued">{{ props.t.noResults }}</p></div>
         <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
           <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
       </div>
@@ -454,17 +508,22 @@ onMounted(load)
     <div v-else-if="tab === 'audit'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.auditTrail }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.actor }}<input v-model="auditActor" :placeholder="props.t.actor" /></label>
+          <label>{{ props.t.action }}<input v-model="auditAction" :placeholder="props.t.action" /></label>
+          <label>{{ props.t.date }}<input v-model="auditDate" type="date" /></label>
+        </div>
         <table>
           <thead><tr><th>{{ props.t.actor }}</th><th>{{ props.t.action }}</th><th>{{ props.t.target }}</th><th>{{ props.t.updated }}</th></tr></thead>
           <tbody>
-            <tr v-for="(e, i) in audit" :key="i">
+            <tr v-for="(e, i) in visibleAudit" :key="i">
               <td class="font-mono">{{ e.actor_uid }}</td><td>{{ e.action }}</td>
               <td class="font-mono">{{ e.resource }}</td><td>{{ String(e.created_at).slice(0, 16).replace('T', ' ') }}</td>
             </tr>
-            <tr v-if="audit.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="visibleAudit.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
-        <p class="vx-rowcount"><span>{{ audit.length }}</span><span>1 / 1</span></p>
+        <p class="vx-rowcount"><span>{{ visibleAudit.length }}</span><span>1 / 1</span></p>
       </div>
     </div>
 

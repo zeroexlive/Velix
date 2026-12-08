@@ -79,7 +79,19 @@ default for pre-V19 rows), served in the list, detail and home
 aggregate, accepted on create and changeable via a new admin
 endpoint (unknown category → 400); shown translated in the list
 and detail views; 473 i18n keys per locale, zero missing; OpenAPI
-v1.13.0-sandbox, 258 paths.
+v1.13.0-sandbox, 258 paths. V20 audited all 131 routes against
+their PAGE-SPEC / PAGE-SPEC-V8 specs and fixed what the existing
+backend supports, frontend-only: spec fidelity went from match 10 /
+partial 111 / blocked 10 to match 93 / partial 28 / blocked 10 (83
+pages moved partial → match; see `docs/reference-fidelity.md` for
+the per-page table); the 10 blocked pages stay honest on external
+evidence (reserves, legal approval, signed builds, verified track
+record, MM capital, deployed custody) and the 28 partial pages stay
+on recorded backend gaps. 64 new i18n keys per locale (537/locale,
+English fallback, unreviewed); the 131×9 locale matrix re-ran at
+1,179/1,179; 67 screenshots in
+`~/workspace/your_files/velix-v20-screenshots/`, including the first
+authenticated trader/admin/support shots.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

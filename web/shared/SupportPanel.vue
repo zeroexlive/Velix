@@ -47,6 +47,17 @@ const profileRows = ref<{ k: string; v: string }[]>([])
 const invId = ref('')
 const invRows = ref<{ k: string; v: string }[]>([])
 const newCase = ref({ owner_uid: '', subject: '', category: '', priority: 'normal', body: '' })
+const queuePriority = ref('')
+const queueStatus = ref('')
+const escTarget = ref('admin')
+const profileLocale = ref(localStorage.getItem('velix-locale') ?? 'en')
+const visibleTickets = computed(() =>
+  tickets.value.filter((tk) =>
+    (!queuePriority.value || tk.priority === queuePriority.value) &&
+    (!queueStatus.value || tk.status === queueStatus.value)),
+)
+const queuePriorities = computed(() => [...new Set(tickets.value.map((tk) => tk.priority))])
+const queueStatuses = computed(() => [...new Set(tickets.value.map((tk) => tk.status))])
 const invEndpoints: Partial<Record<Tab, (id: string) => string>> = {
   order: (id) => `/staff/v1/cs/orders/${encodeURIComponent(id)}`,
   user: (id) => `/staff/v1/cs/customers/${encodeURIComponent(id)}`,
@@ -140,6 +151,83 @@ async function send(kind: 'reply' | 'note') {
   }
 }
 
+// V20: queue assign-to-me, case escalate/resolve, macro copy,
+// CS profile language save.
+async function assignToMe(ticket: Ticket) {
+  error.value = ''
+  try {
+    await api(`/staff/v1/cs/tickets/${ticket.id}/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ assignee: 'me' }),
+    })
+    notice.value = props.t.confirm ?? ''
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+async function escalateCase() {
+  if (!selected.value) return
+  error.value = ''
+  try {
+    await api(`/staff/v1/cs/tickets/${selected.value.id}/escalate`, {
+      method: 'POST',
+      body: JSON.stringify({ target: escTarget.value, note: 'escalated from case workspace' }),
+    })
+    notice.value = props.t.confirm ?? ''
+    await open(selected.value)
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+async function resolveCase() {
+  if (!selected.value) return
+  error.value = ''
+  try {
+    await api(`/staff/v1/cs/tickets/${selected.value.id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status: 'resolved' }),
+    })
+    notice.value = props.t.confirm ?? ''
+    await open(selected.value)
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+async function openEscalation(ticket: Ticket) {
+  tab.value = 'queue'
+  await open(ticket)
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notice.value = props.t.copied ?? text
+  } catch {
+    notice.value = text
+  }
+}
+
+async function saveProfileLanguage() {
+  error.value = ''
+  try {
+    await api('/staff/v1/cs/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ locale: profileLocale.value }),
+    })
+    localStorage.setItem('velix-locale', profileLocale.value)
+    notice.value = props.t.saved ?? ''
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
+
 async function lookup() {
   error.value = ''
   lookupResult.value = ''
@@ -194,15 +282,20 @@ onMounted(load)
       <div class="vx-split2">
         <div class="vx-tablecard">
           <h3>{{ props.t.ticketQueue }}</h3>
+          <p class="flex flex-wrap gap-2" style="margin:0 18px 12px">
+            <button type="button" class="vx-btn vx-btn-accent" @click="tab = 'queue'">{{ props.t.ticketQueue }}</button>
+            <button type="button" class="vx-btn" @click="tab = 'new'">{{ props.t.createSupportCase }}</button>
+          </p>
           <table>
-            <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.assignee }}</th><th>{{ props.t.status }}</th></tr></thead>
             <tbody>
               <tr v-for="ticket in tickets.slice(0, 5)" :key="ticket.id">
                 <td class="font-mono">{{ String(ticket.id).slice(0, 8) }}</td><td>{{ ticket.subject }}</td>
                 <td><span class="vx-status">{{ ticket.priority }}</span></td>
+                <td class="font-mono">{{ ticket.assignee_uid ?? '—' }}</td>
                 <td><span class="vx-status warn">{{ ticket.status }}</span></td>
               </tr>
-              <tr v-if="tickets.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+              <tr v-if="tickets.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -260,6 +353,22 @@ onMounted(load)
     <div v-else-if="tab === 'profile'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.csProfile }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.language }}
+            <select v-model="profileLocale">
+              <option value="en">English</option>
+              <option value="fa">فارسی</option>
+              <option value="zh-CN">简体中文</option>
+              <option value="ar">العربية</option>
+              <option value="tr">Türkçe</option>
+              <option value="ru">Русский</option>
+              <option value="de">Deutsch</option>
+              <option value="vi">Tiếng Việt</option>
+              <option value="ja">日本語</option>
+            </select>
+          </label>
+          <button type="button" class="vx-btn vx-btn-dark" @click="saveProfileLanguage">{{ props.t.saveProfile }}</button>
+        </div>
         <table v-if="profileRows.length"><tbody>
           <tr v-for="r in profileRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
         </tbody></table>
@@ -270,20 +379,31 @@ onMounted(load)
     <div v-else-if="tab === 'queue'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.ticketQueue }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.priority }}
+            <select v-model="queuePriority"><option value="">{{ props.t.priority }}</option>
+              <option v-for="p in queuePriorities" :key="p" :value="p">{{ p }}</option></select>
+          </label>
+          <label>{{ props.t.status }}
+            <select v-model="queueStatus"><option value="">{{ props.t.status }}</option>
+              <option v-for="s in queueStatuses" :key="s" :value="s">{{ s }}</option></select>
+          </label>
+        </div>
         <table>
           <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.priority }}</th><th>{{ props.t.assignee }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
-            <tr v-for="ticket in tickets" :key="ticket.id">
+            <tr v-for="ticket in visibleTickets" :key="ticket.id">
               <td class="font-mono">{{ String(ticket.id).slice(0, 8) }}</td><td>{{ ticket.subject }}</td>
               <td><span class="vx-status">{{ ticket.priority }}</span></td>
               <td class="font-mono">{{ ticket.assignee_uid ?? '—' }}</td>
               <td><span class="vx-status warn">{{ ticket.status }}</span></td>
-              <td><button class="vx-pillbtn" @click="open(ticket)">{{ props.t.openTicket }}</button></td>
+              <td><button class="vx-pillbtn" @click="open(ticket)">{{ props.t.openTicket }}</button>
+                <button v-if="!ticket.assignee_uid" class="vx-pillbtn" @click="assignToMe(ticket)">{{ props.t.assignToMe }}</button></td>
             </tr>
-            <tr v-if="tickets.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="visibleTickets.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
-        <p class="vx-rowcount"><span>{{ tickets.length }}</span><span>1 / 1</span></p>
+        <p class="vx-rowcount"><span>{{ visibleTickets.length }}</span><span>1 / 1</span></p>
       </div>
       <div v-if="selected" class="vx-casegrid">
         <div class="vx-formcard">
@@ -297,6 +417,17 @@ onMounted(load)
           <button class="vx-btn vx-btn-accent mt-1" @click="send('reply')">{{ props.t.reply }}</button>
           <textarea v-model="noteBody" class="mt-3 w-full rounded-[11px] border border-line px-2 py-1" :placeholder="props.t.internalNote" />
           <button class="vx-pillbtn mt-1" @click="send('note')">{{ props.t.internalNote }}</button>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <label class="flex items-center gap-1">{{ props.t.escalate }}
+              <select v-model="escTarget" class="rounded-[11px] border border-line bg-surface px-2 py-1">
+                <option value="admin">admin</option>
+                <option value="finance">finance</option>
+                <option value="security">security</option>
+              </select>
+            </label>
+            <button type="button" class="vx-btn" @click="escalateCase">{{ props.t.escalate }}</button>
+            <button v-if="selected.status !== 'resolved' && selected.status !== 'closed'" type="button" class="vx-btn" @click="resolveCase">{{ props.t.resolveCase }}</button>
+          </div>
         </div>
         <div class="vx-formcard">
           <h3>{{ props.t.caseWorkspace }}</h3>
@@ -331,12 +462,15 @@ onMounted(load)
       <div class="vx-tablecard">
         <h3>{{ props.t.escalations }}</h3>
         <table>
-          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.assignee }}</th></tr></thead>
+          <thead><tr><th>ID</th><th>{{ props.t.subject }}</th><th>{{ props.t.status }}</th><th>{{ props.t.team }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
             <tr v-for="ticket in escalations" :key="ticket.id">
-              <td>{{ ticket.subject }}</td><td><span class="vx-status warn">{{ ticket.status }}</span></td><td>{{ ticket.escalated_to ?? '—' }}</td>
+              <td class="font-mono">{{ String(ticket.id).slice(0, 8) }}</td>
+              <td>{{ ticket.subject }}</td><td><span class="vx-status warn">{{ ticket.status }}</span></td>
+              <td>{{ ticket.escalated_to ?? '—' }}</td>
+              <td><button class="vx-pillbtn" @click="openEscalation(ticket)">{{ props.t.openTicket }}</button></td>
             </tr>
-            <tr v-if="escalations.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="escalations.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -348,6 +482,11 @@ onMounted(load)
         <div class="vx-filters">
           <label>ID<input v-model="depositId" placeholder="deposit_id" /></label>
           <button class="vx-btn vx-btn-accent" @click="investigateDeposit">{{ props.t.search }}</button>
+          <button
+            v-if="depositRows.find((r) => r.k === 'chain_tx_hash')"
+            type="button" class="vx-btn"
+            @click="copyText(depositRows.find((r) => r.k === 'chain_tx_hash')?.v ?? '')"
+          >{{ props.t.copyTxId }}</button>
         </div>
         <table v-if="depositRows.length"><tbody>
           <tr v-for="r in depositRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
@@ -360,10 +499,11 @@ onMounted(load)
       <div class="vx-tablecard">
         <h3>{{ props.t.macros }}</h3>
         <table>
-          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.message }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.message }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
-            <tr v-for="m in macros" :key="m.id"><td><b>{{ m.title }}</b></td><td>{{ m.body }}</td></tr>
-            <tr v-if="macros.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-for="m in macros" :key="m.id"><td><b>{{ m.title }}</b></td><td>{{ m.body }}</td>
+              <td><button type="button" class="vx-pillbtn" @click="copyText(m.body)">{{ props.t.copyText }}</button></td></tr>
+            <tr v-if="macros.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ macros.length }}</span><span>1 / 1</span></p>
