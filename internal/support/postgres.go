@@ -163,13 +163,13 @@ func (s *PostgresStore) DeleteMacro(ctx context.Context, id string) error {
 	return err
 }
 
-const announcementCols = `id, slug, status, titles, bodies, created_by,
+const announcementCols = `id, slug, status, category, titles, bodies, created_by,
 	published_by, created_at, updated_at, published_at`
 
 func scanAnnouncement(row pgx.Row) (Announcement, error) {
 	var a Announcement
 	var titles, bodies []byte
-	err := row.Scan(&a.ID, &a.Slug, &a.Status, &titles, &bodies, &a.CreatedBy,
+	err := row.Scan(&a.ID, &a.Slug, &a.Status, &a.Category, &titles, &bodies, &a.CreatedBy,
 		&a.PublishedBy, &a.CreatedAt, &a.UpdatedAt, &a.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
@@ -190,18 +190,18 @@ func (s *PostgresStore) CreateAnnouncement(ctx context.Context, a Announcement) 
 	titles, _ := json.Marshal(a.Titles)
 	bodies, _ := json.Marshal(a.Bodies)
 	_, err := s.Pool.Exec(ctx, `INSERT INTO announcements
-		(id, slug, status, titles, bodies, created_by, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		a.ID, a.Slug, a.Status, titles, bodies, a.CreatedBy, a.CreatedAt, a.UpdatedAt)
+		(id, slug, status, category, titles, bodies, created_by, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		a.ID, a.Slug, a.Status, a.Category, titles, bodies, a.CreatedBy, a.CreatedAt, a.UpdatedAt)
 	return err
 }
 
 func (s *PostgresStore) UpdateAnnouncement(ctx context.Context, a Announcement) error {
 	titles, _ := json.Marshal(a.Titles)
 	bodies, _ := json.Marshal(a.Bodies)
-	tag, err := s.Pool.Exec(ctx, `UPDATE announcements SET status=$2, titles=$3,
-		bodies=$4, published_by=$5, updated_at=$6, published_at=$7 WHERE id=$1`,
-		a.ID, a.Status, titles, bodies, a.PublishedBy, a.UpdatedAt, a.PublishedAt)
+	tag, err := s.Pool.Exec(ctx, `UPDATE announcements SET status=$2, category=$3, titles=$4,
+		bodies=$5, published_by=$6, updated_at=$7, published_at=$8 WHERE id=$1`,
+		a.ID, a.Status, a.Category, titles, bodies, a.PublishedBy, a.UpdatedAt, a.PublishedAt)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}

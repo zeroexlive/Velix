@@ -38,7 +38,7 @@ const search = ref('')
 const markets = ref<{ symbol: string; display: string; status: string; tick_atomic?: string; lot_atomic?: string; min_notional_atomic?: string }[]>([])
 const audit = ref<{ action: string; actor_uid: string; resource: string; created_at: string }[]>([])
 const strategyOverview = ref<Record<string, unknown> | null>(null)
-const announcements = ref<{ id: string; slug: string; status: string; titles?: Record<string, string>; updated_at?: string }[]>([])
+const announcements = ref<{ id: string; slug: string; status: string; category?: string; titles?: Record<string, string>; updated_at?: string }[]>([])
 const emailHealth = ref<Record<string, unknown> | null>(null)
 const surveillance = ref<Record<string, Record<string, unknown>[]>>({ orders: [], trades: [], deposits: [], assets: [] })
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
@@ -500,14 +500,15 @@ onMounted(load)
       <div class="vx-tablecard">
         <h3>{{ props.t.announcements }}</h3>
         <table>
-          <thead><tr><th>{{ props.t.subject }}</th><th>Slug</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.subject }}</th><th>Slug</th><th>{{ props.t.category }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
           <tbody>
             <tr v-for="a in announcements" :key="a.id">
               <td>{{ a.titles?.en ?? a.slug }}</td><td class="font-mono">{{ a.slug }}</td>
+              <td>{{ a.category ?? '—' }}</td>
               <td>{{ String(a.updated_at ?? '—').slice(0, 10) }}</td>
               <td><span :class="pill(a.status)">{{ a.status }}</span></td>
             </tr>
-            <tr v-if="announcements.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="announcements.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ announcements.length }}</span><span>1 / 1</span></p>

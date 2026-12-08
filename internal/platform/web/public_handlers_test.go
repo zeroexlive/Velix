@@ -266,3 +266,95 @@ func TestPublicDetailViewsV18(t *testing.T) {
 		t.Fatalf("unknown leader %d, want 404", code)
 	}
 }
+
+// V19 announcement category: served end-to-end (list, detail, home
+// aggregate) from the backend field added by migration 0022; create
+// accepts a category, unknown categories are rejected, and the
+// category can be changed on an existing announcement. Empty
+// category on create defaults to "general".
+func TestPublicAnnouncementCategoryV19(t *testing.T) {
+	cfg, err := config.Load(func(k string) string {
+		if k == "VELIX_STRATEGIES" {
+			return "1"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 7)
+	}
+	cfg.MFAKey = key
+	mailer := &captureMailer{}
+	svc := auth.NewService(auth.NewMemoryStore(), mailer, key)
+	svc.Params = auth.PasswordParams{MemoryKiB: 1024, Iterations: 1, Parallel: 1, SaltLen: 16, KeyLen: 32}
+	log := slog.New(RedactingHandler(slog.NewTextHandler(io.Discard, nil)))
+	h := NewWithAuth(cfg, log, svc, "memory_dev_only").Handler()
+	base := &client{t: t, h: h}
+
+	seedStaff(t, svc, mailer, "ops19@example.com", []string{rbac.RoleAdminOperations})
+	ops := enrolStaffMFA(t, h, svc, "ops19@example.com")
+	stepUp(t, ops)
+
+	// Unknown category rejected at create; empty category defaults.
+	if code, body, _ := ops.do("POST", "/staff/v1/admin/content/announcements", map[string]any{
+		"slug": "bad-category", "category": "urgent",
+		"titles": map[string]any{"en": "x"}, "bodies": map[string]any{"en": "y"},
+	}, true); code != 400 {
+		t.Fatalf("bad category create %d %v, want 400", code, body)
+	}
+	code, body, _ := ops.do("POST", "/staff/v1/admin/content/announcements", map[string]any{
+		"slug": "v19-maintenance", "category": "maintenance",
+		"titles": map[string]any{"en": "V19 maintenance check"},
+		"bodies": map[string]any{"en": "Category now served end-to-end."},
+	}, true)
+	if code != 201 {
+		t.Fatalf("create announcement %d %v", code, body)
+	}
+	ann := body["announcement"].(map[string]any)
+	if ann["category"] != "maintenance" {
+		t.Fatalf("created category %v, want maintenance", ann["category"])
+	}
+	annID := ann["id"].(string)
+	if code, _, _ := ops.do("POST", "/staff/v1/admin/content/announcements/"+annID+"/status",
+		map[string]any{"status": "published"}, true); code != 200 {
+		t.Fatalf("publish %d", code)
+	}
+	// List, detail and home aggregate all serve the category.
+	code, body, _ = base.do("GET", "/api/v1/public/announcements?locale=en", nil, false)
+	if code != 200 {
+		t.Fatalf("list %d %v", code, body)
+	}
+	list := body["announcements"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["category"] != "maintenance" {
+		t.Fatalf("list categories %v", list)
+	}
+	code, body, _ = base.do("GET", "/api/v1/public/announcements/"+annID+"?locale=fa", nil, false)
+	if code != 200 || body["announcement"].(map[string]any)["category"] != "maintenance" {
+		t.Fatalf("detail category %d %v", code, body)
+	}
+	code, body, _ = base.do("GET", "/api/v1/public/home?locale=en", nil, false)
+	if code != 200 {
+		t.Fatalf("home %d %v", code, body)
+	}
+	home := body["announcements"].([]any)
+	if len(home) != 1 || home[0].(map[string]any)["category"] != "maintenance" {
+		t.Fatalf("home categories %v", home)
+	}
+	// Category change: unknown rejected, valid change served everywhere.
+	if code, _, _ := ops.do("POST", "/staff/v1/admin/content/announcements/"+annID+"/category",
+		map[string]any{"category": "bogus"}, true); code != 400 {
+		t.Fatalf("bad category update %d, want 400", code)
+	}
+	code, body, _ = ops.do("POST", "/staff/v1/admin/content/announcements/"+annID+"/category",
+		map[string]any{"category": "policy"}, true)
+	if code != 200 || body["announcement"].(map[string]any)["category"] != "policy" {
+		t.Fatalf("category update %d %v", code, body)
+	}
+	code, body, _ = base.do("GET", "/api/v1/public/announcements/"+annID+"?locale=en", nil, false)
+	if code != 200 || body["announcement"].(map[string]any)["category"] != "policy" {
+		t.Fatalf("detail after update %d %v", code, body)
+	}
+}

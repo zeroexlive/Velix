@@ -72,7 +72,14 @@ honest not-found) and `#/announcement-detail/<id>` (title, body,
 published date; unknown id → honest not-found) — with the full
 131×9 matrix re-run at 1,179/1,179 and the new detail routes
 checked in all 9 locales (45/45, known + unknown ids); 468 i18n
-keys per locale, zero missing.
+keys per locale, zero missing. V19 adds the announcement category
+the backend never served (migration 0022): `listing`, `delisting`,
+`maintenance`, `policy`, `general` (pack vocabulary, `general` the
+default for pre-V19 rows), served in the list, detail and home
+aggregate, accepted on create and changeable via a new admin
+endpoint (unknown category → 400); shown translated in the list
+and detail views; 473 i18n keys per locale, zero missing; OpenAPI
+v1.13.0-sandbox, 258 paths.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

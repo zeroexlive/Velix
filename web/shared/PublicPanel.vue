@@ -124,6 +124,17 @@ const visibleRows = computed(() =>
     return true
   }),
 )
+
+// V19: announcement category display label. The backend serves the raw
+// category id (listing/delisting/maintenance/policy/general); the label
+// comes from i18n (announcementCategory*, English fallback pending
+// native review). Unknown values fall back to the raw id, never blank.
+function categoryLabel(raw: unknown): string {
+  const id = String(raw ?? '')
+  if (!id) return '—'
+  const key = `announcementCategory${id.charAt(0).toUpperCase()}${id.slice(1)}`
+  return props.t[key] ?? id
+}
 // Banner per preview: about/help-public use identity art, fees trade art.
 const bannerArt = computed(() =>
   slug.value === 'fees' || slug.value === 'strategy-risk' ? tradeArt
@@ -476,8 +487,8 @@ onMounted(() => {
     </div>
 
     <!-- V18 announcement detail: title, body, published date, slug.
-         Category is not served by the backend (no category field on
-         announcements), so none is shown — never invented. -->
+         V19: category served by the backend (migration 0022) and shown
+         here with its translated label; never invented. -->
     <div v-else-if="slug === 'announcement-detail' && detailId" class="vx-tablecard mt-5">
       <template v-if="detailNotFound">
         <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.announcements }}</span>
@@ -489,6 +500,7 @@ onMounted(() => {
         <span class="vx-eyebrow" style="margin:16px 18px 0">VELIX / {{ t.announcements }}</span>
         <h3>{{ detail.title ?? detail.slug ?? '—' }}</h3>
         <p style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.publishedAt }}: {{ String(detail.published_at ?? '—').slice(0, 10) }} · {{ detail.slug ?? '—' }}</p>
+        <p style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.category }}: {{ categoryLabel(detail.category) }}</p>
         <p v-if="detailFallback" style="margin:0 18px 6px" class="text-sm text-subdued">{{ t.localeFallbackEn }}</p>
         <p style="margin:0 18px 18px">{{ detail.body ?? '—' }}</p>
         <p style="margin:0 18px 18px"><button type="button" class="vx-btn" @click="go('announcements')">{{ t.backToAnnouncements }}</button></p>
@@ -557,7 +569,7 @@ onMounted(() => {
       <tbody>
         <tr v-for="(row, i) in visibleRows" :key="i">
           <td><b><a :href="`#/announcement-detail/${row.id}`">{{ row.title ?? row.slug ?? '—' }}</a></b><p v-if="row.body" class="text-subdued">{{ row.body }}</p></td>
-          <td>{{ row.category ?? '—' }}</td><td>{{ String(row.updated_at ?? row.published_at ?? '—').slice(0, 10) }}</td>
+          <td>{{ categoryLabel(row.category) }}</td><td>{{ String(row.updated_at ?? row.published_at ?? '—').slice(0, 10) }}</td>
           <td><span class="vx-status warn">{{ row.status ?? 'published' }}</span></td>
         </tr>
         <tr v-if="visibleRows.length === 0"><td colspan="4"><div class="vx-directory-empty">{{ t.emptyPublished }}</div></td></tr>

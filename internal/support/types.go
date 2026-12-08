@@ -104,13 +104,33 @@ type Macro struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// AnnouncementCategories is the pack vocabulary for announcement
+// categories (PAGE-SPEC.md announcement-detail: "listing, delisting,
+// maintenance and policy updates"; announcements list: "listings,
+// maintenance and policy notices"). "general" is the V19 default for
+// rows created without a category and for pre-V19 rows, which had no
+// category column; it is not a pack label, it is the uncategorized
+// fallback.
+var AnnouncementCategories = []string{"listing", "delisting", "maintenance", "policy", "general"}
+
+// ValidAnnouncementCategory reports whether cat is in the allowed set.
+func ValidAnnouncementCategory(cat string) bool {
+	for _, c := range AnnouncementCategories {
+		if c == cat {
+			return true
+		}
+	}
+	return false
+}
+
 // Announcement is admin-managed content. Draft until published;
 // per-locale title/body maps (missing locale = not translated, the
 // public read falls back to en and says so).
 type Announcement struct {
 	ID          string            `json:"id"`
 	Slug        string            `json:"slug"`
-	Status      string            `json:"status"` // draft|published|archived
+	Status      string            `json:"status"`   // draft|published|archived
+	Category    string            `json:"category"` // listing|delisting|maintenance|policy|general
 	Titles      map[string]string `json:"titles"`
 	Bodies      map[string]string `json:"bodies"`
 	CreatedBy   string            `json:"created_by"`

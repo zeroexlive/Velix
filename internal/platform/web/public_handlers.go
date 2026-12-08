@@ -136,7 +136,8 @@ func (s *Server) handlePublicAnnouncementDetail(w http.ResponseWriter, r *http.R
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"announcement": map[string]any{
 				"id": a.ID, "slug": a.Slug, "title": title, "body": body,
-				"locale": locale, "locale_fallback_en": fallback, "published_at": a.PublishedAt}})
+				"category": a.Category,
+				"locale":   locale, "locale_fallback_en": fallback, "published_at": a.PublishedAt}})
 			return
 		}
 	}

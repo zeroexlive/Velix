@@ -97,7 +97,9 @@ const admin: Action[] = [
   { id: 'staff-roles', label: 'Assign staff roles', method: 'POST', path: '/staff/v1/admin/staff/{uid}/roles', stepUp: true, confirm: true, fields: [
     UID, F('roles', { type: 'csv', required: true }), REASON] },
   { id: 'announcement-create', label: 'Create announcement draft', method: 'POST', path: '/staff/v1/admin/content/announcements', stepUp: true, fields: [
-    F('slug', { required: true }), F('titles', { type: 'map', required: true }), F('bodies', { type: 'map', required: true })] },
+    F('slug', { required: true }), F('category', { type: 'select', options: ['listing', 'delisting', 'maintenance', 'policy', 'general'] }), F('titles', { type: 'map', required: true }), F('bodies', { type: 'map', required: true })] },
+  { id: 'announcement-category', label: 'Change announcement category', method: 'POST', path: '/staff/v1/admin/content/announcements/{id}/category', stepUp: true, fields: [
+    ID, F('category', { type: 'select', options: ['listing', 'delisting', 'maintenance', 'policy', 'general'], required: true })] },
   { id: 'announcement-status', label: 'Publish/archive announcement', method: 'POST', path: '/staff/v1/admin/content/announcements/{id}/status', stepUp: true, fields: [
     ID, F('status', { type: 'select', options: ['draft', 'published', 'archived'], required: true })] },
   { id: 'leader-review', label: 'Review copy leader', method: 'POST', path: '/staff/v1/admin/copy/leaders/{id}/review', stepUp: true, fields: [ID, APPROVE] },

@@ -76,6 +76,8 @@ func (s *Server) registerAdminRoutes() {
 		staff(rbac.PermContentManage, s.requireStepUp(s.handleAdminCreateAnnouncement)))
 	s.mux.HandleFunc("POST /staff/v1/admin/content/announcements/{id}/status",
 		staff(rbac.PermContentManage, s.requireStepUp(s.handleAdminAnnouncementStatus)))
+	s.mux.HandleFunc("POST /staff/v1/admin/content/announcements/{id}/category",
+		staff(rbac.PermContentManage, s.requireStepUp(s.handleAdminAnnouncementCategory)))
 	s.mux.HandleFunc("GET /api/v1/public/announcements", s.handlePublicAnnouncements)
 }
 
@@ -644,21 +646,41 @@ func (s *Server) handleAdminAnnouncements(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleAdminCreateAnnouncement(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Slug   string            `json:"slug"`
-		Titles map[string]string `json:"titles"`
-		Bodies map[string]string `json:"bodies"`
+		Slug     string            `json:"slug"`
+		Category string            `json:"category"`
+		Titles   map[string]string `json:"titles"`
+		Bodies   map[string]string `json:"bodies"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 	ac := authFrom(r)
-	a, err := s.support.CreateAnnouncement(r.Context(), ac.Account.UID, req.Slug, req.Titles, req.Bodies)
+	a, err := s.support.CreateAnnouncement(r.Context(), ac.Account.UID, req.Slug, req.Category, req.Titles, req.Bodies)
 	if err != nil {
 		s.supportError(w, r, err)
 		return
 	}
 	s.auditStaff(r, "admin.content.announcement_create", a.ID)
 	writeJSON(w, http.StatusCreated, map[string]any{"announcement": a})
+}
+
+// handleAdminAnnouncementCategory re-categorises an announcement.
+// Unknown categories are rejected (400 via supportError); the audit
+// trail records the change like any other content mutation.
+func (s *Server) handleAdminAnnouncementCategory(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Category string `json:"category"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	a, err := s.support.SetAnnouncementCategory(r.Context(), r.PathValue("id"), req.Category)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.content.announcement_category", a.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"announcement": a})
 }
 
 func (s *Server) handleAdminAnnouncementStatus(w http.ResponseWriter, r *http.Request) {
@@ -700,7 +722,8 @@ func (s *Server) handlePublicAnnouncements(w http.ResponseWriter, r *http.Reques
 		}
 		out = append(out, map[string]any{
 			"id": a.ID, "slug": a.Slug, "title": title, "body": body,
-			"locale": locale, "locale_fallback_en": fallback,
+			"category": a.Category,
+			"locale":   locale, "locale_fallback_en": fallback,
 			"published_at": a.PublishedAt,
 		})
 	}
