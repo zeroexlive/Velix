@@ -37,7 +37,7 @@ external-evidence-dependent.
 | strategy-risk | partial | implemented | `/public/pages/strategy-risk` |
 | help-public | implemented | implemented | published KB only |
 | help-article | implemented | implemented | KB detail, fallback marked |
-| announcement-detail | implemented (list) | implemented | shell section renders the real published list; per-announcement `#/announcement-detail/<id>` detail built in V18 (GET `/api/v1/public/announcements/{id}`: title, body, published date, slug, locale fallback; unknown id → honest not-found). No category is served by the backend (no category field on announcements), so none is shown. |
+| announcement-detail | implemented (list) | implemented | shell section renders the real published list; per-announcement `#/announcement-detail/<id>` detail built in V18 (GET `/api/v1/public/announcements/{id}`: title, body, published date, slug, locale fallback; unknown id → honest not-found). Category served since V19 (migration 0022: `listing`/`delisting`/`maintenance`/`policy`/`general`; shown translated in list and detail; create accepts it, admin endpoint changes it, unknown → 400). |
 | about | partial | implemented | `/public/pages/about` |
 | trust-center | pending | implemented | gates-blocked honesty, no audit claim |
 | reserves | partial | partial | no custody reserve evidence (external gate) |

@@ -1584,3 +1584,95 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V19 — Announcement category (2026-12-08, branch `v19-announcement-category`, not pushed)
+
+Closes the V18 open item: announcements had no category field, so
+the public list showed a dash and the V18 detail view could not show
+one without inventing data. V19 adds the field to the backend and
+serves it end-to-end instead of inventing it in the UI.
+
+- Vocabulary (pack): PAGE-SPEC.md announcement-detail — "listing,
+  delisting, maintenance and policy updates"; announcements list —
+  "listings, maintenance and policy notices". Allowed set:
+  `listing`, `delisting`, `maintenance`, `policy`, plus `general`
+  as the V19 default for rows created without a category and for
+  all pre-V19 rows (the uncategorized fallback, not a pack label).
+- Backend: `Announcement.Category` (`internal/support/types.go`,
+  `AnnouncementCategories` + `ValidAnnouncementCategory`);
+  `CreateAnnouncement` takes a category (empty → `general`,
+  unknown → `ErrValidation` 400) and new `SetAnnouncementCategory`;
+  PG store selects/inserts/updates the column; memory store needs
+  no change (struct copy). Migration `0022_announcement_category.sql`
+  adds the column with the CHECK constraint and `DEFAULT 'general'`
+  — pre-V19 rows keep their data and get `general`. No applied
+  migration edited in place.
+- HTTP: create accepts `category`; new
+  `POST /staff/v1/admin/content/announcements/{id}/category`
+  (content.manage + step-up + audit, unknown category 400);
+  public list, public detail and the home aggregate all serve
+  `category`. Admin list already returns full records.
+- Frontend: PublicPanel list Category column now shows the
+  translated label (`categoryLabel`, new i18n keys
+  `announcementCategoryListing/Delisting/Maintenance/Policy/General`,
+  5 keys x9 locales → 473/locale, English fallback, unreviewed,
+  `V19_FALLBACK_EN_KEYS`); detail view shows
+  "Category: <label>" under the published line. Admin content table
+  gains a Category column; ActionPanel create form gains a category
+  select, plus a change-category action. Home strip unchanged
+  (title only).
+- Seed/demo: the V18 demo announcement `ann_v18_demo` ("Sandbox
+  maintenance window") was re-categorised to `maintenance` through
+  the real data path (DB row update in the local test DB, not a UI
+  hardcode); two more local demo rows were added the same way
+  (`ann_v19_listing` → `listing`, `ann_v19_policy` → `policy`).
+  No seed endpoint exists; no demo data is in the repo.
+- OpenAPI v1.13.0-sandbox, 258 paths (new category endpoint).
+
+Verified (exact):
+- `gofmt -l cmd internal sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (23 pkgs, 143 PASS +
+  5 SKIP = 148 executions, was 147; new
+  `TestPublicAnnouncementCategoryV19`) and with live PostgreSQL 16
+  (`VELIX_TEST_DATABASE_URL`, DB `velix_test` migrated 22/21+1)
+  **148/148**; all 5 `TestPostgres…` PASS.
+- Fresh migrate twice on fresh DB `velix_v19_fresh`: 22/22, then
+  "no pending migrations"; pre-V19 row in `velix_test` got
+  `general` on migrate, then re-categorised to `maintenance`.
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass, 3 entries.
+- Locale matrix re-run (same V17 script, persistent Chrome
+  Headless Shell in `~/workspace/tools/chrome-headless-shell-linux64/`):
+  **1,179/1,179, 131/131 every locale, 0 failures**; key parity
+  473/473. Announcement detail checked in all 9 locales via the
+  detail matrix (known id/slug + unknown id): **45/45**.
+- API smoke (built API, PG-backed `velix_test` with the three
+  seeded published announcements): `/healthz` ok; `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`; list serves
+  policy/listing/maintenance in that order; detail
+  `ann_v18_demo` serves `category: maintenance` in en and fa
+  (fa with `locale_fallback_en:true`); home aggregate serves all
+  three categories.
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0 in
+  `~/workspace/your_files/velix-v19-screenshots/` (all 1440×900;
+  panel shots are crops from taller full-page captures, offsets in
+  `~/workspace/velix-v19-scratch/crop-v19.py`): home, markets, faq,
+  network-status (en), home in fa (RTL), plus
+  `velix-v19-announcements-en.png` (Category column: Policy,
+  Listing, Maintenance) and
+  `velix-v19-announcement-detail-en.png` (Category: Maintenance)
+  and the fa detail shot proving the category label renders in RTL.
+
+Failed / unrun (honest):
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V18);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; the 5 new V19 keys are English
+  in all locales pending review; register/staff-provision body
+  `locale` still stored unvalidated.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

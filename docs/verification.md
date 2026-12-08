@@ -906,3 +906,140 @@ as V10–V17; crop offsets in
   unvalidated (V17 open item, unchanged).
 - Authenticated trader/admin/CS panels verified by API tests, not
   screenshot (screenshot session unauthenticated, as in V6–V17).
+
+## V19 — Announcement category (2026-12-08, branch `v19-announcement-category`, not pushed)
+
+Closes the V18 open item: announcements had no category field, so
+the list showed a dash and the detail view could not show one
+without inventing data. V19 adds the field to the backend and
+surfaces it in list + detail.
+
+What changed:
+
+- Migration `0022_announcement_category.sql` (new, no applied
+  migration edited): `announcements.category text NOT NULL
+  DEFAULT 'general'` with CHECK over `listing`, `delisting`,
+  `maintenance`, `policy`, `general`. Vocabulary from the pack
+  (`screens.json` announcement-detail: "listing, delisting,
+  maintenance and policy updates"; announcements list: "listings,
+  maintenance and policy notices"; `PAGE-SPEC.md` columns Title,
+  Category, Published, Status). `general` is the V19 default for
+  rows created without a category and for all pre-V19 rows — an
+  uncategorized fallback, not a pack label.
+- `internal/support`: `Announcement.Category` field,
+  `AnnouncementCategories`, `ValidAnnouncementCategory`;
+  `CreateAnnouncement` takes a category (empty → `general`,
+  unknown → `ErrValidation`); new `SetAnnouncementCategory`
+  (any status may be re-categorised; category is operator metadata,
+  not content). Postgres cols/scan/insert/update include it.
+- `POST /staff/v1/admin/content/announcements/{id}/category`
+  (content.manage + step-up + audit, unknown category → 400 via
+  `supportError`); create accepts `category`. Public list, detail
+  and home aggregate all serve `category`.
+- Frontend: list Category column now renders the translated label
+  (`categoryLabel()`; unknown → raw id, empty → '—'); detail view
+  shows "Category: <label>" under the published line; admin content
+  table gains a Category column; announcement-create gains a
+  category select; new `announcement-category` action posts to the
+  endpoint. 5 new i18n keys × 9 locales (473/locale, was 468),
+  English fallback, unreviewed. OpenAPI v1.13.0-sandbox, 258 paths
+  (was v1.12.0-sandbox, 257).
+
+Demo data (local `velix_test` only, no seed endpoint, not in repo):
+the V18 demo announcement `ann_v18_demo` ("Sandbox maintenance
+window") was re-categorised to `maintenance` through the same
+path; two more rows inserted the same way: `ann_v19_listing`
+(`v19-listing-note`, `listing`, "New listing notice") and
+`ann_v19_policy` (`v19-policy-update`, `policy`, "Updated trading
+policy"); all three published.
+
+Verification (branch `v19-announcement-category`, main 51f33d9):
+
+- `gofmt -l cmd internal sdk` clean; `go vet ./...` pass, exit 0.
+- `go test -count=1 ./...` without PG: all 23 packages ok, 143 PASS
+  + 5 SKIP = 148 executions (147 `func Test` definitions; one
+  subtest accounts for the extra execution; was 147 in V18 — new
+  `TestPublicAnnouncementCategoryV19` passes).
+- `go test` with live PostgreSQL 16 (`VELIX_TEST_DATABASE_URL` →
+  `velix_test`): **148/148 PASS, 0 FAIL, 0 SKIP** (all 5
+  `TestPostgres…` PASS). No PG flake this run (V14/V16 flake did
+  not reproduce).
+- Fresh migrate twice on fresh DB `velix_v19_fresh`: **22/22
+  applied** (including 0022), then "no pending migrations".
+  Migration 0022 also applied to the existing `velix_test` (was 21
+  migrations). Note: the `velix` role cannot CREATE DATABASE
+  ("permission denied") — the fresh DB was created as `postgres`.
+- `govulncheck ./...`: "No vulnerabilities found", exit 0.
+- `npm run build` pass (vue-tsc + Vite, 6.08s, 3 entries;
+  chunk-size warning only).
+- API smoke (PG-backed API on 127.0.0.1:8080): `/healthz` ok;
+  `/readyz` `trade_ready:false`, gates blocked, `no_go`, database
+  ok; list serves policy/listing/maintenance; detail
+  `ann_v18_demo` serves `category: maintenance` in en and in fa
+  (fa with `locale_fallback_en:true`); home aggregate serves all
+  three categories.
+- `api/openapi.yaml` parses, v1.13.0-sandbox, 258 paths.
+- Locale matrix re-run (script
+  `~/workspace/velix-v19-scratch/locale-matrix.py`, Chrome Headless
+  Shell 161.0.8207.0, 6 workers, ~17 min): **1,179/1,179 —
+  131/131 in en, fa, zh-CN, ar, tr, ru, de, vi, ja. 0 failures.**
+  Invalid-locale probes still 400 on all four probed endpoints;
+  aliases still normalise (`zh`→`zh-CN`, `en-US`→`en`, no fallback
+  flag). Checkpoint file note: the script's default checkpoint
+  path is `~/workspace/velix-v17-scratch/matrix-checkpoint.jsonl`,
+  so this run wrote there (scratch only; V17 results live in
+  `matrix-results.json` under `velix-v17-scratch/`).
+- Detail-route check (`detail-matrix.py`, V19-strengthened: the
+  known-id announcement case now also asserts the "Maintenance"
+  label renders in the browser): **45/45, 5/5 in every locale,
+  0 failures**; invalid-locale probe 400.
+- Coverage unchanged (admin 34/1/0, trader 38/1/1, CS 16/0/0,
+  public 35/5/0); no custody, matching, ledger, RBAC, launch-gate
+  or production change; no live Custodium/Ourbit calls; no real
+  funds. `.github/workflows/ci.yml` NOT in this commit. No `.webp`
+  files tracked.
+
+Screenshots (1440×900, `~/workspace/your_files/velix-v19-screenshots/`,
+Chrome Headless Shell 161.0.8207.0, Go API 127.0.0.1:8080 +
+Vite dev 127.0.0.1:5173, tall captures cropped with
+`~/workspace/velix-v19-scratch/crop-v19.py`):
+
+- `velix-v19-home-en.png` — homepage, no visual regression vs V18.
+- `velix-v19-home-fa.png` — homepage, full RTL mirror.
+- `velix-v19-markets-en.png` — markets tabs + ETH/USDT and SOL/USDT
+  rows ("—", disabled); no visual regression.
+- `velix-v19-faq-en.png` — FAQ, "Nothing published yet" (published
+  FAQ empty; seeded FAQ is on the home page, as in V10–V18).
+- `velix-v19-network-en.png` — network status, BNB/USDT/ETH/SOL/TON
+  disabled/withdrawal unavailable.
+- `velix-v19-announcements-en.png` — **the new field in the list**:
+  Category column shows Policy / Listing / Maintenance for the
+  three published rows. (First 7000px capture cut the table; re-shot
+  at 9000px.)
+- `velix-v19-announcement-detail-en.png` — **the new field in
+  detail**: "Category: Maintenance" under the Published line, full
+  body, Back to announcements.
+- `velix-v19-announcement-detail-fa.png` — detail in fa, full RTL;
+  "دسته: Maintenance" (label translated, value English fallback)
+  and the "Shown in English — not yet translated into this language"
+  notice; Back to announcements visible.
+
+### Failed / unrun (honest) — V19
+
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V18);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review of the 9 locales: not done; the 5 new V19
+  keys are English in all locales pending review.
+- The category label in non-English locales is English fallback
+  ("Maintenance" etc.) — correct per the i18n pattern, flagged
+  unreviewed, not presented as translated.
+- Authenticated trader/admin/CS panels verified by API tests, not
+  screenshot (screenshot session unauthenticated, as in V6–V18).
+  The admin category-change endpoint and create-with-category are
+  proven by `TestPublicAnnouncementCategoryV19` and the API smoke,
+  not by a screenshot.
+- Register/staff-provision body `locale` values are still stored
+  unvalidated (V17 open item, unchanged).

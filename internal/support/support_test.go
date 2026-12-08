@@ -128,7 +128,7 @@ func TestMacrosAndAnnouncements(t *testing.T) {
 		t.Fatalf("double delete err %v", err)
 	}
 
-	a, err := svc.CreateAnnouncement(ctx, "vx_admin", "maintenance-window",
+	a, err := svc.CreateAnnouncement(ctx, "vx_admin", "maintenance-window", "maintenance",
 		map[string]string{"en": "Maintenance", "fa": "نگهداری"},
 		map[string]string{"en": "Sandbox maintenance", "fa": "نگهداری سندباکس"})
 	if err != nil {
@@ -137,16 +137,39 @@ func TestMacrosAndAnnouncements(t *testing.T) {
 	if a.Status != "draft" {
 		t.Fatalf("announcement status %s, want draft", a.Status)
 	}
+	if a.Category != "maintenance" {
+		t.Fatalf("announcement category %q, want maintenance", a.Category)
+	}
 	if published, _ := svc.Announcements(ctx, "published", 10); len(published) != 0 {
 		t.Fatal("draft visible as published")
 	}
-	if _, err := svc.CreateAnnouncement(ctx, "vx_admin", "Bad Slug",
+	if _, err := svc.CreateAnnouncement(ctx, "vx_admin", "Bad Slug", "general",
 		map[string]string{"en": "x"}, map[string]string{"en": "y"}); !errors.Is(err, ErrValidation) {
 		t.Fatalf("bad slug err %v", err)
 	}
-	if _, err := svc.CreateAnnouncement(ctx, "vx_admin", "no-en",
+	if _, err := svc.CreateAnnouncement(ctx, "vx_admin", "no-en", "general",
 		map[string]string{"fa": "x"}, map[string]string{"fa": "y"}); !errors.Is(err, ErrValidation) {
 		t.Fatalf("missing en err %v", err)
+	}
+	// V19: unknown category rejected; empty category defaults to general.
+	if _, err := svc.CreateAnnouncement(ctx, "vx_admin", "bad-category", "urgent",
+		map[string]string{"en": "x"}, map[string]string{"en": "y"}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("bad category err %v", err)
+	}
+	b, err := svc.CreateAnnouncement(ctx, "vx_admin", "no-category", "",
+		map[string]string{"en": "General note"}, map[string]string{"en": "No category given."})
+	if err != nil || b.Category != "general" {
+		t.Fatalf("default category %+v err %v", b, err)
+	}
+	if _, err := svc.SetAnnouncementCategory(ctx, b.ID, "bogus"); !errors.Is(err, ErrValidation) {
+		t.Fatalf("bad category update err %v", err)
+	}
+	b, err = svc.SetAnnouncementCategory(ctx, b.ID, "policy")
+	if err != nil || b.Category != "policy" {
+		t.Fatalf("category update %+v err %v", b, err)
+	}
+	if got, _ := svc.Announcements(ctx, "", 10); len(got) != 2 {
+		t.Fatalf("announcements %d, want 2", len(got))
 	}
 	a, err = svc.SetAnnouncementStatus(ctx, "vx_admin", a.ID, "published")
 	if err != nil || a.PublishedAt == nil || a.PublishedBy != "vx_admin" {

@@ -276,6 +276,33 @@ views with real seeded data. CI is still not live (V14 403 stands;
 `.github/workflows/ci.yml` not in this commit's scope). No custody,
 matching, ledger, RBAC, launch-gate, or production change.
 
+### V19 — Announcement category (this branch, not pushed)
+
+Closes the V18 open item: announcements had no category field, so
+the public list showed a dash and the detail view could not show
+one without inventing data. V19 adds the field to the backend
+(migration 0022: `category` column, CHECK over `listing`,
+`delisting`, `maintenance`, `policy`, `general` — pack vocabulary
+from PAGE-SPEC.md, `general` the default for pre-V19 rows) and
+serves it in the list, detail and home aggregate; create accepts
+a category and a new admin endpoint changes it (unknown category
+→ 400). Frontend shows the translated category label in the list
+and detail views (5 new i18n keys × 9 locales, 473/locale,
+English fallback, unreviewed); the admin content table gains a
+Category column and the create form a category select. The V18
+demo announcement is now `maintenance`; two more local demo rows
+(`listing`, `policy`) were added the same way. Full verification
+re-run (gofmt clean, go vet pass, go test 148/148 with live
+PostgreSQL 16 — now 148 executions — fresh migrate 22/22 twice,
+govulncheck clean, npm build pass, API smoke, OpenAPI
+v1.13.0-sandbox, 258 paths). Locale matrix re-run:
+**1,179/1,179, 131/131 in every locale**; announcement detail
+checked in all 9 locales: **45/45**. Screenshots re-captured,
+including the announcements list and detail showing the category.
+CI is still not live (V14 403 stands; `.github/workflows/ci.yml`
+not in this commit's scope). No custody, matching, ledger, RBAC,
+launch-gate, or production change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

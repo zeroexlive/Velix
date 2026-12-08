@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.12.0-sandbox
+  version: 1.13.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -242,7 +242,7 @@ paths:
   /api/v1/support/tickets/{id}/reply:
     post: { summary: Reply to own ticket (reopens resolved/closed), responses: { '200': { description: Ticket } } }
   /api/v1/public/announcements:
-    get: { summary: Published announcements (locale param, honest en fallback), responses: { '200': { description: Announcements } } }
+    get: { summary: Published announcements incl. category (listing/delisting/maintenance/policy/general; locale param, honest en fallback), responses: { '200': { description: Announcements } } }
   /staff/v1/admin/overview:
     get: { summary: Operations overview from real aggregates incl. 14-day activity_series orders/trades/tickets per UTC day (admin.user.read), responses: { '200': { description: Overview } } }
   /staff/v1/admin/users:
@@ -286,6 +286,8 @@ paths:
     post: { summary: Create draft announcement (step-up), responses: { '201': { description: Announcement } } }
   /staff/v1/admin/content/announcements/{id}/status:
     post: { summary: Publish/archive announcement (step-up+audit), responses: { '200': { description: Announcement } } }
+  /staff/v1/admin/content/announcements/{id}/category:
+    post: { summary: Change announcement category (listing/delisting/maintenance/policy/general; step-up+audit; unknown category 400), responses: { '200': { description: Announcement } } }
   /staff/v1/cs/overview:
     get: { summary: CS queue/SLA counts from real tickets, responses: { '200': { description: Overview } } }
   /staff/v1/cs/tickets:
@@ -507,7 +509,7 @@ paths:
   /api/v1/public/faq:
     get: { summary: Published FAQ articles only in faq, plus seeded_faq (pack V10 English copy seed, en only, locale_fallback_en marked), responses: { '200': { description: FAQ } } }
   /api/v1/public/announcements/{id}:
-    get: { summary: Published announcement detail, responses: { '200': { description: Announcement }, '404': { description: Not found } } }
+    get: { summary: Published announcement detail incl. category, responses: { '200': { description: Announcement }, '404': { description: Not found } } }
   /api/v1/public/events:
     get: { summary: Published events only, empty means none, responses: { '200': { description: Events } } }
   /api/v1/public/events/{id}:

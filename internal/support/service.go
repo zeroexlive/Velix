@@ -342,16 +342,22 @@ func validSlug(slug string) bool {
 	return true
 }
 
-func (s *Service) CreateAnnouncement(ctx context.Context, createdBy, slug string, titles, bodies map[string]string) (Announcement, error) {
+func (s *Service) CreateAnnouncement(ctx context.Context, createdBy, slug, category string, titles, bodies map[string]string) (Announcement, error) {
 	if !validSlug(slug) {
 		return Announcement{}, fmt.Errorf("%w: slug must be lowercase-hyphen", ErrValidation)
+	}
+	if category == "" {
+		category = "general"
+	}
+	if !ValidAnnouncementCategory(category) {
+		return Announcement{}, fmt.Errorf("%w: unknown category", ErrValidation)
 	}
 	if strings.TrimSpace(titles["en"]) == "" || strings.TrimSpace(bodies["en"]) == "" {
 		return Announcement{}, fmt.Errorf("%w: en title/body required", ErrValidation)
 	}
 	now := s.now()
 	a := Announcement{
-		ID: newID("ann_"), Slug: slug, Status: "draft",
+		ID: newID("ann_"), Slug: slug, Status: "draft", Category: category,
 		Titles: titles, Bodies: bodies, CreatedBy: createdBy,
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -378,6 +384,25 @@ func (s *Service) SetAnnouncementStatus(ctx context.Context, actorUID, id, statu
 		a.PublishedBy = actorUID
 		a.PublishedAt = &now
 	}
+	if err := s.Store.UpdateAnnouncement(ctx, a); err != nil {
+		return Announcement{}, err
+	}
+	return a, nil
+}
+
+// SetAnnouncementCategory changes an announcement's category. Any
+// status may be re-categorised; the category is operator metadata,
+// not content, so no publish step is involved.
+func (s *Service) SetAnnouncementCategory(ctx context.Context, id, category string) (Announcement, error) {
+	if !ValidAnnouncementCategory(category) {
+		return Announcement{}, fmt.Errorf("%w: unknown category", ErrValidation)
+	}
+	a, err := s.Store.AnnouncementByID(ctx, id)
+	if err != nil {
+		return Announcement{}, err
+	}
+	a.Category = category
+	a.UpdatedAt = s.now()
 	if err := s.Store.UpdateAnnouncement(ctx, a); err != nil {
 		return Announcement{}, err
 	}
