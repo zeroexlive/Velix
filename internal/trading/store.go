@@ -22,6 +22,11 @@ type Store interface {
 	CommandsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Command, error)
 	SaveState(ctx context.Context, symbol string, epoch int64, st *engineState, now time.Time) error
 	LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error)
+	// InsertMarket persists a runtime-created market row (V21; the
+	// markets table is otherwise a seed/FK anchor for the modelled
+	// registry). ListMarkets returns every stored market row.
+	InsertMarket(ctx context.Context, m Market) error
+	ListMarkets(ctx context.Context) ([]Market, error)
 }
 
 func checksum(raw string) string {
@@ -36,12 +41,14 @@ type MemoryStore struct {
 	tokens    map[string]string
 	commands  map[string][]Command
 	snapshots map[string]Snapshot
+	markets   map[string]Market // runtime-created markets (V21); modelled registry not stored here
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		epochs: map[string]int64{}, tokens: map[string]string{},
 		commands: map[string][]Command{}, snapshots: map[string]Snapshot{},
+		markets: map[string]Market{},
 	}
 }
 
@@ -112,6 +119,33 @@ func (s *MemoryStore) LoadSnapshot(_ context.Context, symbol string) (Snapshot, 
 		return Snapshot{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
 	}
 	return snap, ok, nil
+}
+
+// InsertMarket stores a runtime-created market (V21). Duplicates are
+// refused; the modelled registry is never stored here.
+func (s *MemoryStore) InsertMarket(_ context.Context, m Market) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := lookupMarket(m.Symbol); ok {
+		return fmt.Errorf("%w: market %s already exists", ErrValidation, m.Symbol)
+	}
+	if _, ok := s.markets[m.Symbol]; ok {
+		return fmt.Errorf("%w: market %s already exists", ErrValidation, m.Symbol)
+	}
+	s.markets[m.Symbol] = m
+	return nil
+}
+
+// ListMarkets returns runtime-created markets only, sorted by symbol.
+func (s *MemoryStore) ListMarkets(_ context.Context) ([]Market, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Market, 0, len(s.markets))
+	for _, m := range s.markets {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
+	return out, nil
 }
 
 // commandHash binds a command payload for tamper evidence in the log.

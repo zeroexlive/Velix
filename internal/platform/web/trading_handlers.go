@@ -35,6 +35,8 @@ func (s *Server) registerTradingRoutes() {
 		s.customerAuth("read", rbac.PermCustomerTradeOwn, s.handleOwnOrder))
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/cancel",
 		s.customerAuth("trade", rbac.PermCustomerTradeOwn, s.handleCancelOrder))
+	s.mux.HandleFunc("POST /api/v1/orders/cancel-all",
+		s.customerAuth("trade", rbac.PermCustomerTradeOwn, s.handleCancelAllOrders))
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/replace",
 		s.customerAuth("trade", rbac.PermCustomerTradeOwn, s.handleReplaceOrder))
 	s.mux.HandleFunc("GET /api/v1/trades",
@@ -387,6 +389,49 @@ func (s *Server) handleCancelOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publishUser(ac.Account.UID, "orders")
 	writeJSON(w, http.StatusOK, map[string]any{"order": order})
+}
+
+type cancelAllBody struct {
+	Symbol string `json:"symbol"` // empty = all symbols
+}
+
+// handleCancelAllOrders cancels every resting/pending order of the
+// caller, on one symbol or (empty symbol) on every market. Like
+// handleCancelOrder it needs no verified gate: cancelling never moves
+// funds in. Returns the cancelled order ids from the trading service.
+func (s *Server) handleCancelAllOrders(w http.ResponseWriter, r *http.Request) {
+	var body cancelAllBody
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	ac := authFrom(r)
+	symbols := []string{}
+	if body.Symbol != "" {
+		if _, err := s.trading.Market(body.Symbol); err != nil {
+			s.tradingError(w, r, err)
+			return
+		}
+		symbols = []string{strings.ToUpper(body.Symbol)}
+	} else {
+		for _, m := range s.trading.Markets() {
+			symbols = append(symbols, m.Symbol)
+		}
+	}
+	canceled := []string{}
+	for _, sym := range symbols {
+		ids, err := s.trading.CancelAllForOwner(r.Context(), sym, ac.Account.UID)
+		if err != nil {
+			s.tradingError(w, r, err)
+			return
+		}
+		canceled = append(canceled, ids...)
+	}
+	if canceled == nil {
+		canceled = []string{}
+	}
+	s.publishUser(ac.Account.UID, "orders")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"canceled_order_ids": canceled, "count": len(canceled)})
 }
 
 func (s *Server) handleReplaceOrder(w http.ResponseWriter, r *http.Request) {

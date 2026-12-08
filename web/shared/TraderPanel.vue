@@ -42,7 +42,7 @@ interface Order { id: string; symbol: string; side: string; type: string; status
 interface Trade { id: string; symbol: string; price_ticks: number; qty_lots: number; created_at: string; maker_order_id?: string; taker_order_id?: string; buyer_uid?: string; seller_uid?: string; buyer_fee_base_atomic?: string; seller_fee_quote_atomic?: string }
 interface Deposit { id: string; network: string; asset_id: string; status: string; canonical_amount_atomic: string; created_at: string; updated_at?: string; tx_hash?: string; from_address?: string; to_address?: string; block_number?: number; confirmations?: number; confirmations_required?: number; held?: boolean; reason?: string }
 interface Network { network: string; asset_id: string; deposit_status: string; withdrawal_status: string }
-interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; ip_allowlist?: string[]; created_at: string; last_used_at?: string; revoked_at?: string }
+interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; ip_allowlist?: string[]; created_at: string; last_used_at?: string; revoked_at?: string; expires_at?: string }
 interface Notif { id: string; kind: string; detail?: string; created_at: string; read_at?: string }
 interface LoginEvent { id: string; success: boolean; reason?: string; ip?: string; created_at: string }
 interface Prefs { trades: boolean; deposits: boolean; withdrawals: boolean; security: boolean; email: boolean }
@@ -58,6 +58,16 @@ const orders = ref<Order[]>([])
 const trades = ref<Trade[]>([])
 const deposits = ref<Deposit[]>([])
 const selectedDeposit = ref<Deposit | null>(null)
+const depositExplorerUrl = ref('')
+
+async function openDeposit(d: Deposit) {
+  selectedDeposit.value = d
+  depositExplorerUrl.value = ''
+  try {
+    const res = await api<{ explorer_url?: string }>(`/api/v1/wallet/deposits/${encodeURIComponent(d.id)}`)
+    if (res.explorer_url) depositExplorerUrl.value = res.explorer_url
+  } catch { /* explorer stays hidden when unconfigured */ }
+}
 const selectedOrder = ref<Order | null>(null)
 const networks = ref<Network[]>([])
 const depositAddresses = ref<{ network: string; asset_id: string; address?: string; status: string }[]>([])
@@ -111,6 +121,7 @@ const allocation = computed(() => {
 const keyName = ref('')
 const keyScope = ref('read')
 const keyIpAllowlist = ref('')
+const keyExpiry = ref('')
 const newSecret = ref('')
 const stepUpPassword = ref('')
 const currentPassword = ref('')
@@ -130,6 +141,7 @@ const depAssetFilter = ref('')
 const depNetworkFilter = ref('')
 const depStatusFilter = ref('')
 const profileLocale = ref(localStorage.getItem('velix-locale') ?? 'en')
+const profileTimezone = ref('UTC')
 const stmtFrom = ref('')
 const stmtTo = ref('')
 
@@ -233,7 +245,16 @@ async function load() {
   try {
     const me = await api<{ account: { uid: string } }>('/api/v1/auth/me')
     meUid.value = me.account.uid
-    orders.value = (await api<{ orders: Order[] }>('/api/v1/account/history/orders?limit=50')).orders
+    try {
+      const prof = await api<{ account: { timezone?: string } }>('/api/v1/account/profile')
+      if (prof.account.timezone) profileTimezone.value = prof.account.timezone
+    } catch { /* profile timezone stays default */ }
+    {
+      const params = new URLSearchParams({ limit: '50' })
+      if (orderFrom.value) params.set('from', orderFrom.value)
+      if (orderTo.value) params.set('to', orderTo.value)
+      orders.value = (await api<{ orders: Order[] }>(`/api/v1/account/history/orders?${params}`)).orders
+    }
     trades.value = (await api<{ trades: Trade[] }>('/api/v1/account/history/trades?limit=50')).trades
     deposits.value = (await api<{ deposits: Deposit[] }>('/api/v1/account/history/deposits?limit=50')).deposits
     networks.value = (await api<{ networks: Network[] }>('/api/v1/public/network-status')).networks
@@ -290,6 +311,7 @@ const createKey = () =>
     const body: Record<string, unknown> = { name: keyName.value, scopes: [keyScope.value] }
     const allowlist = keyIpAllowlist.value.split(',').map((s) => s.trim()).filter(Boolean)
     if (allowlist.length) body.ip_allowlist = allowlist
+    if (keyExpiry.value) body.expires_at = new Date(keyExpiry.value).toISOString()
     const res = await api<{ secret: string }>('/api/v1/account/api-keys', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -297,6 +319,7 @@ const createKey = () =>
     newSecret.value = res.secret
     keyName.value = ''
     keyIpAllowlist.value = ''
+    keyExpiry.value = ''
   })
 
 const revokeKey = (id: string) =>
@@ -304,6 +327,16 @@ const revokeKey = (id: string) =>
     await stepUp()
     await api(`/api/v1/account/api-keys/${id}`, { method: 'DELETE' })
     newSecret.value = ''
+  })
+
+const rotateKey = (id: string) =>
+  act(async () => {
+    await stepUp()
+    const res = await api<{ secret: string }>(`/api/v1/account/api-keys/${id}/rotate`, {
+      method: 'POST',
+      body: '{}',
+    })
+    newSecret.value = res.secret
   })
 
 const changePassword = () =>
@@ -354,6 +387,17 @@ const cancelOrder = (id: string) =>
     selectedOrder.value = null
   })
 
+// V21: cancel all resting orders (POST /api/v1/orders/cancel-all).
+const cancelAllOrders = () =>
+  act(async () => {
+    const res = await api<{ canceled_order_ids: string[]; count: number }>('/api/v1/orders/cancel-all', {
+      method: 'POST',
+      body: '{}',
+    })
+    selectedOrder.value = null
+    notice.value = `${props.t.cancelledOrders}: ${res.count}`
+  })
+
 function scrollToDepositHistory() {
   document.getElementById('deposit-history')?.scrollIntoView({ behavior: 'smooth' })
 }
@@ -387,7 +431,7 @@ const saveLanguage = () =>
   act(async () => {
     await api('/api/v1/account/profile', {
       method: 'PATCH',
-      body: JSON.stringify({ locale: profileLocale.value }),
+      body: JSON.stringify({ locale: profileLocale.value, timezone: profileTimezone.value }),
     })
     localStorage.setItem('velix-locale', profileLocale.value)
     notice.value = props.t.saved ?? ''
@@ -656,7 +700,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
                 <td><span class="vx-status warn">{{ d.status }}</span></td>
                 <td>{{ d.confirmations ?? '—' }} / {{ d.confirmations_required ?? '—' }}</td>
                 <td>{{ d.created_at.slice(0, 10) }}</td>
-                <td><button type="button" class="vx-pillbtn" @click="selectedDeposit = d">{{ props.t.viewDetail }}</button></td>
+                <td><button type="button" class="vx-pillbtn" @click="openDeposit(d)">{{ props.t.viewDetail }}</button></td>
               </tr>
               <tr v-if="visibleDeposits.length === 0"><td colspan="8" class="text-subdued">{{ props.t.noDeposits }}</td></tr>
             </tbody>
@@ -682,6 +726,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             </div>
             <p class="mt-3 flex flex-wrap gap-2">
               <button v-if="selectedDeposit.tx_hash" type="button" class="vx-btn" @click="copyText(selectedDeposit.tx_hash)">{{ props.t.copyTxId }}</button>
+              <a v-if="depositExplorerUrl && selectedDeposit.tx_hash" class="vx-btn" :href="`${depositExplorerUrl}/${selectedDeposit.tx_hash}`" target="_blank" rel="noopener">{{ props.t.openExplorer }}</a>
               <button type="button" class="vx-btn" @click="tab = 'tickets'">{{ props.t.contactSupport }}</button>
             </p>
           </div>
@@ -725,6 +770,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         </div>
         <div class="vx-tablecard">
           <h3>{{ props.t.openOrders }}</h3>
+          <p style="margin:0 18px 12px"><button type="button" class="vx-btn" @click="cancelAllOrders">{{ props.t.cancelAllOrders }}</button></p>
           <table>
             <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.side }}</th><th>{{ props.t.orderType }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.filled }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
@@ -874,21 +920,24 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
               <select v-model="keyScope"><option value="read">read</option><option value="trade">trade</option></select>
             </label>
             <label>{{ props.t.ipAllowlist }}<input v-model="keyIpAllowlist" placeholder="1.2.3.4, 5.6.7.8" /></label>
+            <label>{{ props.t.keyExpiry }}<input v-model="keyExpiry" type="datetime-local" /></label>
             <button type="button" class="vx-btn vx-btn-dark" @click="createKey">{{ props.t.createApiKey }}</button>
           </div>
           <p v-if="newSecret" class="vx-noticebox break-all">{{ props.t.secretOnce }}: <code>{{ newSecret }}</code></p>
           <table>
-            <thead><tr><th>{{ props.t.keyName }}</th><th>{{ props.t.scopes }}</th><th>{{ props.t.ipAllowlist }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <thead><tr><th>{{ props.t.keyName }}</th><th>{{ props.t.scopes }}</th><th>{{ props.t.ipAllowlist }}</th><th>{{ props.t.expiresAt }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="k in apiKeys" :key="k.id">
                 <td><b>{{ k.name }}</b> · {{ k.prefix }}…</td>
                 <td>{{ k.scopes.join(', ') }}</td>
                 <td>{{ (k.ip_allowlist ?? []).join(', ') || '—' }}</td>
+                <td>{{ k.expires_at ? k.expires_at.slice(0, 10) : '—' }}</td>
                 <td>{{ (k.last_used_at ?? k.created_at).slice(0, 10) }}</td>
                 <td><span class="vx-status" :class="k.revoked_at ? 'warn' : 'ok'">{{ k.revoked_at ? 'revoked' : 'active' }}</span></td>
-                <td><button v-if="!k.revoked_at" type="button" class="vx-btn" @click="revokeKey(k.id)">{{ props.t.revoke }}</button></td>
+                <td><button v-if="!k.revoked_at" type="button" class="vx-btn" @click="rotateKey(k.id)">{{ props.t.rotateKey }}</button>
+                <button v-if="!k.revoked_at" type="button" class="vx-btn" @click="revokeKey(k.id)">{{ props.t.revoke }}</button></td>
               </tr>
-              <tr v-if="apiKeys.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
+              <tr v-if="apiKeys.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noResults }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -941,6 +990,18 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
           <h3 style="margin: 0 0 14px">{{ props.t.profile }}</h3>
           <p>{{ props.t.language }} · {{ props.t.settings }}</p>
           <div class="vx-filters">
+            <label>{{ props.t.timezone }}
+              <select v-model="profileTimezone">
+                <option value="UTC">UTC</option>
+                <option value="Asia/Tehran">Asia/Tehran</option>
+                <option value="Asia/Dubai">Asia/Dubai</option>
+                <option value="Europe/London">Europe/London</option>
+                <option value="Europe/Berlin">Europe/Berlin</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="Asia/Shanghai">Asia/Shanghai</option>
+                <option value="Asia/Tokyo">Asia/Tokyo</option>
+              </select>
+            </label>
             <label>{{ props.t.language }}
               <select v-model="profileLocale">
                 <option value="en">English</option>

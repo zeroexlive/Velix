@@ -259,6 +259,29 @@ func (s *Service) DeleteAddressBookEntry(ctx context.Context, uid, id string) er
 	return nil
 }
 
+// UpdateAddressBookLabel renames an entry's label only; network, asset,
+// address and memo are allowlist identity and never change.
+func (s *Service) UpdateAddressBookLabel(ctx context.Context, uid, id, label string) (AddressBookEntry, error) {
+	label = strings.TrimSpace(label)
+	if label == "" || len(label) > 64 {
+		return AddressBookEntry{}, fmt.Errorf("%w: label required (max 64 chars)", ErrValidation)
+	}
+	if err := s.Store.UpdateAddressBookLabel(ctx, uid, id, label); err != nil {
+		return AddressBookEntry{}, err
+	}
+	s.audit(ctx, uid, "address_book.label", id, "")
+	list, err := s.Store.ListAddressBook(ctx, uid)
+	if err != nil {
+		return AddressBookEntry{}, err
+	}
+	for _, e := range list {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	return AddressBookEntry{}, ErrNotFound
+}
+
 // --- Freeze ---
 
 func (s *Service) SetFreeze(ctx context.Context, actor identity.Principal, uid, reason string) error {

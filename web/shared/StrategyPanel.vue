@@ -26,6 +26,12 @@ const approach = ref('')
 const agreement = ref(false)
 const notice = ref('')
 const leadRows = ref<Record<string, unknown>[]>([])
+const earningsAtomic = ref('0')
+const claimNotice = ref('')
+const previewLeader = ref('')
+const previewSymbol = ref('')
+const previewAllocation = ref('')
+const copyPreview = ref<Record<string, unknown> | null>(null)
 
 async function load() {
   error.value = ''
@@ -45,6 +51,7 @@ async function load() {
   try {
     const dash = await api<Record<string, unknown>>('/api/v1/copy/leader-dashboard')
     const earn = await api<Record<string, unknown>>('/api/v1/copy/earnings').catch(() => null)
+    if (earn && typeof earn.earnings_atomic === 'string') earningsAtomic.value = earn.earnings_atomic
     leadRows.value = [dash, ...(earn ? [earn] : [])].filter(Boolean) as Record<string, unknown>[]
   } catch { leadRows.value = [] }
   try {
@@ -55,6 +62,40 @@ async function load() {
   } catch {
     subs.value = []
     plans.value = []
+  }
+}
+
+async function previewCopy() {
+  notice.value = ''
+  copyPreview.value = null
+  try {
+    copyPreview.value = await api<Record<string, unknown>>('/api/v1/copy/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        leader_id: previewLeader.value,
+        symbol: previewSymbol.value,
+        allocation_quote_atomic: previewAllocation.value,
+      }),
+    })
+  } catch (e) {
+    notice.value = e instanceof ApiFailure ? e.message : 'failed'
+  }
+}
+
+async function claimEarnings() {
+  claimNotice.value = ''
+  try {
+    const res = await api<Record<string, unknown>>('/api/v1/lead/earnings/claim', {
+      method: 'POST',
+      body: JSON.stringify({
+        amount_atomic: earningsAtomic.value,
+        idempotency_key: `claim-${Date.now()}`,
+      }),
+    })
+    claimNotice.value = `${props.t.claimRecorded}: ${String((res.claim as Record<string, unknown> | undefined)?.id ?? (res as Record<string, unknown>).id ?? '')}`
+    await load()
+  } catch (e) {
+    notice.value = e instanceof ApiFailure ? e.message : 'failed'
   }
 }
 
@@ -143,6 +184,30 @@ onMounted(load)
         </tr>
         <tr v-if="leadRows.length === 0"><td colspan="2" class="text-subdued">{{ enabled ? props.t.noResults : props.t.strategiesDisabled }}</td></tr>
       </tbody></table>
+    </div>
+    <div class="vx-split2">
+      <div class="vx-formcard">
+        <h3>{{ props.t.previewCopy }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.copyLeaders }}
+            <select v-model="previewLeader">
+              <option value="">{{ props.t.copyLeaders }}</option>
+              <option v-for="l in leaders" :key="l.leader_id" :value="l.leader_id">{{ l.handle ?? l.leader_id }}</option>
+            </select>
+          </label>
+          <label>{{ props.t.pair }}<input v-model="previewSymbol" placeholder="ETHUSDT" /></label>
+          <label>{{ props.t.allocation }}<input v-model="previewAllocation" placeholder="1000000" /></label>
+          <button type="button" class="vx-btn vx-btn-dark" @click="previewCopy">{{ props.t.previewCopy }}</button>
+        </div>
+        <p v-if="copyPreview" class="vx-noticebox">{{ props.t.previewResult }}: {{ JSON.stringify(copyPreview) }}</p>
+      </div>
+      <div class="vx-formcard">
+        <h3>{{ props.t.claimEarnings }}</h3>
+        <p class="text-subdued">{{ props.t.leadEarnings }}: {{ earningsAtomic }}</p>
+        <p v-if="earningsAtomic === '0'" class="text-subdued">{{ props.t.noClaimableEarnings }}</p>
+        <p v-if="claimNotice" class="vx-noticebox">{{ claimNotice }}</p>
+        <button type="button" class="vx-btn vx-btn-dark" :disabled="earningsAtomic === '0'" @click="claimEarnings">{{ props.t.claimEarnings }}</button>
+      </div>
     </div>
     <div v-for="sec in [props.t.copyPortfolio, props.t.copySetup, props.t.copyHistory, props.t.leadTraderProfile, props.t.copyDetail]" :key="sec" class="vx-tablecard">
       <h3>{{ sec }}</h3>

@@ -163,6 +163,28 @@ func (s *Service) StaffTicket(ctx context.Context, id string) (Ticket, []Message
 	return t, msgs, err
 }
 
+// LinkTicket links a case to another existing ticket (LinkedKind=ticket).
+// A link is metadata, not a state change, so closed tickets may be linked.
+func (s *Service) LinkTicket(ctx context.Context, id, targetID string) (Ticket, error) {
+	if id == targetID {
+		return Ticket{}, fmt.Errorf("%w: a ticket cannot link to itself", ErrValidation)
+	}
+	t, err := s.Store.TicketByID(ctx, id)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if _, err := s.Store.TicketByID(ctx, targetID); err != nil {
+		return Ticket{}, err
+	}
+	t.LinkedKind = "ticket"
+	t.LinkedID = targetID
+	t.UpdatedAt = s.now()
+	if err := s.Store.UpdateTicket(ctx, t); err != nil {
+		return Ticket{}, err
+	}
+	return t, nil
+}
+
 func (s *Service) Queue(ctx context.Context, status, assignee, escalatedTo string, limit int) ([]Ticket, error) {
 	if status != "" && !validStatuses[status] {
 		return nil, fmt.Errorf("%w: unknown status", ErrValidation)

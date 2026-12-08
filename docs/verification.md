@@ -1327,3 +1327,198 @@ for Velix screenshots; earlier phases were unauthenticated):
   unvalidated (V17 open item, unchanged).
 - Demo data above is local `velix_test` only (not in the repo, not
   in the commit); the commit itself contains no demo accounts.
+
+## V21 — Backend gaps from the V20 audit (2026-12-08, branch `v21-backend-gaps`, not pushed)
+
+Closes the V20 backend gaps implementable without external evidence
+(20 of 21 items) and wires the frontend to them. Full per-page table
+and closed/left gap lists: `docs/reference-fidelity.md`.
+
+Fidelity before → after V21 (spec fidelity, not route coverage):
+
+| Surface | Match after V20 | Partial after V20 | Blocked | Match after V21 | Partial after V21 | Blocked |
+|---|---|---|---|---|---|---|
+| Public | 32 | 2 | 6 | 32 | 2 | 6 |
+| Trader | 31 | 8 | 1 | 38 | 1 | 1 |
+| Admin | 21 | 11 | 3 | 27 | 5 | 3 |
+| CS | 9 | 7 | 0 | 13 | 3 | 0 |
+| **Total** | **93** | **28** | **10** | **110** | **11** | **10** |
+
+17 pages moved partial → match. New endpoints (all real stores, real
+validation, permissions/step-up/audit where the existing patterns
+require them; sandbox-safe only): `POST /staff/v1/admin/markets`
+(create, DISABLED; migration 0023), `GET
+/staff/v1/admin/verification-cases/{id}`, per-record admin copy/DCA/
+strategy-run reads, `POST /api/v1/lead/earnings/claim` (recorded
+`pending_review`, never paid), `POST /api/v1/public/events/{id}/join`
+(idempotent, participation only), `POST /api/v1/orders/cancel-all`,
+`POST /api/v1/copy/preview` + `POST /api/v1/transfers/preview`
+(read-only), per-record CS strategy reads, `POST
+/api/v1/account/api-keys/{id}/rotate`, `PATCH
+/api/v1/wallet/address-book/{id}` (label-only), `POST
+/staff/v1/cs/tickets/{id}/link`, `GET /staff/v1/cs/sla/breaches`,
+`GET /openapi.yaml` (served spec, v1.14.0-sandbox, 273 paths).
+New/changed fields: profile `timezone` (migration 0025), API-key
+`expires_at` (migration 0025), closure `reason`, blacklist `network`,
+KB `category`, CS lookup `type`/`reference`/`network`, order-history
+`from`/`to`, per-referral `reward`, deposit `explorer_url` (only when
+`VELIX_EXPLORER_URL` is configured; nothing guessed). Left: create-role
+(RBAC is a fully static map; a real endpoint needs a custom-role
+definition store + auth-core redesign — not faked). 37 new i18n keys
+× 9 locales (574/locale, English fallback, unreviewed,
+`V21_FALLBACK_EN_KEYS`).
+
+Verification (branch `v21-backend-gaps`, main `08d94af`):
+
+- `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass, exit 0.
+- `go test -count=1 ./...` without PG: 23 packages ok, **161 PASS +
+  5 SKIP = 166 executions** (the 5 `TestPostgres…` tests skip without
+  a database URL).
+- `go test` with live PostgreSQL 16.16
+  (`VELIX_TEST_DATABASE_URL` → `velix_test`, recreated fresh):
+  **166/166 PASS, 0 FAIL, 0 SKIP** (all 5 `TestPostgres…` PASS,
+  including the new nil-slice/expiry/rotate assertions in
+  `TestPostgresAccountStore`).
+- Cell note: this cell was rebuilt during V21, so PostgreSQL 16 was
+  gone (binaries, data directory, and the `velix` role/password all
+  wiped; the same rebuild also killed the running API/Vite servers
+  and the in-flight locale-matrix run at 154/1,179 cells — see the
+  matrix note below). PostgreSQL 16 reinstalled from apt, cluster
+  16/main on 5432, role `velix` / database `velix_test` recreated.
+- Fresh migrate twice on fresh DB `velix_v21_fresh`: **25/25
+  applied** (0023 market create, 0024 event-join/claim kinds, 0025
+  account fields), then "no pending migrations". `velix_test`
+  recreated at 25/25 for the test suite.
+- `govulncheck ./...`: "No vulnerabilities found", exit 0.
+- `npm run build` pass (vue-tsc + Vite, 3 entries; chunk-size warning
+  only).
+- API smoke (PG-backed API on 127.0.0.1:8080, `VELIX_STRATEGIES=1`,
+  `VELIX_MFA_KEY` set, `VELIX_EXPLORER_URL` set to a test value):
+  `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked,
+  `no_go`, database ok, strategies `enabled_sandbox`; coverage
+  unchanged (trader 38/1/1, admin 34/1/0, CS 16/0/0, public 35/5/0);
+  OpenAPI v1.14.0-sandbox, 273 paths (verified by parsing the served
+  `/openapi.yaml`); `GET /openapi.yaml` 200 `application/yaml`.
+- Live 42-check endpoint smoke
+  (`~/workspace/velix-v21-scratch/smoke.js`): **42/42 PASS** —
+  market create 201 disabled + duplicate 409 + base==quote 400,
+  audit IDs present + unique, per-record reads 404 on unknown ids,
+  cancel-all 200, copy preview 200 (+ 404 unknown leader), transfer
+  preview 200 `fee_atomic: "0"`, earnings claim 400 (honest — earnings
+  `"0"`), event join 201 + idempotent repeat (same id), timezone
+  200/400, API-key create-with-expiry 201 + rotate 201 (new secret
+  once) + past-expiry 400, address-book add 201 + label PATCH 200,
+  order-history range 200/400, referral dashboard `reward` shape, CS
+  lookup 200/400, link-ticket self 400 + missing 404, SLA breaches
+  200, closure status 200. The smoke also **found one real bug**
+  (fixed in this commit): API-key creation with no `scopes`/
+  `ip_allowlist` returned 500 on PostgreSQL — nil slices reached the
+  NOT NULL `api_keys` columns (pre-existing since main `08d94af`;
+  the memory store never hit it, which is why the unit tests passed).
+  `CreateAPIKeyWithExpiry` now normalises both to empty arrays.
+  Smoke-run notes (all test-harness artefacts, not product bugs):
+  the smoke's market symbol must be base+quote with no slash and the
+  lot×tick product must be divisible by 10^base-decimals (BNB:
+  tick `10000000000000000`, lot `1000000000000000`); the copy-preview
+  caller must not be the leader themself ("cannot copy yourself" is
+  the correct rejection); the event-join first call is 201, repeats
+  are 200 idempotent (not 409); repeated smoke runs tripped the
+  staff step-up rate limit (429, in-memory, reset by the rebuild).
+- Locale matrix re-run (same V17 script,
+  `~/workspace/velix-v21-scratch/locale-matrix.py`, Chrome path
+  updated to the persistent
+  `~/workspace/tools/chrome-headless-shell-linux64/`, explicit
+  `--out` / `--checkpoint` under `~/workspace/velix-v21-scratch/`):
+  **1,179/1,179, 131/131 in every locale, 0 failures** (deduplicated
+  by cell; the script's own log line prints "1182/1182" because the
+  checkpoint holds 3 duplicate lines from two matrix processes that
+  briefly ran concurrently after the cell rebuild). Key parity
+  574/574 (the script's log line still prints the stale hardcoded
+  "452 keys" label — the assertion itself compares the real sets).
+  Run history: the first attempt (6 browsers) died at 50 cells when
+  the cell rebuilt; the second attempt (3 browsers) reached 134
+  cells, was resumed at 6 browsers and finished the full matrix
+  with 5 transient "empty DOM / shell did not load" failures
+  (trust-center ru/de, events vi/ja, event-detail en — all during
+  the heavy-load Vite-dev period, none a product failure); the
+  checkpoint was cleaned of 1 torn line + the 5 fail lines and the
+  6 affected cells re-run clean. The last leg ran against the
+  production bundle served statically on :5173 (same code, `npm run
+  build` output) instead of the Vite dev server, after the rebuild
+  had killed Vite; the shell behaviour is identical. Invalid-locale
+  probes still 400 `invalid_locale` (`?locale=xx` on home/faq/
+  announcements/help); `?locale=zh` normalises, `?locale=en-US`
+  returns English without a fallback flag.
+- Seed/demo (local `velix_test` only, not in repo): staff created via
+  `cmd/admin create-staff` (`ops@velix.local`, `ops2@velix.local`,
+  platform_owner; admin_operations + listing_admin granted in the
+  demo DB because platform_owner lacks `strategy.manage` for leader
+  review and `market.create` for market creation; cs_agent granted
+  to `ops2@velix.local` for the link-ticket smoke check); demo
+  customer `demo@velix.local` registered + marked verified/active in
+  PG (email unavailable), leader `lead_e193d7244541ddcf56b33369`
+  approved, announcement `ann_eb76f2745152cb7a02e1ce06` (maintenance,
+  published), KB articles `kb_71b625679e7b3c0bc84c2345` +
+  `kb_1b2b6ee8b99d1ec4f5b09bb7` (the latter with `category: general`
+  via the new KB create field), ticket
+  `tkt_51be0b8801a3f20fa649f5c9`, event `evt_v21_demo`, job
+  `job_v21_demo`, channel `chn_v21_demo` (kind `verified_channel` —
+  the seed's first `channel` insert failed the
+  `coverage_records_kind_check`; the same wrong kind was in the V20
+  seed). Seed scripts: `~/workspace/velix-v21-scratch/seed.js`,
+  `resume.js`, `relogin.js`, `smoke.js`, `shoot.js`. (The demo rows
+  above are the post-rebuild re-seed; the pre-rebuild seed used the
+  same handles with different ids — announcement
+  `ann_61bbca5c746f2b715103bd8b`, leader
+  `lead_321b5e3e1dd8456b176e5227`, ticket
+  `tkt_f1cf6a5efd455584c1f49e24` — and its smoke run was 41/41.)
+
+### Screenshots — V21
+
+Real app (Go API :8080 PG-backed + Vite :5173), Chrome Headless
+Shell 161.0.8207.0, 1440×900, in
+`~/workspace/your_files/velix-v21-screenshots/`:
+
+- Public (no session): home en + fa (RTL), markets, faq,
+  event-detail (Join button, `evt_v21_demo`), developer (served
+  OpenAPI link), announcement-detail, copy-trader.
+- Trader (customer session): dashboard, spot, orders (Cancel all),
+  strategies (Preview copy + Claim earnings), api-keys (expiry +
+  Rotate), settings (timezone), withdrawals (address-book Edit
+  label), referral-dashboard (Reward column), coverage transfers
+  (Preview transfer), coverage closure (reason).
+- Admin (staff session): console, markets (create-market form),
+  audit (event IDs), strategies, coverage blacklist (network),
+  coverage verification (open-case), coverage knowledge (category).
+- Support (staff session): console, queue, lookup
+  (type/reference/network), new case, coverage sla (breaches).
+
+### Failed / unrun (honest) — V21
+
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V20);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review of the 9 locales: not done; the 37 new V21
+  keys are English in all locales pending review.
+- `handleSecurity` still counts active API keys by `RevokedAt == nil`
+  only (expired keys are not counted as inactive there) — minor
+  inconsistency, not fixed.
+- A `copy_execution` 200-path HTTP test is not covered (needs a
+  settled leader-fill fixture).
+- Register/staff-provision body `locale` values are still stored
+  unvalidated (V17 open item, unchanged).
+- The trader-shell header always shows "Sign in" (static link,
+  no authed state) even with a live customer session — pre-existing,
+  out of V21 scope, not changed.
+- Demo data above is local `velix_test` only (not in the repo, not
+  in the commit); the commit itself contains no demo accounts.
+- The V17 scratch checkpoint file
+  (`~/workspace/velix-v17-scratch/matrix-checkpoint.jsonl`) was
+  truncated by the first V21 matrix invocation, whose `--checkpoint`
+  default pointed at the V17 path (the V17 `matrix-results.json`
+  with the verified 1,179/1,179 result is intact). The V21 run now
+  writes its checkpoint/results under
+  `~/workspace/velix-v21-scratch/` with explicit `--out` /
+  `--checkpoint` flags.

@@ -388,6 +388,158 @@ func (s *Service) LeaderStats(ctx context.Context, leaderID string) (LeaderStats
 	return stats, nil
 }
 
+func (s *Service) LeaderForOwner(ctx context.Context, ownerUID string) (CopyLeader, bool) {
+	leaders, err := s.Leaders(ctx, false)
+	if err != nil {
+		return CopyLeader{}, false
+	}
+	for _, l := range leaders {
+		if l.OwnerUID == ownerUID {
+			return l, true
+		}
+	}
+	return CopyLeader{}, false
+}
+
+// ClaimLeaderEarnings records the caller's claim against their leader
+// profile's real accrued earnings (LeaderStats.Earnings) for the
+// current UTC month. The claim amount must be positive and no larger
+// than accrued earnings; the record stays pending_review — no payout
+// path exists, so no funds move and the claim is never marked paid.
+// Idempotent by idempotency key (same key replays the same claim;
+// a different amount under the same key is a conflict), and at most
+// one open claim per leader per period.
+func (s *Service) ClaimLeaderEarnings(ctx context.Context, principal identity.Principal, idempotencyKey, amountQuote string) (LeaderEarningsClaim, bool, error) {
+	if err := s.requireEnabled(); err != nil {
+		return LeaderEarningsClaim{}, false, err
+	}
+	if !rbac.Authorize(principal, rbac.PermCustomerTradeOwn) {
+		return LeaderEarningsClaim{}, false, ErrForbidden
+	}
+	if strings.TrimSpace(idempotencyKey) == "" {
+		return LeaderEarningsClaim{}, false, fmt.Errorf("%w: idempotency_key required", ErrValidation)
+	}
+	leader, ok := s.LeaderForOwner(ctx, principal.ID)
+	if !ok {
+		return LeaderEarningsClaim{}, false, ErrNotFound
+	}
+	claimHash := sha256.Sum256([]byte(leader.ID + "|" + idempotencyKey))
+	claimID := "lclaim_" + hex.EncodeToString(claimHash[:12])
+	if existing, err := get[LeaderEarningsClaim](s, ctx, KindLeaderEarningsClaim, claimID); err == nil {
+		if existing.AmountQuote != amountQuote {
+			return LeaderEarningsClaim{}, false, fmt.Errorf("%w: idempotency_key reused with a different amount", ErrValidation)
+		}
+		return existing, true, nil
+	}
+	stats, err := s.LeaderStats(ctx, leader.ID)
+	if err != nil {
+		return LeaderEarningsClaim{}, false, err
+	}
+	accrued := amountOf(stats.Earnings)
+	amount := amountOf(amountQuote)
+	if amount.Sign() <= 0 {
+		return LeaderEarningsClaim{}, false, fmt.Errorf("%w: amount_quote_atomic must be positive", ErrValidation)
+	}
+	if amount.Cmp(accrued) > 0 {
+		return LeaderEarningsClaim{}, false, fmt.Errorf("%w: amount exceeds accrued earnings (%s)", ErrState, stats.Earnings)
+	}
+	period := s.now().Format("2006-01")
+	claims, _ := list[LeaderEarningsClaim](s, ctx, KindLeaderEarningsClaim, principal.ID, "pending_review")
+	for _, c := range claims {
+		if c.Period == period {
+			return LeaderEarningsClaim{}, false, fmt.Errorf("%w: a claim already exists for earnings period %s", ErrState, period)
+		}
+	}
+	claim := LeaderEarningsClaim{
+		ID: claimID, LeaderID: leader.ID, OwnerUID: principal.ID,
+		Period: period, AmountQuote: amountQuote, AccruedQuote: stats.Earnings,
+		Status: "pending_review", IdempotencyKey: idempotencyKey,
+		CreatedAt: s.now(), UpdatedAt: s.now(),
+	}
+	if err := s.put(ctx, KindLeaderEarningsClaim, claim.ID, claim.OwnerUID, claim.Status, claim); err != nil {
+		return LeaderEarningsClaim{}, false, err
+	}
+	return claim, false, nil
+}
+
+// LeaderClaims lists the leader's own earnings claims (any status),
+// newest first. Used by the lead-earnings page and tests; staff/CS
+// reads go through their own investigation endpoints.
+func (s *Service) LeaderClaims(ctx context.Context, ownerUID string) ([]LeaderEarningsClaim, error) {
+	claims, err := list[LeaderEarningsClaim](s, ctx, KindLeaderEarningsClaim, ownerUID, "")
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(claims, func(i, j int) bool { return claims[i].CreatedAt.After(claims[j].CreatedAt) })
+	return claims, nil
+}
+
+// CopyPreview validates a SubscribeRequest and computes the copy-setup
+// preview from real data (leader, caps, caller quote balance) without
+// creating a subscription or moving funds. Consent/idempotency are
+// not required for a preview; the follower cap is reported as
+// headroom rather than enforced.
+func (s *Service) CopyPreview(ctx context.Context, principal identity.Principal, req SubscribeRequest) (CopyPreview, error) {
+	if !rbac.Authorize(principal, rbac.PermCustomerTradeOwn) {
+		return CopyPreview{}, ErrForbidden
+	}
+	leader, err := get[CopyLeader](s, ctx, KindCopyLeader, req.LeaderID)
+	if err != nil {
+		return CopyPreview{}, err
+	}
+	if leader.Status != "approved" {
+		return CopyPreview{}, fmt.Errorf("%w: leader not approved", ErrState)
+	}
+	if leader.OwnerUID == principal.ID {
+		return CopyPreview{}, fmt.Errorf("%w: cannot copy yourself", ErrValidation)
+	}
+	m, err := s.trading.Market(req.Symbol)
+	if err != nil {
+		return CopyPreview{}, fmt.Errorf("%w: unknown symbol", ErrValidation)
+	}
+	alloc := amountOf(req.AllocationQuote)
+	if alloc.Sign() <= 0 || amountOf(req.MaxOrderQuote).Sign() <= 0 ||
+		amountOf(req.DailyCapQuote).Sign() <= 0 || amountOf(req.LossLimitQuote).Sign() <= 0 ||
+		req.SlippageBps < 0 || req.SlippageBps > 5000 {
+		return CopyPreview{}, fmt.Errorf("%w: caps/slippage required", ErrValidation)
+	}
+	if amountOf(req.FixedQuote).Sign() <= 0 && (req.RatioBps <= 0 || req.RatioBps > 10000) {
+		return CopyPreview{}, fmt.Errorf("%w: fixed_quote or ratio_bps required", ErrValidation)
+	}
+	followers := 0
+	allSubs, _ := list[CopySubscription](s, ctx, KindCopySubscription, "", "active")
+	for _, sub := range allSubs {
+		if sub.LeaderID == req.LeaderID {
+			followers++
+		}
+	}
+	remaining := -1
+	if leader.MaxFollowers > 0 {
+		remaining = leader.MaxFollowers - followers
+	}
+	available := ledger.Zero()
+	if balances, err := s.ledger.UserBalances(ctx, principal.ID); err == nil {
+		for _, b := range balances {
+			if b.AssetID == m.QuoteAsset {
+				available = b.Available
+			}
+		}
+	}
+	preview := CopyPreview{
+		LeaderID: leader.ID, Handle: leader.Handle, LeaderStatus: leader.Status,
+		Symbol: m.Symbol, AllocationQuote: req.AllocationQuote,
+		FixedQuote: req.FixedQuote, RatioBps: req.RatioBps,
+		MaxOrderQuote: req.MaxOrderQuote, DailyCapQuote: req.DailyCapQuote,
+		LossLimitQuote: req.LossLimitQuote, SlippageBps: req.SlippageBps,
+		Followers: followers, FollowerCapRemaining: remaining,
+		AvailableQuote: available.String(), SufficientFunds: available.Cmp(alloc) >= 0,
+	}
+	if amountOf(req.FixedQuote).Sign() > 0 {
+		preview.EstimatedOrderQuote = req.FixedQuote
+	}
+	return preview, nil
+}
+
 type SubscribeRequest struct {
 	LeaderID        string
 	Symbol          string
@@ -483,6 +635,19 @@ func (s *Service) SubscriptionByID(ctx context.Context, followerUID, id string) 
 		return CopySubscription{}, ErrNotFound
 	}
 	return sub, nil
+}
+
+// GetSubscription returns a subscription by id regardless of owner,
+// for CS investigation reads (staff permission is enforced by the
+// HTTP layer; this method itself performs no redaction).
+func (s *Service) GetSubscription(ctx context.Context, id string) (CopySubscription, error) {
+	return get[CopySubscription](s, ctx, KindCopySubscription, id)
+}
+
+// GetDCAPlan returns a DCA plan by id regardless of owner, for CS
+// investigation reads (see GetSubscription).
+func (s *Service) GetDCAPlan(ctx context.Context, id string) (DCAPlan, error) {
+	return get[DCAPlan](s, ctx, KindDCAPlan, id)
 }
 
 func (s *Service) DCAPlanByID(ctx context.Context, ownerUID, id string) (DCAPlan, error) {

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zeroexlive/Velix/api"
 	"github.com/zeroexlive/Velix/internal/account"
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/config"
@@ -201,6 +202,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		storeKind:             storeKind, metrics: newMetrics()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
+	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPI)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
 	s.mux.HandleFunc("GET /api/v1/public/locales", s.locales)
 	s.mux.HandleFunc("GET /api/v1/public/routes", s.routeRegistry)
@@ -215,6 +217,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerStrategyRoutes()
 	s.registerLaunchGateRoutes()
 	s.registerCoverageRoutes()
+	s.registerTransferPreviewRoutes()
 	s.registerReferralRoutes()
 	s.registerPublicRoutes()
 	s.registerPublicSiteV10Routes()
@@ -363,6 +366,14 @@ func writeError(w http.ResponseWriter, reqID string, status int, code, message s
 		"code": code, "message": message, "request_id": reqID,
 		"details": map[string]any{},
 	})
+}
+
+// handleOpenAPI serves the repo's published OpenAPI spec verbatim; it is
+// the public contract, so no auth is required.
+func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(api.Spec)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

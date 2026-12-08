@@ -137,6 +137,11 @@ func (s *Server) handleReferralDashboard(w http.ResponseWriter, r *http.Request)
 		s.referralError(w, r, err)
 		return
 	}
+	commissions, err := s.referral.CommissionsOf(ctx, ac.Account.UID)
+	if err != nil {
+		s.referralError(w, r, err)
+		return
+	}
 	traded := s.tradedUIDs(r)
 	referrals := []map[string]any{}
 	active := 0
@@ -151,17 +156,22 @@ func (s *Server) handleReferralDashboard(w http.ResponseWriter, r *http.Request)
 		if isActive {
 			active++
 		}
+		// Per-referral reward from that referee's real commissions only;
+		// reversed commissions are not rewards.
+		var refCommissions []referral.Commission
+		for _, c := range commissions {
+			if c.RefereeUID == ref.RefereeUID {
+				refCommissions = append(refCommissions, c)
+			}
+		}
+		refAccrued, refPaid := commissionTotals(refCommissions)
 		referrals = append(referrals, map[string]any{
 			"uid_masked": masked,
 			"joined_at":  ref.CreatedAt,
 			"status":     status,
 			"active":     isActive,
+			"reward":     map[string]any{"accrued": refAccrued, "paid": refPaid},
 		})
-	}
-	commissions, err := s.referral.CommissionsOf(ctx, ac.Account.UID)
-	if err != nil {
-		s.referralError(w, r, err)
-		return
 	}
 	accrued, paid := commissionTotals(commissions)
 	policy, err := s.referral.EffectivePolicy(ctx)

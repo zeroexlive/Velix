@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,13 @@ type Service struct {
 	states map[string]*engineState
 	epochs map[string]int64
 	token  string
+
+	// extra holds runtime-created markets (V21 admin create). They are
+	// DISABLED on creation and never added to EnabledSandbox; enabling
+	// stays operator sandbox config. Guarded by extraMu so Markets()
+	// can read without the engine mutex.
+	extraMu sync.RWMutex
+	extra   []Market
 }
 
 func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Service {
@@ -58,16 +66,104 @@ func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Serv
 	}
 }
 
-// Markets returns the registry with effective status. Enabling requires
-// explicit sandbox config; network asset variants stay disabled and no
-// deposit/withdrawal path is implied.
+// Markets returns the registry plus runtime-created markets (V21),
+// with effective status. Enabling requires explicit sandbox config;
+// network asset variants stay disabled and no deposit/withdrawal path
+// is implied.
 func (s *Service) Markets() []Market {
 	out := append([]Market(nil), registry...)
+	s.extraMu.RLock()
+	out = append(out, s.extra...)
+	s.extraMu.RUnlock()
 	for i := range out {
 		out[i].Status = s.marketStatus(out[i].Symbol)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
 	return out
+}
+
+// lookupMarket finds a modelled or runtime-created market.
+func (s *Service) lookupMarket(symbol string) (Market, bool) {
+	if m, ok := lookupMarket(symbol); ok {
+		return m, true
+	}
+	s.extraMu.RLock()
+	defer s.extraMu.RUnlock()
+	for _, m := range s.extra {
+		if m.Symbol == symbol {
+			return m, true
+		}
+	}
+	return Market{}, false
+}
+
+// CreateMarket validates and registers a new market in DISABLED status
+// (V21). The market is persisted in the store's markets table (or the
+// memory store's market set) so LoadMarkets restores it after restart;
+// it is never added to EnabledSandbox, so creation alone can never
+// enable trading. ReferenceSymbol is always empty: the Ourbit reference
+// feed serves modelled markets only.
+func (s *Service) CreateMarket(ctx context.Context, m Market) (Market, error) {
+	m.Symbol = strings.ToUpper(strings.TrimSpace(m.Symbol))
+	m.BaseAsset = strings.ToUpper(strings.TrimSpace(m.BaseAsset))
+	m.QuoteAsset = strings.ToUpper(strings.TrimSpace(m.QuoteAsset))
+	if m.Symbol != m.BaseAsset+m.QuoteAsset {
+		return Market{}, fmt.Errorf("%w: symbol must be base+quote, e.g. BNBUSDT", ErrValidation)
+	}
+	if m.Display == "" {
+		m.Display = m.BaseAsset + "/" + m.QuoteAsset
+	}
+	m.ReferenceSymbol = ""
+	m.Status = MarketDisabled
+	// validate() assumes parseable atomics (bigOf returns nil on bad
+	// input), so reject non-numeric/non-positive atomics first.
+	for _, atomic := range []string{m.TickAtomic, m.LotAtomic, m.MinNotional} {
+		v, ok := new(big.Int).SetString(atomic, 10)
+		if !ok || v.Sign() <= 0 {
+			return Market{}, fmt.Errorf("%w: tick/lot/min-notional must be positive integers", ErrValidation)
+		}
+	}
+	if err := m.validate(); err != nil {
+		return Market{}, err
+	}
+	if _, ok := s.lookupMarket(m.Symbol); ok {
+		return Market{}, fmt.Errorf("%w: market %s already exists", ErrValidation, m.Symbol)
+	}
+	if err := s.store.InsertMarket(ctx, m); err != nil {
+		return Market{}, err
+	}
+	s.extraMu.Lock()
+	s.extra = append(s.extra, m)
+	s.extraMu.Unlock()
+	return s.Market(m.Symbol)
+}
+
+// LoadMarkets restores runtime-created markets persisted in the store
+// (V21). Modelled registry symbols are skipped: the registry is the
+// authority for those rows. Call at startup, before LoadHalts.
+func (s *Service) LoadMarkets(ctx context.Context) error {
+	stored, err := s.store.ListMarkets(ctx)
+	if err != nil {
+		return err
+	}
+	s.extraMu.Lock()
+	defer s.extraMu.Unlock()
+	for _, m := range stored {
+		if _, ok := lookupMarket(m.Symbol); ok {
+			continue
+		}
+		duplicate := false
+		for _, e := range s.extra {
+			if e.Symbol == m.Symbol {
+				duplicate = true
+			}
+		}
+		if !duplicate {
+			m.Status = MarketDisabled
+			s.extra = append(s.extra, m)
+		}
+	}
+	return nil
 }
 
 func (s *Service) marketStatus(symbol string) MarketStatus {
@@ -125,7 +221,7 @@ func (s *Service) SetHalted(ctx context.Context, symbol string, halted bool) (Ma
 func (s *Service) LoadHalts(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, m := range registry {
+	for _, m := range s.Markets() {
 		st, err := s.ensureLoaded(ctx, m)
 		if err != nil {
 			return err
@@ -157,7 +253,7 @@ func (s *Service) AllTrades(ctx context.Context, limit int) ([]Trade, error) {
 }
 
 func (s *Service) Market(symbol string) (Market, error) {
-	m, ok := lookupMarket(strings.ToUpper(symbol))
+	m, ok := s.lookupMarket(strings.ToUpper(symbol))
 	if !ok {
 		return Market{}, ErrUnknownMarket
 	}

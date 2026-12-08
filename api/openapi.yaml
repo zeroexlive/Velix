@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.13.0-sandbox
+  version: 1.14.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -17,7 +17,7 @@ info:
     notes never customer-visible, announcements; CS denied financial
     mutations; Phase 8 advanced orders triggered by local last trade
     only, MM controls, gated copy/DCA disabled by default, SDK/ops
-    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout; Public site fees from policy, FAQ/events/careers/community/downloads published-records only, legal drafts not approved, reserves evidence unavailable, isolated demo synthetic separate ledger/book never real volume, intake consent-gated rate-limited opaque receipt, verify-channel exact-match never fetched, sitemap/robots); readiness trade_ready=false). Errors use
+    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; V21 backend gaps: market creation (disabled), rewards-claim (recorded, never paid), campaign-join (participation only), cancel-all orders, copy/transfer previews (read-only), API-key expiry + rotate, address-book label edit, profile timezone, closure reason, blacklist network, KB category, CS lookup type/reference/network, order-history server-side date range, per-referral reward, ticket link, SLA breach drilldown, OpenAPI served at /openapi.yaml, deposit explorer URL only when VELIX_EXPLORER_URL is configured; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout; Public site fees from policy, FAQ/events/careers/community/downloads published-records only, legal drafts not approved, reserves evidence unavailable, isolated demo synthetic separate ledger/book never real volume, intake consent-gated rate-limited opaque receipt, verify-channel exact-match never fetched, sitemap/robots); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -31,6 +31,40 @@ paths:
     get: { summary: Readiness (trade_ready false in Phase 1), responses: { '200': { description: Component states }, '503': { description: Database unreachable } } }
   /metrics:
     get: { summary: Prometheus text metrics (bounded cardinality), responses: { '200': { description: Metrics } } }
+  /openapi.yaml:
+    get: { summary: Served OpenAPI spec (this file, verbatim), responses: { '200': { description: application/yaml } } }
+  /api/v1/orders/cancel-all:
+    post: { summary: Cancel all resting orders of the caller (optional symbol), responses: { '200': { description: canceled_order_ids + count }, '401': { description: Unauthorized } } }
+  /api/v1/copy/preview:
+    post: { summary: Copy-subscription preview (read-only; creates nothing, moves no funds), responses: { '200': { description: Preview incl. sufficient_funds }, '400': { description: Validation failed }, '404': { description: Leader not found } } }
+  /api/v1/transfers/preview:
+    post: { summary: Internal transfer preview (read-only; fee_atomic 0 is the real fee), responses: { '200': { description: Preview }, '400': { description: Validation failed } } }
+  /api/v1/lead/earnings/claim:
+    post: { summary: Claim leader earnings (recorded pending_review; never paid out), responses: { '201': { description: Claim recorded }, '400': { description: Nothing claimable or invalid amount } } }
+  /api/v1/public/events/{id}/join:
+    post: { summary: Join a published campaign (participation only, no rewards), responses: { '200': { description: Joined }, '404': { description: Event not found }, '409': { description: Already joined } } }
+  /api/v1/account/api-keys/{id}/rotate:
+    post: { summary: Rotate an API key (revokes old, mints new secret once), responses: { '201': { description: New key + secret }, '404': { description: Key not found } } }
+  /api/v1/wallet/address-book/{id}:
+    patch: { summary: Edit an address-book entry label only, responses: { '200': { description: Updated entry }, '404': { description: Entry not found } } }
+  /staff/v1/admin/markets:
+    post: { summary: Create a market (DISABLED; enabling stays operator config), responses: { '201': { description: Created market }, '400': { description: Validation failed }, '409': { description: Duplicate symbol } } }
+  /staff/v1/admin/verification-cases/{id}:
+    get: { summary: Single verification case (records only; KYC undecided), responses: { '200': { description: Case }, '404': { description: Not found } } }
+  /staff/v1/admin/copy/subscriptions/{id}:
+    get: { summary: Single copy subscription (admin investigation), responses: { '200': { description: Subscription }, '404': { description: Not found } } }
+  /staff/v1/admin/dca/plans/{id}:
+    get: { summary: Single DCA plan (admin investigation), responses: { '200': { description: Plan }, '404': { description: Not found } } }
+  /staff/v1/admin/strategy-runs/{id}:
+    get: { summary: Single strategy run (DCA run or copy execution), responses: { '200': { description: Run }, '404': { description: Not found } } }
+  /staff/v1/cs/strategy/subscriptions/{id}:
+    get: { summary: Single copy subscription (CS investigation), responses: { '200': { description: Subscription }, '404': { description: Not found } } }
+  /staff/v1/cs/strategy/dca-plans/{id}:
+    get: { summary: Single DCA plan (CS investigation), responses: { '200': { description: Plan }, '404': { description: Not found } } }
+  /staff/v1/cs/tickets/{id}/link:
+    post: { summary: Link a case to another ticket, responses: { '200': { description: Linked ticket }, '400': { description: Self-link }, '404': { description: Ticket not found } } }
+  /staff/v1/cs/sla/breaches:
+    get: { summary: SLA breach drilldown (breaching tickets + SLA fields), responses: { '200': { description: Breaches (possibly empty) } } }
   /api/v1/public/locales:
     get: { summary: Nine-locale registry, responses: { '200': { description: Locales } } }
   /api/v1/public/routes:

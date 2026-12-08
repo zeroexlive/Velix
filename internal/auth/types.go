@@ -42,6 +42,7 @@ type Account struct {
 	Email           string // normalized lowercase; never used as principal id
 	PasswordHash    string
 	Locale          string
+	Timezone        string // IANA zone, e.g. Asia/Tehran; empty = unset
 	Status          string // customer: pending_verification|active|restricted|closed; staff: provisioned|active|suspended|disabled
 	Roles           []string
 	MFARequired     bool
@@ -142,6 +143,7 @@ type Store interface {
 	ListAccounts(ctx context.Context, realm identity.Realm, limit int) ([]Account, error)
 	UpdatePassword(ctx context.Context, realm identity.Realm, uid, hash string) error
 	UpdateLocale(ctx context.Context, realm identity.Realm, uid, locale string) error
+	UpdateTimezone(ctx context.Context, realm identity.Realm, uid, timezone string) error
 	UpdateProfile(ctx context.Context, uid, nickname, avatarID string) error
 	UpdateStatus(ctx context.Context, realm identity.Realm, uid, status string, verifiedAt *time.Time) error
 	SetTOTPPending(ctx context.Context, realm identity.Realm, uid string, enc []byte) error

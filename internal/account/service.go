@@ -38,6 +38,12 @@ const maxAPIKeys = 10
 // CreateAPIKey mints a key; the secret is returned exactly once and only
 // its SHA-256 hash is stored.
 func (s *Service) CreateAPIKey(ctx context.Context, uid, name string, scopes, ipAllowlist []string) (APIKey, string, error) {
+	return s.CreateAPIKeyWithExpiry(ctx, uid, name, scopes, ipAllowlist, nil)
+}
+
+// CreateAPIKeyWithExpiry is CreateAPIKey with an optional expiry; an expiry
+// must be in the future.
+func (s *Service) CreateAPIKeyWithExpiry(ctx context.Context, uid, name string, scopes, ipAllowlist []string, expiresAt *time.Time) (APIKey, string, error) {
 	name = strings.TrimSpace(name)
 	if uid == "" || name == "" || len(name) > 64 {
 		return APIKey{}, "", fmt.Errorf("%w: name required (max 64 chars)", ErrValidation)
@@ -66,6 +72,15 @@ func (s *Service) CreateAPIKey(ctx context.Context, uid, name string, scopes, ip
 			}
 		}
 	}
+	// V21: never store a nil slice — the Postgres api_keys columns are NOT
+	// NULL, and a create with no ip_allowlist (or an empty scope list that
+	// survived filtering) previously failed with a 500 null-value error.
+	if scopes == nil {
+		scopes = []string{}
+	}
+	if ipAllowlist == nil {
+		ipAllowlist = []string{}
+	}
 	existing, err := s.Store.ListAPIKeys(ctx, uid)
 	if err != nil {
 		return APIKey{}, "", err
@@ -84,10 +99,14 @@ func (s *Service) CreateAPIKey(ctx context.Context, uid, name string, scopes, ip
 		return APIKey{}, "", err
 	}
 	secret := "vxk_" + hex.EncodeToString(raw[:])
+	if expiresAt != nil && !expiresAt.After(s.now()) {
+		return APIKey{}, "", fmt.Errorf("%w: expires_at must be in the future", ErrValidation)
+	}
 	key := APIKey{
 		ID: newID("key_"), OwnerUID: uid, Name: name,
 		Prefix: secret[:12], SecretHash: hashSecret(secret),
 		Scopes: scopes, IPAllowlist: ipAllowlist, CreatedAt: s.now(),
+		ExpiresAt: expiresAt,
 	}
 	if err := s.Store.CreateAPIKey(ctx, key); err != nil {
 		return APIKey{}, "", err
@@ -113,6 +132,36 @@ func (s *Service) RevokeAPIKey(ctx context.Context, uid, id string) error {
 	return s.Store.RevokeAPIKey(ctx, uid, id, s.now())
 }
 
+// RotateAPIKey revokes the old key and mints a replacement with the same
+// scopes and IP allowlist; the new secret is returned exactly once. An
+// optional new expiry replaces the old one; nil clears it.
+func (s *Service) RotateAPIKey(ctx context.Context, uid, id string, expiresAt *time.Time) (APIKey, string, error) {
+	keys, err := s.Store.ListAPIKeys(ctx, uid)
+	if err != nil {
+		return APIKey{}, "", err
+	}
+	var old *APIKey
+	for i := range keys {
+		if keys[i].ID == id {
+			old = &keys[i]
+			break
+		}
+	}
+	if old == nil {
+		return APIKey{}, "", ErrNotFound
+	}
+	if old.RevokedAt != nil {
+		return APIKey{}, "", fmt.Errorf("%w: key already revoked", ErrValidation)
+	}
+	if expiresAt != nil && !expiresAt.After(s.now()) {
+		return APIKey{}, "", fmt.Errorf("%w: expires_at must be in the future", ErrValidation)
+	}
+	if err := s.Store.RevokeAPIKey(ctx, uid, id, s.now()); err != nil {
+		return APIKey{}, "", err
+	}
+	return s.CreateAPIKeyWithExpiry(ctx, uid, old.Name, old.Scopes, old.IPAllowlist, expiresAt)
+}
+
 // AuthenticateAPIKey resolves a presented secret to its key, enforcing
 // revocation and the optional IP allowlist. Scope checks are the caller's.
 func (s *Service) AuthenticateAPIKey(ctx context.Context, secret, clientIP string) (APIKey, error) {
@@ -125,6 +174,9 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, secret, clientIP strin
 		return APIKey{}, ErrForbidden
 	}
 	if key.RevokedAt != nil {
+		return APIKey{}, ErrForbidden
+	}
+	if key.ExpiresAt != nil && !s.now().Before(*key.ExpiresAt) {
 		return APIKey{}, ErrForbidden
 	}
 	if len(key.IPAllowlist) > 0 {

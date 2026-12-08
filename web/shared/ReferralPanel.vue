@@ -208,14 +208,15 @@ onMounted(load)
           <label>{{ props.t.dateTo }}<input v-model="refTo" type="date" /></label>
         </div>
         <table>
-          <thead><tr><th>{{ props.t.referredUsers }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.referredUsers }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.reward }}</th></tr></thead>
           <tbody>
             <tr v-for="(row, i) in visibleReferrals" :key="i">
               <td class="font-mono">{{ row.uid_masked }}</td>
               <td>{{ String(row.joined_at).slice(0, 10) }}</td>
               <td><span class="vx-status">{{ row.status }}</span></td>
+              <td>{{ JSON.stringify((row.reward as Record<string, unknown> | undefined)?.accrued ?? []) }}</td>
             </tr>
-            <tr v-if="visibleReferrals.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <tr v-if="visibleReferrals.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
       </div>

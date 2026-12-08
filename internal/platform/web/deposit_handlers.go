@@ -94,7 +94,11 @@ func (s *Server) handleGetDeposit(w http.ResponseWriter, r *http.Request) {
 		s.depositError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deposit": d})
+	resp := map[string]any{"deposit": d}
+	if s.cfg.ExplorerURL != "" {
+		resp["explorer_url"] = s.cfg.ExplorerURL
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {

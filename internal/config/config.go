@@ -47,6 +47,7 @@ type Config struct {
 	SMTPPassword   string
 	EmailOutboxKey []byte // 32-byte AES key, required with SMTP
 	PublicBaseURL  string // optional, for token links in mail
+	ExplorerURL    string // optional block-explorer base URL, returned verbatim; empty = no explorer link
 	// Custodium sandbox adapter (Phase 3). Disabled unless base URL, API
 	// key id/secret and webhook secret are ALL set. Secrets never logged.
 	CustodyEnabled      bool
@@ -288,6 +289,13 @@ func loadEmail(getenv func(string) string, cfg *Config) error {
 		u, err := url.Parse(cfg.PublicBaseURL)
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 			return errors.New("config: VELIX_PUBLIC_BASE_URL must be an absolute http(s) URL")
+		}
+	}
+	cfg.ExplorerURL = strings.TrimRight(strings.TrimSpace(getenv("VELIX_EXPLORER_URL")), "/")
+	if cfg.ExplorerURL != "" {
+		u, err := url.Parse(cfg.ExplorerURL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return errors.New("config: VELIX_EXPLORER_URL must be an absolute http(s) URL")
 		}
 	}
 	if v := strings.TrimSpace(getenv("VELIX_EMAIL_OUTBOX_KEY")); v != "" {

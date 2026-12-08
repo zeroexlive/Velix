@@ -3,6 +3,8 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"sort"
 	"strings"
 	"sync"
@@ -137,6 +139,9 @@ func (s *MemoryStore) mutate(realm identity.Realm, uid string, fn func(*Account)
 
 func (s *MemoryStore) UpdateLocale(_ context.Context, realm identity.Realm, uid, locale string) error {
 	return s.mutate(realm, uid, func(a *Account) { a.Locale = locale })
+}
+func (s *MemoryStore) UpdateTimezone(_ context.Context, realm identity.Realm, uid, timezone string) error {
+	return s.mutate(realm, uid, func(a *Account) { a.Timezone = timezone })
 }
 func (s *MemoryStore) UpdateProfile(_ context.Context, uid, nickname, avatarID string) error {
 	return s.mutate(identity.RealmCustomer, uid, func(a *Account) {
@@ -283,11 +288,22 @@ func (s *MemoryStore) CreateOutbox(_ context.Context, o OutboxIntent) error {
 	s.outbox = append(s.outbox, o)
 	return nil
 }
+
+// newAuditID returns a unique audit-event id, aud_<24 hex> (12 random
+// bytes, same shape as the strategy/support newID helpers). Audit ids
+// must be unique per event: the previous "aud_mem_"+resource value
+// collided for every event on the same resource.
+func newAuditID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return "aud_" + hex.EncodeToString(b[:])
+}
+
 func (s *MemoryStore) Audit(_ context.Context, realm identity.Realm, actorUID, action, resource, requestID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.audit = append(s.audit, AuditEvent{
-		ID: "aud_mem_" + resource, ActorRealm: string(realm), ActorUID: actorUID,
+		ID: newAuditID(), ActorRealm: string(realm), ActorUID: actorUID,
 		Action: action, Resource: resource, RequestID: requestID,
 		CreatedAt: time.Now().UTC(),
 	})

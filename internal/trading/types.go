@@ -170,6 +170,15 @@ func feeFloor(amount ledger.Amount, bps int64) ledger.Amount {
 	return amt
 }
 
+// DefaultFeeSchedule is the fee schedule every market starts on,
+// including markets created at runtime (V21): v1, 10 bps maker / 20 bps
+// taker, matching the modelled registry markets.
+const (
+	DefaultFeeSchedule = "v1"
+	DefaultMakerFeeBps = int64(10)
+	DefaultTakerFeeBps = int64(20)
+)
+
 // registry is the modeled market set: DISABLED by default, no BTC.
 var registry = []Market{
 	{

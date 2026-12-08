@@ -26,6 +26,8 @@ func (s *Server) registerPublicRoutes() {
 	s.mux.HandleFunc("GET /api/v1/public/announcements/{id}", s.handlePublicAnnouncementDetail)
 	s.mux.HandleFunc("GET /api/v1/public/events", s.publicRecords(coverage.KindEvent, "events"))
 	s.mux.HandleFunc("GET /api/v1/public/events/{id}", s.publicRecordDetail(coverage.KindEvent, "event"))
+	s.mux.HandleFunc("POST /api/v1/public/events/{id}/join",
+		s.authed(identity.RealmCustomer, s.requirePerm(rbac.PermCustomerProfileOwn, s.handleJoinEvent)))
 	s.mux.HandleFunc("GET /api/v1/public/careers", s.publicRecords(coverage.KindJob, "jobs"))
 	s.mux.HandleFunc("GET /api/v1/public/community", s.publicRecords(coverage.KindChannel, "channels"))
 	s.mux.HandleFunc("GET /api/v1/public/downloads", s.publicRecords(coverage.KindDownload, "downloads"))
@@ -165,6 +167,38 @@ func (s *Server) publicRecordDetail(kind, key string) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{key: rec})
 	}
+}
+
+// handleJoinEvent records the caller's participation in a published
+// event. Only published events are join-eligible; the join records
+// participation only and grants no rewards. Idempotent per
+// user+event: a repeat join replays the same record.
+func (s *Server) handleJoinEvent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	eventID := r.PathValue("id")
+	event, err := s.coverage.Get(ctx, coverage.KindEvent, eventID)
+	if err != nil || event.Status != "published" {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "event not found or not joinable")
+		return
+	}
+	uid := authFrom(r).Account.UID
+	joinID := "evj_" + coverage.SHA256Hex([]byte(uid + "|" + eventID))[:24]
+	if existing, err := s.coverage.Get(ctx, coverage.KindEventJoin, joinID); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"join": existing, "replayed": true,
+			"note": "participation only; no rewards granted"})
+		return
+	}
+	join, err := s.coverage.Create(ctx, coverage.Record{
+		ID: joinID, Kind: coverage.KindEventJoin, OwnerUID: uid, Status: "joined",
+		Title: event.Title, CreatedBy: uid,
+		Data: map[string]string{"event_id": eventID},
+	})
+	if err != nil {
+		s.coverageError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"join": join, "replayed": false,
+		"note": "participation only; no rewards granted"})
 }
 
 func (s *Server) staffRecords(kind, key string) http.HandlerFunc {

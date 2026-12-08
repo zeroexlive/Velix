@@ -95,14 +95,14 @@ func accountColsFor(realm identity.Realm) string {
 		nickname = `COALESCE(nickname,'')`
 		avatarID = `COALESCE(avatar_id,'avatar-01')`
 	}
-	return `id::text, uid, ` + publicUID + `, ` + nickname + `, ` + avatarID + `, email, COALESCE(password_hash,''), locale, status,
+	return `id::text, uid, ` + publicUID + `, ` + nickname + `, ` + avatarID + `, email, COALESCE(password_hash,''), locale, COALESCE(timezone,''), status,
 	totp_secret_enc, totp_pending_enc, totp_enabled, email_verified_at, created_at, updated_at`
 }
 
 func scanAccount(row pgx.Row, realm identity.Realm) (Account, error) {
 	var a Account
 	a.Realm = realm
-	err := row.Scan(&a.ID, &a.UID, &a.PublicUID, &a.Nickname, &a.AvatarID, &a.Email, &a.PasswordHash, &a.Locale, &a.Status,
+	err := row.Scan(&a.ID, &a.UID, &a.PublicUID, &a.Nickname, &a.AvatarID, &a.Email, &a.PasswordHash, &a.Locale, &a.Timezone, &a.Status,
 		&a.TOTPSecretEnc, &a.TOTPPendingEnc, &a.TOTPEnabled, &a.EmailVerifiedAt, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrNotFound
@@ -215,6 +215,9 @@ func (s *PostgresStore) execAccount(ctx context.Context, realm identity.Realm, s
 
 func (s *PostgresStore) UpdateLocale(ctx context.Context, realm identity.Realm, uid, locale string) error {
 	return s.execAccount(ctx, realm, "locale=$2", uid, locale)
+}
+func (s *PostgresStore) UpdateTimezone(ctx context.Context, realm identity.Realm, uid, timezone string) error {
+	return s.execAccount(ctx, realm, "timezone=$2", uid, timezone)
 }
 func (s *PostgresStore) UpdateProfile(ctx context.Context, uid, nickname, avatarID string) error {
 	return s.execAccount(ctx, identity.RealmCustomer, "nickname=$2, avatar_id=$3", uid, nickname, avatarID)

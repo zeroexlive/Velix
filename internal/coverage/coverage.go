@@ -43,9 +43,13 @@ const (
 	KindFeedback     = "product_feedback"
 	KindListing      = "listing_application"
 	KindEvent        = "event"
-	KindJob          = "job"
-	KindChannel      = "verified_channel"
-	KindDownload     = "download_release"
+	// KindEventJoin records one customer's participation in a published
+	// event (campaign). It records participation only; no rewards are
+	// granted by joining. One record per user+event (deterministic id).
+	KindEventJoin = "event_join"
+	KindJob       = "job"
+	KindChannel   = "verified_channel"
+	KindDownload  = "download_release"
 )
 
 var validStatuses = map[string]map[string]bool{
@@ -62,6 +66,7 @@ var validStatuses = map[string]map[string]bool{
 	KindFeedback:     {"received": true, "triaged": true, "closed": true},
 	KindListing:      {"received": true, "under_review": true, "closed": true},
 	KindEvent:        {"proposed": true, "published": true, "rejected": true, "archived": true},
+	KindEventJoin:    {"joined": true},
 	KindJob:          {"proposed": true, "published": true, "rejected": true, "archived": true},
 	KindChannel:      {"proposed": true, "published": true, "rejected": true, "archived": true},
 	KindDownload:     {"proposed": true, "published": true, "rejected": true, "archived": true},
@@ -171,6 +176,10 @@ func validate(r Record) error {
 	case KindEvent, KindJob:
 		if strings.TrimSpace(r.Title) == "" {
 			return fmt.Errorf("%w: title required", ErrValidation)
+		}
+	case KindEventJoin:
+		if strings.TrimSpace(r.Data["event_id"]) == "" || r.OwnerUID == "" {
+			return fmt.Errorf("%w: event_id/owner required", ErrValidation)
 		}
 	case KindChannel:
 		if !oneOf(r.Data["channel_type"], "domain", "email", "social") ||
@@ -310,6 +319,8 @@ func prefixFor(kind string) string {
 		return "lst_"
 	case KindEvent:
 		return "evt_"
+	case KindEventJoin:
+		return "evj_"
 	case KindJob:
 		return "job_"
 	case KindChannel:

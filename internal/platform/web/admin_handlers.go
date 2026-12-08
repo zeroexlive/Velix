@@ -44,6 +44,8 @@ func (s *Server) registerAdminRoutes() {
 		staff(rbac.PermUserRestrictApprove, s.requireStepUp(s.handleAdminRevokeUserSessions)))
 	s.mux.HandleFunc("GET /staff/v1/admin/markets",
 		anyOf([]rbac.Permission{rbac.PermAdminUserRead, rbac.PermMarketList}, s.handleAdminMarkets))
+	s.mux.HandleFunc("POST /staff/v1/admin/markets",
+		staff(rbac.PermMarketCreate, s.requireStepUp(s.handleAdminCreateMarket)))
 	s.mux.HandleFunc("POST /staff/v1/admin/markets/{symbol}/halt",
 		staff(rbac.PermMarketPauseEmergency, s.requireStepUp(s.handleAdminMarketHalt(true))))
 	s.mux.HandleFunc("POST /staff/v1/admin/markets/{symbol}/resume",
@@ -60,6 +62,12 @@ func (s *Server) registerAdminRoutes() {
 		staff(rbac.PermFinanceRead, s.handleAdminDeposits))
 	s.mux.HandleFunc("GET /staff/v1/admin/deposits/{id}",
 		staff(rbac.PermFinanceRead, s.handleAdminDeposit))
+	s.mux.HandleFunc("GET /staff/v1/admin/copy/subscriptions/{id}",
+		staff(rbac.PermStrategyManage, s.handleAdminCopySubscription))
+	s.mux.HandleFunc("GET /staff/v1/admin/dca/plans/{id}",
+		staff(rbac.PermStrategyManage, s.handleAdminDCAPlan))
+	s.mux.HandleFunc("GET /staff/v1/admin/strategy-runs/{id}",
+		staff(rbac.PermStrategyManage, s.handleAdminStrategyRun))
 	s.mux.HandleFunc("GET /staff/v1/admin/staff",
 		anyOf([]rbac.Permission{rbac.PermStaffProvision, rbac.PermAdminUserRead}, s.handleAdminStaffList))
 	s.mux.HandleFunc("GET /staff/v1/admin/roles",
@@ -367,6 +375,161 @@ func (s *Server) handleAdminMarkets(w http.ResponseWriter, r *http.Request) {
 		"markets": s.trading.Markets(),
 		"note":    "enabling is operator sandbox config; halt/resume only here",
 	})
+}
+
+// allUpperAsset is an uppercase asset code (2-10 A-Z letters).
+func allUpperAsset(s string) bool {
+	if len(s) < 2 || len(s) > 10 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'A' || s[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// handleAdminCreateMarket creates a market in DISABLED status (V21).
+// The symbol must be base+quote (e.g. BNBUSDT) over known canonical
+// assets; tick/lot/min-notional are required positive atomic integers
+// and must form an exact lot-tick notional (trading.Market.validate).
+// Fees default to the existing market defaults (v1, 10/20 bps). The
+// market is persisted via the trading store and restored by
+// LoadMarkets, but it is never added to the sandbox-enabled set:
+// enabling stays operator sandbox config, never an admin click.
+func (s *Server) handleAdminCreateMarket(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Symbol      string  `json:"symbol"`
+		BaseAsset   string  `json:"base_asset"`
+		QuoteAsset  string  `json:"quote_asset"`
+		TickAtomic  string  `json:"tick_atomic"`
+		LotAtomic   string  `json:"lot_atomic"`
+		MinNotional string  `json:"min_notional_atomic"`
+		FeeSchedule *string `json:"fee_schedule"`
+		MakerFeeBps *int64  `json:"maker_fee_bps"`
+		TakerFeeBps *int64  `json:"taker_fee_bps"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.Symbol = strings.ToUpper(strings.TrimSpace(req.Symbol))
+	req.BaseAsset = strings.ToUpper(strings.TrimSpace(req.BaseAsset))
+	req.QuoteAsset = strings.ToUpper(strings.TrimSpace(req.QuoteAsset))
+	if !allUpperAsset(req.BaseAsset) || !allUpperAsset(req.QuoteAsset) ||
+		req.Symbol != req.BaseAsset+req.QuoteAsset {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+			"symbol must be base+quote of uppercase asset codes, e.g. BNBUSDT")
+		return
+	}
+	if _, ok := assets.Lookup(req.BaseAsset); !ok {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+			"unknown base asset "+req.BaseAsset)
+		return
+	}
+	if _, ok := assets.Lookup(req.QuoteAsset); !ok {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+			"unknown quote asset "+req.QuoteAsset)
+		return
+	}
+	if req.TickAtomic == "" || req.LotAtomic == "" || req.MinNotional == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
+			"tick_atomic, lot_atomic and min_notional_atomic are required")
+		return
+	}
+	if _, err := s.trading.Market(req.Symbol); err == nil {
+		writeError(w, idFrom(r), http.StatusConflict, "conflict",
+			"market "+req.Symbol+" already exists")
+		return
+	}
+	feeSchedule := trading.DefaultFeeSchedule
+	if req.FeeSchedule != nil && *req.FeeSchedule != "" {
+		feeSchedule = *req.FeeSchedule
+	}
+	makerBps, takerBps := trading.DefaultMakerFeeBps, trading.DefaultTakerFeeBps
+	if req.MakerFeeBps != nil {
+		makerBps = *req.MakerFeeBps
+	}
+	if req.TakerFeeBps != nil {
+		takerBps = *req.TakerFeeBps
+	}
+	m, err := s.trading.CreateMarket(r.Context(), trading.Market{
+		Symbol: req.Symbol, BaseAsset: req.BaseAsset, QuoteAsset: req.QuoteAsset,
+		TickAtomic: req.TickAtomic, LotAtomic: req.LotAtomic,
+		MinNotional: req.MinNotional, FeeSchedule: feeSchedule,
+		MakerFeeBps: makerBps, TakerFeeBps: takerBps,
+	})
+	if err != nil {
+		s.tradingError(w, r, err)
+		return
+	}
+	s.auditStaff(r, "admin.market.create", m.Symbol)
+	writeJSON(w, http.StatusCreated, map[string]any{"market": m})
+}
+
+// handleAdminCopySubscription returns one copy subscription by id
+// (V21, read-only; the list handler stays the collection read).
+func (s *Server) handleAdminCopySubscription(w http.ResponseWriter, r *http.Request) {
+	subs, err := s.strategy.Subscriptions(r.Context(), "")
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	for _, sub := range subs {
+		if sub.ID == r.PathValue("id") {
+			writeJSON(w, http.StatusOK, map[string]any{"subscription": sub})
+			return
+		}
+	}
+	writeError(w, idFrom(r), http.StatusNotFound, "not_found", "subscription not found")
+}
+
+// handleAdminDCAPlan returns one DCA plan by id (V21, read-only).
+func (s *Server) handleAdminDCAPlan(w http.ResponseWriter, r *http.Request) {
+	plans, err := s.strategy.DCAPlans(r.Context(), "")
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	for _, p := range plans {
+		if p.ID == r.PathValue("id") {
+			writeJSON(w, http.StatusOK, map[string]any{"plan": p})
+			return
+		}
+	}
+	writeError(w, idFrom(r), http.StatusNotFound, "not_found", "dca plan not found")
+}
+
+// handleAdminStrategyRun returns one strategy run by id (V21,
+// read-only). "Strategy runs" are the two run record kinds the admin
+// surfaces already count: DCA runs (handleAdminDCARuns) and copy
+// executions (AdminOverview copy_executions). The kind is reported so
+// callers can tell them apart; no run type is invented.
+func (s *Server) handleAdminStrategyRun(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	runs, err := s.strategy.DCARuns(r.Context(), "")
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	for _, run := range runs {
+		if run.ID == id {
+			writeJSON(w, http.StatusOK, map[string]any{"run": run, "kind": "dca_run"})
+			return
+		}
+	}
+	execs, err := s.strategy.Executions(r.Context(), "")
+	if err != nil {
+		s.strategyError(w, r, err)
+		return
+	}
+	for _, e := range execs {
+		if e.ID == id {
+			writeJSON(w, http.StatusOK, map[string]any{"run": e, "kind": "copy_execution"})
+			return
+		}
+	}
+	writeError(w, idFrom(r), http.StatusNotFound, "not_found", "strategy run not found")
 }
 
 func (s *Server) handleAdminMarketHalt(halt bool) http.HandlerFunc {

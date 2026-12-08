@@ -23,6 +23,7 @@ type Store interface {
 	CreateAddressBookEntry(ctx context.Context, e AddressBookEntry) error
 	ListAddressBook(ctx context.Context, uid string) ([]AddressBookEntry, error)
 	DeleteAddressBookEntry(ctx context.Context, uid, id string) error
+	UpdateAddressBookLabel(ctx context.Context, uid, id, label string) error
 	AddressBookLookup(ctx context.Context, uid, network, assetID, address, memo string) (AddressBookEntry, error)
 
 	SetFreeze(ctx context.Context, f Freeze) error

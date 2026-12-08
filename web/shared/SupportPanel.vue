@@ -38,6 +38,11 @@ const messages = ref<Message[]>([])
 const replyBody = ref('')
 const noteBody = ref('')
 const lookupQuery = ref('')
+const lookupType = ref('')
+const lookupReference = ref('')
+const lookupNetwork = ref('')
+const linkTicketId = ref('')
+const createdCaseId = ref('')
 const lookupResult = ref('')
 const lookupRows = ref<{ k: string; v: string }[]>([])
 const depositId = ref('')
@@ -78,10 +83,25 @@ async function investigate() {
 async function createCase() {
   error.value = ''
   try {
-    await api('/staff/v1/cs/tickets', { method: 'POST', body: JSON.stringify(newCase.value) })
+    const res = await api<{ ticket: { id: string } }>('/staff/v1/cs/tickets', { method: 'POST', body: JSON.stringify(newCase.value) })
     notice.value = props.t.confirm ?? ''
+    createdCaseId.value = res.ticket.id
     newCase.value = { owner_uid: '', subject: '', category: '', priority: 'normal', body: '' }
     tab.value = 'queue'
+    await load()
+  } catch (e) { fail(e) }
+}
+
+async function linkCreatedCase() {
+  if (!createdCaseId.value || !linkTicketId.value) return
+  error.value = ''
+  try {
+    await api(`/staff/v1/cs/tickets/${encodeURIComponent(createdCaseId.value)}/link`, {
+      method: 'POST',
+      body: JSON.stringify({ ticket_id: linkTicketId.value }),
+    })
+    notice.value = props.t.ticketLinked ?? ''
+    linkTicketId.value = ''
     await load()
   } catch (e) { fail(e) }
 }
@@ -232,8 +252,13 @@ async function lookup() {
   error.value = ''
   lookupResult.value = ''
   try {
+    const params = new URLSearchParams()
+    if (lookupQuery.value) params.set('q', lookupQuery.value)
+    if (lookupReference.value) params.set('reference', lookupReference.value)
+    if (lookupType.value) params.set('type', lookupType.value)
+    if (lookupNetwork.value) params.set('network', lookupNetwork.value)
     const res = await api<Record<string, unknown>>(
-      `/staff/v1/cs/lookup?q=${encodeURIComponent(lookupQuery.value)}`,
+      `/staff/v1/cs/lookup?${params}`,
     )
     lookupResult.value = JSON.stringify(res, null, 2)
     lookupRows.value = Object.entries(res).map(([k, v]) => ({
@@ -328,6 +353,12 @@ onMounted(load)
           </label>
           <button type="submit" class="vx-btn vx-btn-accent w-fit">{{ props.t.createSupportCase }}</button>
         </form>
+        <div v-if="createdCaseId" class="vx-formcard">
+          <h3>{{ props.t.linkTicket }}</h3>
+          <p class="text-subdued">{{ createdCaseId }}</p>
+          <label class="grid gap-1">{{ props.t.linkTicket }}<input v-model="linkTicketId" class="rounded-[11px] border border-line px-3 py-2" placeholder="tkt_…" /></label>
+          <button type="button" class="vx-btn mt-2" @click="linkCreatedCase">{{ props.t.linkTicket }}</button>
+        </div>
         <div class="vx-formcard">
           <h3>{{ props.t.beforeYouSubmit }}</h3>
           <p class="text-subdued">{{ props.t.csNotice }}</p>
@@ -447,6 +478,27 @@ onMounted(load)
         <h3>{{ props.t.lookup }}</h3>
         <div class="vx-filters">
           <label>{{ props.t.lookup }}<input v-model="lookupQuery" :placeholder="props.t.lookup" /></label>
+          <label>{{ props.t.lookupReference }}<input v-model="lookupReference" :placeholder="props.t.lookupReference" /></label>
+          <label>{{ props.t.lookupType }}
+            <select v-model="lookupType">
+              <option value="">{{ props.t.lookupType }}</option>
+              <option value="customer">customer</option>
+              <option value="ticket">ticket</option>
+              <option value="deposit">deposit</option>
+              <option value="withdrawal">withdrawal</option>
+              <option value="order">order</option>
+            </select>
+          </label>
+          <label>{{ props.t.lookupNetwork }}
+            <select v-model="lookupNetwork">
+              <option value="">{{ props.t.lookupNetwork }}</option>
+              <option value="ethereum">ethereum</option>
+              <option value="bsc">bsc</option>
+              <option value="tron">tron</option>
+              <option value="solana">solana</option>
+              <option value="ton">ton</option>
+            </select>
+          </label>
           <button class="vx-btn vx-btn-accent" @click="lookup">{{ props.t.search }}</button>
         </div>
         <table v-if="lookupRows.length">

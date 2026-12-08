@@ -71,6 +71,7 @@ func (s *Server) registerCoverageRoutes() {
 	s.mux.HandleFunc("POST /staff/v1/cs/knowledge", staff(rbac.PermSupportKnowledgeManage, s.handleCreateKB))
 	s.mux.HandleFunc("POST /staff/v1/cs/knowledge/{id}/status", staff(rbac.PermSupportKnowledgeManage, s.handleKBStatus))
 	s.mux.HandleFunc("GET /staff/v1/cs/sla", staff(rbac.PermSupportCaseRead, s.handleCSSLA))
+	s.mux.HandleFunc("GET /staff/v1/cs/sla/breaches", staff(rbac.PermSupportCaseRead, s.handleCSSLABreaches))
 	s.mux.HandleFunc("POST /staff/v1/cs/sla/policies", staff(rbac.PermSupportSLAManage, s.requireStepUp(s.handleCreateSLAPolicy)))
 	s.mux.HandleFunc("GET /staff/v1/cs/profile", staff(rbac.PermSupportCaseRead, s.handleCSProfile))
 	s.mux.HandleFunc("PATCH /staff/v1/cs/profile", staff(rbac.PermSupportCaseRead, s.handleCSProfileUpdate))
@@ -101,6 +102,8 @@ func (s *Server) registerCoverageRoutes() {
 		staff(rbac.PermBlacklistApprove, s.requireStepUp(s.handleRevokeBlacklist)))
 	s.mux.HandleFunc("GET /staff/v1/admin/verification-queue",
 		staff(rbac.PermVerificationRead, s.handleVerificationQueue))
+	s.mux.HandleFunc("GET /staff/v1/admin/verification-cases/{id}",
+		staff(rbac.PermVerificationRead, s.handleVerificationCase))
 	s.mux.HandleFunc("POST /staff/v1/admin/verification-queue/{id}/status",
 		staff(rbac.PermVerificationReview, s.requireStepUp(s.handleVerificationStatus)))
 	s.mux.HandleFunc("GET /staff/v1/admin/finance/journals",
@@ -158,6 +161,8 @@ type coverageBody struct {
 	Reference   string            `json:"reference"`
 	Note        string            `json:"note"`
 	Priority    string            `json:"priority"`
+	Network     string            `json:"network"`
+	Category    string            `json:"category"`
 	FirstResp   int               `json:"first_response_minutes"`
 	Resolution  int               `json:"resolution_minutes"`
 	Key         string            `json:"key"`
@@ -512,12 +517,18 @@ func (s *Server) handleClosureStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCloseAccount(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Confirm string `json:"confirm"`
+		Reason  string `json:"reason"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Confirm != "CLOSE" {
 		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "confirm must be CLOSE")
+		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if len(reason) > 1000 {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "reason must be at most 1000 chars")
 		return
 	}
 	ac := authFrom(r)
@@ -530,9 +541,13 @@ func (s *Server) handleCloseAccount(w http.ResponseWriter, r *http.Request) {
 	if len(blockers) > 0 {
 		status = "blocked"
 	}
+	data := map[string]string{"blockers": strings.Join(blockers, ",")}
+	if reason != "" {
+		data["reason"] = reason
+	}
 	rec, err := s.coverage.Create(r.Context(), coverage.Record{
 		Kind: coverage.KindClosure, OwnerUID: ac.Account.UID, Status: status,
-		CreatedBy: ac.Account.UID, Data: map[string]string{"blockers": strings.Join(blockers, ",")},
+		CreatedBy: ac.Account.UID, Data: data,
 	})
 	if err != nil {
 		s.coverageError(w, r, err)
@@ -698,10 +713,18 @@ func (s *Server) handleCreateKB(w http.ResponseWriter, r *http.Request) {
 		status = "draft"
 	}
 	slug := strings.ToLower(strings.TrimSpace(body.Slug))
+	category := strings.ToLower(strings.TrimSpace(body.Category))
+	if category == "" {
+		category = "general"
+	}
+	if !support.ValidAnnouncementCategory(category) {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown category")
+		return
+	}
 	rec, err := s.coverage.Create(r.Context(), coverage.Record{
 		Kind: coverage.KindKB, Status: status, Title: body.Title, Body: body.Body,
 		Locale: body.Locale, CreatedBy: authFrom(r).Account.UID,
-		Data: map[string]string{"slug": slug},
+		Data: map[string]string{"slug": slug, "category": category},
 	})
 	if err != nil {
 		s.coverageError(w, r, err)
@@ -788,27 +811,18 @@ func (s *Server) handleCSSLA(w http.ResponseWriter, r *http.Request) {
 		medianByPriority[prio]["median_resolution_seconds"] = median(resByPrio[prio])
 		medianByPriority[prio]["resolution_count"] = len(resByPrio[prio])
 	}
+	for _, d := range slaBreachDetails(tickets, policies, now) {
+		breaches = append(breaches, breach{d.Ticket.ID, d.Ticket.Priority, d.Kind, d.AgeMin, d.Target})
+	}
 	for _, t := range tickets {
 		if t.Status == support.StatusResolved || t.Status == support.StatusClosed {
 			continue
 		}
-		pol, ok := policies[t.Priority]
-		if !ok {
+		if _, ok := policies[t.Priority]; !ok {
 			noPolicy++
 			continue
 		}
 		evaluated++
-		age := int(now.Sub(t.CreatedAt).Minutes())
-		if t.FirstReplyAt == nil {
-			target, _ := strconv.Atoi(pol.Data["first_response_minutes"])
-			if age > target {
-				breaches = append(breaches, breach{t.ID, t.Priority, "first_response", age, target})
-			}
-		}
-		target, _ := strconv.Atoi(pol.Data["resolution_minutes"])
-		if age > target {
-			breaches = append(breaches, breach{t.ID, t.Priority, "resolution", age, target})
-		}
 	}
 	policyList := []coverage.Record{}
 	for _, p := range policies {
@@ -823,6 +837,67 @@ func (s *Server) handleCSSLA(w http.ResponseWriter, r *http.Request) {
 		"resolution_count":              len(resolutionSecs),
 		"medians_by_priority":           medianByPriority,
 		"note":                          "breaches computed from real tickets and operator-set targets; no policy = not evaluated, never assumed"})
+}
+
+// slaBreachDetail is one breached SLA target on an open ticket, computed
+// from real tickets and operator-set policies; tickets without a policy
+// are never evaluated, never assumed.
+type slaBreachDetail struct {
+	Ticket                 support.Ticket
+	Kind                   string // first_response | resolution
+	AgeMin                 int
+	Target                 int
+	FirstResponseTargetMin int
+	ResolutionTargetMin    int
+}
+
+func slaBreachDetails(tickets []support.Ticket, policies map[string]coverage.Record, now time.Time) []slaBreachDetail {
+	out := []slaBreachDetail{}
+	for _, t := range tickets {
+		if t.Status == support.StatusResolved || t.Status == support.StatusClosed {
+			continue
+		}
+		pol, ok := policies[t.Priority]
+		if !ok {
+			continue
+		}
+		age := int(now.Sub(t.CreatedAt).Minutes())
+		frTarget, _ := strconv.Atoi(pol.Data["first_response_minutes"])
+		resTarget, _ := strconv.Atoi(pol.Data["resolution_minutes"])
+		if t.FirstReplyAt == nil && age > frTarget {
+			out = append(out, slaBreachDetail{t, "first_response", age, frTarget, frTarget, resTarget})
+		}
+		if age > resTarget {
+			out = append(out, slaBreachDetail{t, "resolution", age, resTarget, frTarget, resTarget})
+		}
+	}
+	return out
+}
+
+// handleCSSLABreaches is the SLA drilldown: breaching tickets with their
+// full ticket record plus SLA fields, or an honest empty list.
+func (s *Server) handleCSSLABreaches(w http.ResponseWriter, r *http.Request) {
+	policies, err := s.coverage.SLAPolicies(r.Context())
+	if err != nil {
+		s.coverageError(w, r, err)
+		return
+	}
+	tickets, err := s.support.Queue(r.Context(), "", "", "", 500)
+	if err != nil {
+		s.supportError(w, r, err)
+		return
+	}
+	details := slaBreachDetails(tickets, policies, time.Now().UTC())
+	out := []map[string]any{}
+	for _, d := range details {
+		out = append(out, map[string]any{
+			"ticket": d.Ticket, "breached_kind": d.Kind,
+			"age_minutes": d.AgeMin, "target_minutes": d.Target,
+			"first_response_target_minutes": d.FirstResponseTargetMin,
+			"resolution_target_minutes":     d.ResolutionTargetMin,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"breaches": out})
 }
 
 func (s *Server) handleCreateSLAPolicy(w http.ResponseWriter, r *http.Request) {
@@ -935,9 +1010,25 @@ func (s *Server) handleProposeBlacklist(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	network := strings.ToLower(strings.TrimSpace(body.Network))
+	data := map[string]string{"subject_type": body.SubjectType, "subject": body.Subject, "reason": body.Reason}
+	if network != "" {
+		known := false
+		for _, v := range assets.Variants() {
+			if v.Network == network {
+				known = true
+				break
+			}
+		}
+		if !known {
+			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown network")
+			return
+		}
+		data["network"] = network
+	}
 	rec, err := s.coverage.Create(r.Context(), coverage.Record{
 		Kind: coverage.KindBlacklist, Status: "proposed", CreatedBy: authFrom(r).Account.UID,
-		Data: map[string]string{"subject_type": body.SubjectType, "subject": body.Subject, "reason": body.Reason},
+		Data: data,
 	})
 	if err != nil {
 		s.coverageError(w, r, err)
@@ -996,6 +1087,21 @@ func (s *Server) handleVerificationQueue(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"cases": cases, "customers_by_status": byStatus,
 		"kyc_decision": "undecided", "provider": "unavailable",
 		"note": "records-only queue; reviewing a case never verifies identity"})
+}
+
+// handleVerificationCase returns one verification case by id (V21,
+// admin verification-queue open-case). Same permission as the queue
+// read; records-only, KYC undecided — reading a case never verifies
+// identity.
+func (s *Server) handleVerificationCase(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.coverage.Get(r.Context(), coverage.KindVerification, r.PathValue("id"))
+	if err != nil {
+		s.coverageError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"case": rec, "kyc_decision": "undecided",
+		"provider": "unavailable",
+		"note":     "records-only; reviewing a case never verifies identity"})
 }
 
 func (s *Server) handleVerificationStatus(w http.ResponseWriter, r *http.Request) {

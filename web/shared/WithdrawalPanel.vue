@@ -134,6 +134,25 @@ async function stepUp() {
   stepUpPassword.value = ''
 }
 
+const editingLabelId = ref('')
+const editingLabel = ref('')
+
+async function saveLabel(id: string) {
+  notice.value = ''
+  try {
+    await stepUp()
+    await api(`/api/v1/wallet/address-book/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ label: editingLabel.value }),
+    })
+    editingLabelId.value = ''
+    editingLabel.value = ''
+    await load()
+  } catch (e) {
+    notice.value = e instanceof ApiFailure ? e.message : 'failed'
+  }
+}
+
 async function removeAddress(id: string) {
   notice.value = ''
   try {
@@ -279,11 +298,16 @@ onMounted(load)
           <tr v-for="e in addressBook" :key="e.id">
             <td>{{ e.network }}:{{ e.asset_id }}</td>
             <td class="break-all">{{ e.address }}</td>
-            <td>{{ e.label ?? '—' }}</td>
+            <td>
+              <span v-if="editingLabelId !== e.id">{{ e.label ?? '—' }}</span>
+              <span v-else class="flex gap-2"><input v-model="editingLabel" class="rounded border px-2 py-1" />
+              <button type="button" class="vx-btn" @click="saveLabel(e.id)">{{ props.t.saveLabel }}</button></span>
+            </td>
             <td>{{ e.memo ?? '—' }}</td>
             <td>{{ e.usable_at.slice(0, 10) }}</td>
             <td><span class="vx-status" :class="entryCooling(e) ? 'warn' : 'ok'">{{ entryCooling(e) ? 'cooling' : 'usable' }}</span></td>
-            <td><button type="button" class="vx-btn" @click="removeAddress(e.id)">{{ props.t.removeAddress }}</button></td>
+            <td><button v-if="editingLabelId !== e.id" type="button" class="vx-btn" @click="editingLabelId = e.id; editingLabel = e.label ?? ''">{{ props.t.editLabel }}</button>
+            <button type="button" class="vx-btn" @click="removeAddress(e.id)">{{ props.t.removeAddress }}</button></td>
           </tr>
           <tr v-if="addressBook.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noResults }}</td></tr>
         </tbody>
