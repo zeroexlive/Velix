@@ -1,14 +1,17 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.11.0-sandbox
+  version: 1.12.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
     config; local book/trades/candles only; Ourbit reference price/klines
     only when enabled; Phase 5 withdrawals/treasury/reconciliation
     disabled by default, sandbox/contract-double only; no live
-    Custodium/testnet funds; Phase 6 trader private API, WebSocket,
+    Custodium/testnet funds; V16 gas station per native network
+    (policy thresholds/top-ups, balances unknown, top-ups unavailable
+    without deployed custody) + trader verification case submission
+    (records only); Phase 6 trader private API, WebSocket,
     notifications/reports/security, scoped API keys (read/trade, never
     withdraw; Phase 7 admin/CS surfaces, support tickets with internal
     notes never customer-visible, announcements; CS denied financial
@@ -468,6 +471,8 @@ paths:
     post: { summary: Release quarantine by discarding altered duplicate with reason, never processed (admin.webhooks.manage + step-up; CS denied), responses: { '200': { description: Released record }, '404': { description: Not found }, '409': { description: Already released } } }
   /staff/v1/admin/custody-health:
     get: { summary: Custodium health, unknown never green (admin.custody.read), responses: { '200': { description: Health } } }
+  /staff/v1/admin/gas:
+    get: { summary: Gas station per native network with policy thresholds/top-ups, balances unknown and top-ups unavailable without deployed custody (admin.custody.read), responses: { '200': { description: Gas } } }
   /staff/v1/admin/policies:
     get: { summary: Risk policies and effective values (policy.propose), responses: { '200': { description: Policies } } }
     post: { summary: Propose enforceable policy, maker-checker, step-up (policy.propose), responses: { '201': { description: Policy } } }

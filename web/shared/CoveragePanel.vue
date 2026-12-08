@@ -9,8 +9,10 @@ import identityArt from './assets/identity.svg'
 // Coverage tranche 1 panel: dedicated detail views, help/KB, incidents,
 // blacklist, verification records, transfers, closure, attachments,
 // SLA/profile and admin journals/reports/monitoring/webhooks/custody/
-// policies. Honest empty/disabled states; KYC undecided and malware
-// scan unavailable are shown, never hidden.
+// gas/policies. Gas has its own endpoint (native-network rows with
+// policy thresholds/top-ups; balances unknown, top-ups unavailable
+// without deployed custody). Honest empty/disabled states; KYC
+// undecided and malware scan unavailable are shown, never hidden.
 const props = defineProps<{ t: Record<string, string>; workspace: 'trader' | 'admin' | 'support' }>()
 
 const tabsByWorkspace: Record<string, { id: string; key: string }[]> = {
@@ -62,6 +64,12 @@ const amount = ref('')
 const asset = ref('USDT')
 const ticketId = ref('')
 const closureConfirm = ref('')
+const gasNetwork = ref('ethereum')
+const gasKind = ref('threshold')
+const gasAmount = ref('')
+const gasReason = ref('')
+const docType = ref('')
+const docRef = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const webhookQuery = ref('')
 const webhookStatus = ref('')
@@ -100,7 +108,7 @@ const endpoints: Record<string, string> = {
   'admin:monitoring': '/staff/v1/admin/monitoring',
   'admin:webhooks': '/staff/v1/admin/webhooks',
   'admin:custody': '/staff/v1/admin/custody-health',
-  'admin:gas': '/staff/v1/admin/custody-health',
+  'admin:gas': '/staff/v1/admin/gas',
   'admin:fees': '/api/v1/public/fees',
   'admin:policies': '/staff/v1/admin/policies',
   'support:knowledge': '/staff/v1/cs/knowledge',
@@ -264,6 +272,28 @@ const closeAccount = () =>
     })
   })
 
+// Gas policy proposal: maker-checker via the policies endpoint; the key
+// is validated server-side (native network + non-negative atomic int).
+const proposeGasPolicy = () =>
+  act(async () => {
+    const prefix = gasKind.value === 'topup' ? 'gas_topup_atomic_' : 'gas_threshold_atomic_'
+    await api('/staff/v1/admin/policies', {
+      method: 'POST',
+      body: JSON.stringify({ key: `${prefix}${gasNetwork.value}`, value: gasAmount.value, reason: gasReason.value }),
+    })
+    gasAmount.value = gasReason.value = ''
+  })
+
+// Verification case submission (records only; KYC undecided by design).
+const submitVerificationCase = () =>
+  act(async () => {
+    await api('/api/v1/account/verification/cases', {
+      method: 'POST',
+      body: JSON.stringify({ document_type: docType.value, reference: docRef.value }),
+    })
+    docType.value = docRef.value = ''
+  })
+
 async function uploadAttachment() {
   const file = fileInput.value?.files?.[0]
   if (!file || !ticketId.value) return
@@ -414,7 +444,7 @@ onMounted(load)
           </tbody>
         </table>
       </template>
-      <table v-else-if="tab === 'custody' || tab === 'gas'">
+      <table v-else-if="tab === 'custody'">
         <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
           <tr v-for="(row, i) in rows" :key="i">
@@ -422,6 +452,19 @@ onMounted(load)
             <td><span class="vx-status warn">{{ row.deposit_status ?? row.status ?? '—' }}</span></td>
           </tr>
           <tr v-if="rows.length === 0"><td colspan="3" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+        </tbody>
+      </table>
+      <table v-else-if="tab === 'gas'">
+        <thead><tr><th>{{ props.t.network }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.status }}</th><th>{{ props.t.gasThreshold }}</th><th>{{ props.t.gasTopUpAmount }}</th><th>{{ props.t.gasTopUp }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="i">
+            <td>{{ row.network ?? '—' }}</td><td>{{ row.asset_id ?? '—' }}</td>
+            <td><span class="vx-status warn">{{ row.deposit_status ?? row.status ?? '—' }}</span></td>
+            <td>{{ row.threshold_atomic != null ? formatAssetAtomic(row.threshold_atomic, row.asset_id) : '—' }}</td>
+            <td>{{ row.topup_atomic != null ? formatAssetAtomic(row.topup_atomic, row.asset_id) : '—' }}</td>
+            <td><span class="vx-status warn">{{ props.t.gasTopUpUnavailable }}</span></td>
+          </tr>
+          <tr v-if="rows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
         </tbody>
       </table>
       <table v-else-if="['incidents', 'reports', 'policies', 'verification', 'details'].includes(tab)">
@@ -577,6 +620,11 @@ onMounted(load)
           </div>
           <div class="vx-tablecard">
             <h3>{{ props.t.verification }}</h3>
+            <div class="vx-filters">
+              <label>{{ props.t.documentType }}<input v-model="docType" :placeholder="props.t.documentType" /></label>
+              <label>{{ props.t.reference }}<input v-model="docRef" :placeholder="props.t.reference" /></label>
+              <button type="button" class="vx-pillbtn" @click="submitVerificationCase">{{ props.t.submitInformation }}</button>
+            </div>
             <table>
               <thead><tr><th>ID</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th></tr></thead>
               <tbody>
@@ -677,6 +725,29 @@ onMounted(load)
           <button class="rounded-full border border-line px-3 py-1" @click="uploadAttachment">
             {{ props.t.attachments }}
           </button>
+        </div>
+        <div v-if="tab === 'gas' && props.workspace === 'admin'" class="mt-4 space-y-2">
+          <div class="vx-filters">
+            <label>{{ props.t.network }}
+              <select v-model="gasNetwork">
+                <option value="ethereum">ethereum (ETH)</option>
+                <option value="bsc">bsc (BNB)</option>
+                <option value="tron">tron (TRX)</option>
+                <option value="solana">solana (SOL)</option>
+                <option value="ton">ton (TON)</option>
+              </select>
+            </label>
+            <label>{{ props.t.gasTopUp }}
+              <select v-model="gasKind">
+                <option value="threshold">{{ props.t.gasThreshold }}</option>
+                <option value="topup">{{ props.t.gasTopUpAmount }}</option>
+              </select>
+            </label>
+            <label>{{ props.t.amount }}<input v-model="gasAmount" :placeholder="props.t.amount" inputmode="numeric" /></label>
+            <label>{{ props.t.reason }}<input v-model="gasReason" :placeholder="props.t.reason" /></label>
+            <button type="button" class="vx-pillbtn" @click="proposeGasPolicy">{{ props.t.requestPolicyChange }}</button>
+          </div>
+          <p class="text-sm text-subdued">{{ props.t.gasTopUpUnavailable }}</p>
         </div>
       </div>
       <div>

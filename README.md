@@ -53,8 +53,15 @@ unapproved), and coverage tranche 1 (help/KB, incidents, manual
 blacklist, verification records-only with KYC undecided, sandbox-only
 internal transfers, account closure, quarantined attachments with
 malware scanning unavailable, journals/reports/monitoring/webhooks/
-custody-health/policies, SLA/profile; trader 36/40, admin 32/35,
-CS 16/16 concepts implemented — see `docs/coverage-tranche1.md`). Email
+custody-health/policies, SLA/profile; trader 38/40, admin 34/35,
+CS 16/16 concepts implemented — see `docs/coverage-tranche1.md`;
+V16 closed the gas station (dedicated endpoint + maker-checker
+policy thresholds/top-ups; native balances unknown, top-ups
+unavailable without deployed custody) and added the trader
+verification case-submission form (records only, KYC undecided).
+Everything left open needs external evidence — KYC/AML decision,
+Custodium reserve evidence, legal approval, signed native builds
+— and is recorded with its blocker in `docs/coverage-tranche1.md`). Email
 delivery is honestly unavailable (outbox intent only). Readiness
 reports `trade_ready: false`; live Custodium/testnet funds were not
 used. See `AGENTS.md` for phase evidence/limitations,

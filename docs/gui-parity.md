@@ -77,10 +77,15 @@ locale update. The CS panel contains no admin/financial actions.
   withdrawals per UTC day from stored timestamps), and deposit
   confirmation detail (confirmations/required, custody-reported
   block number, tx hash, from/to, held/reason in the GUI detail).
-  Still no backend source (not faked): gas balances/thresholds — the
-  pinned Custodium contract has no gas-station balance/threshold
-  field or endpoint (see docs/custodium-contract.md), so
-  gas_station_status stays `unknown`.
+  Gas station (V16): dedicated `GET /staff/v1/admin/gas` with
+  per-native-network rows and maker-checker policy thresholds/
+  top-ups (`gas_threshold_atomic_<network>`,
+  `gas_topup_atomic_<network>`); native balances still have no
+  backend source (not faked) — the pinned Custodium contract has
+  no gas-station balance/threshold field or endpoint (see
+  docs/custodium-contract.md), so native balances stay `unknown`
+  and top-ups `unavailable`, and thresholds are never treated as
+  breached while the balance is unknown.
 
 ## Home sequence
 

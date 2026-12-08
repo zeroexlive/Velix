@@ -86,3 +86,41 @@ unavailable. USDT identity remains unverified/enable-refused. Live
 PostgreSQL and GitHub CI were not run on the build cell; PostgreSQL
 stores are compile-reviewed. New UI strings in 9 locales are
 unreviewed. Migration `0011_coverage.sql` seeds no content.
+
+## V16 — route-coverage closure (2026-12-08, branch `v16-route-coverage`)
+
+Audit first, against the running app and the code — not the docs.
+The task brief quoted the tranche-1 snapshot (trader 36/1/3, admin
+32/2/1), but the referral/affiliate work after tranche 1 had already
+closed `referral-dashboard`, `rewards` and `admin-growth`, so the
+true before-state, as served live by `GET /api/v1/public/coverage`
+on main `8283c45`, was trader 38/1/1, admin 33/2/0, CS 16/0/0,
+public 35/5/0. The ROADMAP table still showed the tranche-1
+numbers — stale, fixed here.
+
+### Audit table (before V16 → after V16)
+
+| Surface / route | Before | After | Evidence / blocker |
+| --- | --- | --- | --- |
+| Trader `verification` | partial | partial (unchanged) | Records-only; KYC provider/legal decision undecided (`docs/legal-drafts.md` §5). Pack action "Submit information" had an API (`POST /api/v1/account/verification/cases`) but no UI form — **form added in the trader verification tab** (document type + reference, creates a records-only case). "View requirements" is the undecided notice itself; no document list is invented. |
+| Trader `reserve-inclusion` | pending | pending (unchanged) | Needs Custodium reserve evidence (external gate). Public page returns `evidence_unavailable`; no proof is shown or faked. |
+| Admin `verification-queue` | partial | partial (unchanged) | Records-only; same KYC blocker as trader verification. API + UI exist. |
+| Admin `gas` | partial | **implemented** | Was: tab reused `custody-health`, no threshold/amount/top-up surface (`docs/gui-parity.md`, `docs/design-fidelity.md`). Now: dedicated `GET /staff/v1/admin/gas` (`admin.custody.read`; CS denied) with one row per native network (ethereum/bsc/tron/solana/ton) — deposit/withdrawal status from real network statuses, threshold + top-up amount from approved maker-checker policy (`gas_threshold_atomic_<network>`, `gas_topup_atomic_<network>`, non-negative atomic int < 10^36, unknown network rejected), native balance `unknown`, top-up `unavailable`. Thresholds are operator policy only: nothing executes and no balance is known without deployed Custodium custody, and a threshold is never treated as breached while the balance is unknown. Gas tab rewritten on the new endpoint with a "Request policy change" form (network + threshold/top-up + amount + reason → `POST /staff/v1/admin/policies`, maker-checker + step-up). |
+| Public `terms` / `privacy` / `risk-disclosure` | partial | partial (unchanged) | Draft only; legal approval blocked. Draft summaries already served (`handlePublicLegal`, `status: draft_not_approved`); the fuller outlines in `docs/legal-drafts.md` say they "must not be published", so nothing more is served. |
+| Public `reserves` | partial | partial (unchanged) | No custody reserve evidence (external gate). |
+| Public `download` | partial | partial (unchanged) | No native release published; no signed build exists to list. |
+
+### Counts after V16
+
+| Surface | Implemented | Partial | Pending | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Trader | 38 | 1 | 1 | 40 |
+| Admin | 34 | 1 | 0 | 35 |
+| CS | 16 | 0 | 0 | 16 |
+| Public | 35 | 5 | 0 | 40 |
+
+Everything left open needs an external decision or evidence
+(KYC/AML provider + legal, Custodium reserve evidence, legal
+approval of the drafts, signed native builds). No further route
+can be closed from inside the repo without faking one of those.
+OpenAPI is now v1.12.0-sandbox, 257 paths (new `/staff/v1/admin/gas`).

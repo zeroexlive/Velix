@@ -117,6 +117,8 @@ func (s *Server) registerCoverageRoutes() {
 		staff(rbac.PermWebhooksManage, s.requireStepUp(s.handleQuarantineRelease)))
 	s.mux.HandleFunc("GET /staff/v1/admin/custody-health",
 		staff(rbac.PermCustodyRead, s.handleAdminCustodyHealth))
+	s.mux.HandleFunc("GET /staff/v1/admin/gas",
+		staff(rbac.PermCustodyRead, s.handleAdminGas))
 	s.mux.HandleFunc("GET /staff/v1/admin/policies",
 		anyOf([]rbac.Permission{rbac.PermPolicyPropose, rbac.PermPolicyApprove, rbac.PermFinanceRead}, s.handleAdminPolicies))
 	s.mux.HandleFunc("POST /staff/v1/admin/policies",
@@ -218,14 +220,13 @@ func (s *Server) handlePublicIncidents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePublicCoverage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"trader": map[string]any{"implemented": 38, "partial": 1, "pending": 1, "total": 40},
-		"admin":  map[string]any{"implemented": 33, "partial": 2, "pending": 0, "total": 35},
+		"admin":  map[string]any{"implemented": 34, "partial": 1, "pending": 0, "total": 35},
 		"cs":     map[string]any{"implemented": 16, "partial": 0, "pending": 0, "total": 16},
 		"public": map[string]any{"implemented": 35, "partial": 5, "pending": 0, "total": 40},
 		"remaining": map[string]string{
 			"trader.verification":      "records only; KYC provider/legal decision undecided",
 			"trader.reserve-inclusion": "requires custody reserve evidence (external)",
 			"admin.verification-queue": "records only; KYC provider/legal decision undecided",
-			"admin.gas":                "Custodium gas status unknown without deployed custody",
 			"public.terms":             "draft only; legal approval blocked",
 			"public.privacy":           "draft only; legal approval blocked",
 			"public.risk-disclosure":   "draft only; legal approval blocked",
@@ -1389,6 +1390,63 @@ func (s *Server) handleAdminCustodyHealth(w http.ResponseWriter, r *http.Request
 		"custody_events_by_status": byStatus, "reconciliation": recon,
 		"gas_station_status": "unknown",
 		"note":               "sole custody provider; unknown is never green; no production signing",
+	})
+}
+
+// gasNetwork is one native-network gas-station row. Native balances and
+// top-ups are unknown/unavailable without deployed Custodium custody;
+// thresholds and top-up amounts are operator policy only (maker-checker
+// approved, nil until set) and are never treated as breached while the
+// balance is unknown.
+type gasNetwork struct {
+	Network          string  `json:"network"`
+	AssetID          string  `json:"asset_id"`
+	Decimals         int     `json:"decimals"`
+	DepositStatus    string  `json:"deposit_status"`
+	WithdrawalStatus string  `json:"withdrawal_status"`
+	NativeBalance    string  `json:"native_balance"`
+	ThresholdAtomic  *string `json:"threshold_atomic"`
+	TopupAtomic      *string `json:"topup_atomic"`
+	TopUp            string  `json:"top_up"`
+	GasStationStatus string  `json:"gas_station_status"`
+}
+
+func (s *Server) handleAdminGas(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	statuses := s.deposits.NetworkStatuses(ctx)
+	byVariant := map[string]deposits.NetworkStatus{}
+	for _, st := range statuses {
+		byVariant[st.Network+":"+st.AssetID] = st
+	}
+	networks := []gasNetwork{}
+	for _, v := range assets.Variants() {
+		if v.Kind != "native" {
+			continue
+		}
+		row := gasNetwork{
+			Network: v.Network, AssetID: v.AssetID, Decimals: v.Decimals,
+			DepositStatus: "disabled", WithdrawalStatus: "unavailable",
+			NativeBalance: "unknown", TopUp: "unavailable", GasStationStatus: "unknown",
+		}
+		if st, ok := byVariant[v.Network+":"+v.AssetID]; ok {
+			row.DepositStatus, row.WithdrawalStatus = st.DepositStatus, st.WithdrawalStatus
+		}
+		if v := s.coverage.EffectivePolicy(ctx, coverage.GasThresholdPrefix+v.Network, ""); v != "" {
+			v := v
+			row.ThresholdAtomic = &v
+		}
+		if v := s.coverage.EffectivePolicy(ctx, coverage.GasTopupPrefix+v.Network, ""); v != "" {
+			v := v
+			row.TopupAtomic = &v
+		}
+		networks = append(networks, row)
+	}
+	sort.Slice(networks, func(i, j int) bool { return networks[i].Network < networks[j].Network })
+	writeJSON(w, http.StatusOK, map[string]any{
+		"provider": "Custodium", "configured": s.cfg.CustodyEnabled,
+		"gas_station_status": "unknown", "networks": networks,
+		"note": "native balances unknown without deployed custody; top-ups unavailable; " +
+			"thresholds/top-up amounts are approved operator policy only, never treated as breached while the balance is unknown",
 	})
 }
 

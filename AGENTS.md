@@ -1316,3 +1316,107 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V16 — Route-coverage gaps closed (2026-12-08, branch `v16-route-coverage`, not pushed)
+
+Audit first: the brief quoted the tranche-1 snapshot (trader
+36/1/3, admin 32/2/1), but referral/affiliate work after tranche 1
+had already closed `referral-dashboard`, `rewards` and
+`admin-growth`. True before-state on main `8283c45`, as served live
+by `GET /api/v1/public/coverage`: trader 38/1/1, admin 33/2/0, CS
+16/0/0, public 35/5/0. ROADMAP's coverage table still showed the
+tranche-1 numbers — stale, fixed here. Full audit table in
+`docs/coverage-tranche1.md` (V16 section).
+
+Delivered: admin `gas` partial → implemented. Dedicated
+`GET /staff/v1/admin/gas` (`admin.custody.read`; CS denied) with
+one row per native network (ethereum/bsc/tron/solana/ton):
+deposit/withdrawal status from real network statuses, threshold +
+top-up amount from approved maker-checker policy
+(`gas_threshold_atomic_<network>`,
+`gas_topup_atomic_<network>`), native balance `unknown`, top-up
+`unavailable`. `ValidatePolicy` (`internal/coverage/coverage.go`)
+accepts the gas keys only for native networks (from
+`assets.Variants()`, Kind native) with a non-negative atomic-int
+value < 10^36; unknown network / negative / decimal / 10^36
+rejected. Thresholds are operator policy only: nothing executes
+and no balance is known without deployed Custodium custody, and a
+threshold is never treated as breached while the balance is
+unknown (stated in code, handler note, and docs). CoveragePanel
+gas tab rewritten on the new endpoint (was: reused custody-health)
+with Network/Asset/Status/Gas threshold/Top-up amount/Top-up
+columns + "Request policy change" form (network + threshold/top-up
++ amount + reason → `POST /staff/v1/admin/policies`,
+maker-checker + step-up). Trader `verification` stays partial
+(KYC undecided) but the pack's "Submit information" action now
+has a UI: document type + reference form in the trader
+verification tab posting to the existing
+`POST /api/v1/account/verification/cases` (records only; no
+document list invented for "View requirements" — the undecided
+notice is the requirement). 8 new i18n keys × 9 locales (452/
+locale; non-en English fallback, unreviewed). OpenAPI
+v1.12.0-sandbox, 257 paths. Counts after V16: trader 38/1/1,
+admin 34/1/0, CS 16/0/0, public 35/5/0. Left open, all needing
+external evidence (recorded with blockers in
+`docs/coverage-tranche1.md`): verification ×2 (KYC),
+reserve-inclusion + reserves (Custodium evidence), terms/privacy/
+risk-disclosure (legal approval; fuller drafts in
+`docs/legal-drafts.md` say they "must not be published", so
+nothing more is served), download (no signed native build).
+`docs/gui-parity.md` + `docs/design-fidelity.md` gas notes
+updated (thresholds now exist as policy; balances still unknown).
+
+Verified (exact):
+- `gofmt -l cmd internal sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (23 pkgs, 140 PASS +
+  5 SKIP = 145 `func Test…`, was 144; new `TestGasPolicyKeys`)
+  and with live PostgreSQL 16 (`VELIX_TEST_DATABASE_URL`, DB
+  `velix_test` recreated fresh) **145/145**; all 5
+  `TestPostgres…` PASS. First PG run showed the V14 bare-FAIL
+  flake (FAIL overall, all packages ok, no failing test); two
+  immediate re-runs passed 145/145 unchanged.
+- `TestCoverageTrancheDenyAndFlows` now asserts coverage admin
+  34/1, CS `GET /staff/v1/admin/gas` 403, ops proposes
+  `gas_threshold_atomic_ethereum=1000000000000000000` + sec
+  approves (effective read back), `GET /staff/v1/admin/gas` 200
+  with 5 networks, ethereum threshold set, all rows unknown/
+  unavailable; bad-network key rejected 400.
+- Fresh migrate twice on fresh DB `velix_v16_fresh`: 21/21, then
+  "no pending migrations" (`VELIX_DATABASE_URL`).
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass, 3 entries.
+- API smoke (in-memory sandbox): `/healthz` ok; `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`; coverage serves
+  admin 34/1/0, trader 38/1/1, CS 16/0/0, public 35/5/0,
+  remaining map without `admin.gas`; faq fa 200, markets losers
+  200, bogus 400; `GET /staff/v1/admin/gas` unauthenticated 401.
+  Live customer flow: register + login `v16smoke@example.com`,
+  `POST /api/v1/account/verification/cases` 201
+  (`ver_48c548b4e02069003b541af8`, `kyc_decision: undecided`),
+  listed by `GET /api/v1/account/verification`.
+- OpenAPI parses, v1.12.0-sandbox, 257 paths.
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0
+  (`/tmp/chs/`, Go API 127.0.0.1:8080 + Vite 127.0.0.1:5173) in
+  `~/workspace/your_files/velix-v16-screenshots/` (all 1440×900;
+  panel shots are crops from taller full-page captures): home,
+  markets, faq, network-status, trust-cards, plus `velix-v16-gas.
+  png` (Gas station tab highlighted, new columns, policy form,
+  "Top-up unavailable — no deployed custody") and
+  `velix-v16-verification.png` (Document type + Reference +
+  "Submit information"). Both new shots are unauthenticated by
+  design (no session in the headless shell — tables honestly show
+  "Sign in to view your account."); the authenticated gas data is
+  proven by the Go test and the verification submission by the
+  live API smoke, not by the screenshots. Text-fragment URLs
+  (`#:~:text=`) blank the shell — crops were used instead.
+
+Failed / unrun (honest):
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V15);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

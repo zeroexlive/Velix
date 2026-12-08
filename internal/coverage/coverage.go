@@ -13,10 +13,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zeroexlive/Velix/internal/assets"
 )
 
 var (
@@ -192,6 +195,48 @@ func oneOf(v string, allowed ...string) bool {
 	return false
 }
 
+// Gas policy keys are operator-configured, maker-checker thresholds for
+// the gas station, one per native network: the native-asset balance
+// below which a top-up is wanted (threshold) and the top-up size
+// (top-up), both atomic strings in that network's native asset. They
+// are config only: no top-up executes and no native balance is known
+// without deployed Custodium custody, so the gas endpoint always
+// reports balances unknown and top-ups unavailable. A threshold with
+// no known balance is never treated as breached.
+const (
+	GasThresholdPrefix = "gas_threshold_atomic_"
+	GasTopupPrefix     = "gas_topup_atomic_"
+)
+
+// gasPolicyValueMax bounds a gas threshold/top-up: 10^36 atomic units,
+// far above any native supply (ETH ~1.2e26 wei), small enough to bound.
+var gasPolicyValueMax = new(big.Int).Exp(big.NewInt(10), big.NewInt(36), nil)
+
+func isNativeNetwork(network string) bool {
+	for _, v := range assets.Variants() {
+		if v.Kind == "native" && v.Network == network {
+			return true
+		}
+	}
+	return false
+}
+
+func validateGasPolicyValue(value string) error {
+	if value == "" {
+		return fmt.Errorf("%w: gas policy value required", ErrValidation)
+	}
+	for _, c := range value {
+		if c < '0' || c > '9' {
+			return fmt.Errorf("%w: gas policy value must be a non-negative integer", ErrValidation)
+		}
+	}
+	n, ok := new(big.Int).SetString(value, 10)
+	if !ok || n.Sign() < 0 || n.Cmp(gasPolicyValueMax) >= 0 {
+		return fmt.Errorf("%w: gas policy value out of range", ErrValidation)
+	}
+	return nil
+}
+
 // ValidatePolicy bounds the enforceable sandbox policy keys. Approval of
 // a proposal makes it the effective value read by handlers.
 func ValidatePolicy(key, value string) error {
@@ -206,6 +251,14 @@ func ValidatePolicy(key, value string) error {
 			return fmt.Errorf("%w: attachment_max_bytes out of range", ErrValidation)
 		}
 	default:
+		for _, prefix := range []string{GasThresholdPrefix, GasTopupPrefix} {
+			if network, ok := strings.CutPrefix(key, prefix); ok {
+				if !isNativeNetwork(network) {
+					return fmt.Errorf("%w: unknown gas network %q", ErrValidation, network)
+				}
+				return validateGasPolicyValue(value)
+			}
+		}
 		return fmt.Errorf("%w: unknown policy key %q", ErrValidation, key)
 	}
 	return nil

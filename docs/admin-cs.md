@@ -66,21 +66,25 @@ runs, MM programmes + kill switch, strategy halt/resume; granular
 strategy.manage / strategy.halt / marketmaker.manage permissions).
 Tranche 1 added journals browser, report builder, monitoring
 dashboard, webhook inbox UI, custody-health dashboard, manual
-blacklist, incidents and enforceable maker-checker policies.
+blacklist, incidents and enforceable maker-checker policies. V16
+added the dedicated gas station (`GET /staff/v1/admin/gas`, per
+native network with policy thresholds/top-ups; balances unknown,
+top-ups unavailable without deployed custody).
 
 CS (16 concepts): implemented 16 after tranche 1 — cs-login,
 cs-overview, lookup, cs-user, cs-deposit, cs-withdrawal, cs-order,
 cs-queue, cs-ticket, cs-new, escalations, macros, cs-strategy
 (redacted counts-only read), knowledge, sla, cs-profile.
 
-Coverage after referral/affiliate (see `docs/referral.md`):
-admin 33/35 implemented (admin-growth: policy/affiliate/payout
-maker-checker, accrual from actual fee entries, abuse flags), 2
-partial (verification-queue records-only KYC undecided, gas unknown
-without deployed custody), 0 pending; CS 16/16 implemented
-(knowledge, sla, cs-profile; CS still denied every admin/financial
-mutation, referral counts redacted only); trader 38/40, 1 partial,
-1 pending.
+Coverage after referral/affiliate (see `docs/referral.md`) and V16
+(see `docs/coverage-tranche1.md`): admin 34/35 implemented
+(admin-growth: policy/affiliate/payout maker-checker, accrual from
+actual fee entries, abuse flags; gas: dedicated endpoint + policy
+thresholds/top-ups, balances unknown, top-ups unavailable without
+deployed custody), 1 partial (verification-queue records-only KYC
+undecided), 0 pending; CS 16/16 implemented (knowledge, sla,
+cs-profile; CS still denied every admin/financial mutation, referral
+counts redacted only); trader 38/40, 1 partial, 1 pending.
 
 ## Next
 
