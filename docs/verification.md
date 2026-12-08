@@ -262,6 +262,91 @@ too. Pixel-diff numbers between V12 and V13 files are large only
 because the crop offsets cut from the tall captures differ —
 content matches.
 
+## V14 — get CI live (2026-12-08, branch `v14-ci-live`)
+
+**CI is still NOT live.** The workflow file exists only locally
+(`.github/workflows/ci.yml` on this branch, recovered from the
+diverged V11 commit `57041a3` — the branch was not used as a base,
+only that one file's content was taken). Two checks confirmed there
+is no CI on GitHub yet: `get_file_contents` for
+`.github/workflows/ci.yml` on `main` returns "does not exist", and
+the repo's Actions page (`github.com/zeroexlive/Velix/actions`,
+crawled 2026-12-07 22:58 UTC) shows the generic "Automate your
+workflow" page — no workflows, no runs.
+
+### Re-attempt to push the workflow (2026-12-08) — refused again
+
+- Created remote throwaway branch `v14-ci-test` from main `2c83249`
+  via the GitHub connector (succeeded — branch creation is not the
+  blocked operation).
+- Snapshot push of **only** `.github/workflows/ci.yml` to that
+  branch was refused at tree creation, same as V11:
+  `failed to create tree: POST https://api.github.com/repos/zeroexlive/Velix/git/trees: 403 Resource not accessible by integration`.
+  Stopped immediately; no retry, no hammering. The branch holds no
+  new commit and can be deleted from the Branches page.
+- Conclusion: the Muse GitHub App still lacks the workflow
+  permission. Other paths push fine through the same App (V10–V13
+  merged); only `.github/workflows/` is refused. The manual route
+  is documented in `docs/ci-workflow.md` (new in this commit):
+  the full workflow YAML verbatim, exact web-UI steps, and the
+  expected first-run checks.
+
+### Two latent bugs in the V11 workflow file — fixed in V14
+
+1. **Migrate step would have failed in CI.** `cmd/migrate`
+   requires `VELIX_DATABASE_URL` (exits 2 without it); the V11
+   file only set `VELIX_TEST_DATABASE_URL` (which only the tests
+   read). V14 adds `VELIX_DATABASE_URL` with the same value to the
+   `go` job env. Proven by hand: the V14 migrate run below used
+   `VELIX_DATABASE_URL` — without it the step exits 2.
+2. **OpenAPI job imported `yaml` without installing it.**
+   PyYAML is not in the Python standard library and
+   `setup-python` does not include it. V14 adds a
+   `pip install pyyaml` step before the parse.
+
+### Verification — V14 (workflow steps executed by hand, PostgreSQL 16.16)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Workflow YAML | `python3 -c "yaml.safe_load(open('.github/workflows/ci.yml'))"` | parses; jobs `go`, `web`, `openapi`; Go 1.27, postgres:17 service, `VELIX_DATABASE_URL` + `VELIX_TEST_DATABASE_URL` |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| Fresh migrate ×2 | `VELIX_DATABASE_URL=… go run ./cmd/migrate -dir migrations apply` twice, fresh DB `velix_v14_fresh` | 21/21 applied; 2nd run "no pending migrations" |
+| Go tests, no PG | `go test -count=1 ./...` | pass, 23 packages ok, 144 `func Test…` |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=… go test -count=1 ./...` (PG 16, `velix_test` recreated fresh) | **pass, 144/144** (see flake note below) |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Frontend build | `cd web && npm run build` (Node v24.22.1) | pass, exit 0; built in 2.59s, 3 entries |
+| OpenAPI | `python3 -c "yaml.safe_load(open('api/openapi.yaml'))"` | parses; v1.11.0-sandbox, 256 paths |
+| API smoke | `go run ./cmd/api` + `curl /healthz` | `/healthz` ok (`environment:sandbox`); `/readyz` `trade_ready:false`, gates blocked |
+
+Flake note: the first live-PG full run reported FAIL overall while
+its tail showed all 23 packages `ok` and a verbose re-run counted
+144 `--- PASS` with no `--- FAIL` lines; the cause was not
+captured. Two immediate full re-runs passed 144/144 with no
+changes. Recorded here so a lone first-run failure in real CI is
+treated as a flake to re-run, not a code defect, unless it
+reproduces. `TMPDIR` was pointed at `~/workspace/velix-v14-tmp`
+to avoid the `/tmp` tmpfs pressure seen in V13.
+
+### Screenshots — V14 (no regression)
+
+Re-captured from the running app on this branch (same method as
+V10–V13: vanilla Chrome Headless Shell 161 in `/tmp/chs/`, Go API
+on 127.0.0.1:8080 + Vite dev on 127.0.0.1:5173, entry
+`/trader/`), saved outside the repo in
+`~/workspace/your_files/velix-v14-screenshots/`:
+`velix-v14-home.png`, `velix-v14-markets.png`,
+`velix-v14-faq.png`, `velix-v14-network-status.png` (all
+1440×900; the last three are 1440×900 crops from 1440×8000
+full-page captures — the app is one long single page, panels
+below the fold — same as V10–V13). Verified by eye against the
+V13 shots: same hero, same markets tabs with ETH/SOL rows all
+"—" and status disabled, same FAQ panel ("Nothing published
+yet."), same network-status table (BNB/USDT/ETH/SOL/TON/TRX,
+disabled / withdrawal unavailable, Refresh + View system status).
+No UI code changed in V14, so no visual change is expected; the
+header "Sign in" wrap quirk is pre-existing.
+
 ## Brand art — decision recorded
 
 A fresh clone **cannot build the frontend** without 8 `.webp` files in

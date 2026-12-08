@@ -93,6 +93,20 @@ the 6 fee columns from migration 0015. Go tests pass 144/144
 with live PostgreSQL 16 (was 143/144 in V12). See
 `docs/verification.md`. CI is still not live.
 
+V14 (2026-12-08): get CI live (branch `v14-ci-live`, not pushed
+yet). The workflow file was recovered from the diverged V11 commit
+and two latent bugs fixed: `cmd/migrate` needs `VELIX_DATABASE_URL`
+(the V11 file only set `VELIX_TEST_DATABASE_URL`), and the OpenAPI
+job imported `yaml` without installing PyYAML. The push was
+re-attempted on throwaway branch `v14-ci-test` and refused again
+with the same GitHub App 403 — CI is still not live. The manual
+install route (full workflow YAML verbatim + web-UI steps +
+expected first run) is in `docs/ci-workflow.md`. Every workflow
+step was executed by hand and passed: fresh migrate 21/21 twice,
+go test 144/144 with live PostgreSQL 16, govulncheck clean, npm
+build pass, OpenAPI parses (256 paths). See
+`docs/verification.md`.
+
 ## Run (local sandbox)
 ```sh
 go run ./cmd/api            # 127.0.0.1:8080, in-memory store (sandbox dev)
