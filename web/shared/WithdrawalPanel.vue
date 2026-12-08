@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
-import walletArt from './assets/wallet.webp'
+import walletArt from './assets/wallet.svg'
 
 // Withdrawal panel wired to real APIs: checksum address validation
 // feedback, bound memo/tag, fee-estimate preview (unavailable when no

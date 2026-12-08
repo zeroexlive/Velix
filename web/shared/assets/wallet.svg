@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 512" role="img" aria-label="Wallet">
+  <!-- Original Velix illustration, created for V15 (2026-12-08). Replaces the
+       untracked pack photo-render `wallet.webp`; no pack content is used. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f6ea"/>
+      <stop offset="1" stop-color="#d9e6c6"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e8ebe2"/>
+      <stop offset="0.55" stop-color="#c3c9bb"/>
+      <stop offset="1" stop-color="#9aa392"/>
+    </linearGradient>
+  </defs>
+  <rect width="768" height="512" fill="url(#bg)"/>
+  <circle cx="648" cy="86" r="118" fill="#b7f99b" opacity="0.35"/>
+  <circle cx="84" cy="436" r="96" fill="#ffffff" opacity="0.35"/>
+  <path d="M-20 428 C 180 316 330 478 520 384 S 700 306 792 348" fill="none" stroke="#c9cec2" stroke-width="26" stroke-linecap="round"/>
+  <rect x="228" y="104" width="320" height="104" rx="18" fill="#b7f99b" stroke="#246344" stroke-width="3"/>
+  <rect x="252" y="128" width="120" height="14" rx="7" fill="#246344" opacity="0.55"/>
+  <rect x="252" y="154" width="76" height="14" rx="7" fill="#246344" opacity="0.35"/>
+  <rect x="188" y="168" width="392" height="212" rx="34" fill="#246344" opacity="0.16" stroke="#246344" stroke-width="4"/>
+  <rect x="188" y="168" width="392" height="212" rx="34" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.6"/>
+  <rect x="188" y="238" width="392" height="6" fill="#246344" opacity="0.18"/>
+  <rect x="438" y="238" width="142" height="66" rx="33" fill="url(#silver)" stroke="#8f978c" stroke-width="3"/>
+  <circle cx="507" cy="271" r="24" fill="#f4f4ef" stroke="#246344" stroke-width="5"/>
+  <circle cx="507" cy="271" r="8" fill="#246344"/>
+  <circle cx="172" cy="352" r="64" fill="url(#silver)" stroke="#8f978c" stroke-width="3"/>
+  <text x="172" y="378" text-anchor="middle" font-family="Arial, sans-serif" font-size="78" font-weight="800" fill="#246344">&#8383;</text>
+</svg>

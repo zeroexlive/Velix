@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 512" role="img" aria-label="Security">
+  <!-- Original Velix illustration, created for V15 (2026-12-08). Replaces the
+       untracked pack photo-render `security.webp`; no pack content is used. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f6ea"/>
+      <stop offset="1" stop-color="#d9e6c6"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e8ebe2"/>
+      <stop offset="0.55" stop-color="#c3c9bb"/>
+      <stop offset="1" stop-color="#9aa392"/>
+    </linearGradient>
+  </defs>
+  <rect width="768" height="512" fill="url(#bg)"/>
+  <circle cx="648" cy="86" r="118" fill="#b7f99b" opacity="0.35"/>
+  <circle cx="84" cy="436" r="96" fill="#ffffff" opacity="0.35"/>
+  <path d="M-20 428 C 180 316 330 478 520 384 S 700 306 792 348" fill="none" stroke="#c9cec2" stroke-width="26" stroke-linecap="round"/>
+  <rect x="216" y="96" width="336" height="320" rx="46" fill="#b7f99b" opacity="0.38" stroke="#246344" stroke-width="4"/>
+  <rect x="240" y="120" width="288" height="272" rx="34" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.7"/>
+  <path d="M384 168 L496 214 V296 C496 372 448 424 384 448 C320 424 272 372 272 296 V214 Z" fill="url(#silver)" stroke="#246344" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M384 192 L472 230 V294 C472 356 432 402 384 422 C336 402 296 356 296 294 V230 Z" fill="none" stroke="#f4f4ef" stroke-width="4" opacity="0.8"/>
+  <polyline points="330,306 372,348 442,268" fill="none" stroke="#246344" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

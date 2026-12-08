@@ -347,19 +347,119 @@ disabled / withdrawal unavailable, Refresh + View system status).
 No UI code changed in V14, so no visual change is expected; the
 header "Sign in" wrap quirk is pre-existing.
 
-## Brand art — decision recorded
+## V15 — Frontend art gap fixed (2026-12-08, branch `v15-frontend-art`)
 
-A fresh clone **cannot build the frontend** without 8 `.webp` files in
-`web/shared/assets/`: `identity`, `identity-small`, `security`,
-`security-small`, `trade`, `trade-small`, `wallet`, `wallet-small`.
-They are in the local clone only as untracked files, copied from the
-Velix agent pack, whose README describes them as "original static
-Chrome & Glass renders retained from V7". The only licence file in
-the pack is the Tailwind MIT licence, which does not cover the art,
-so the art is **not tracked** in this repo. A builder must copy the
-files from the pack into `web/shared/assets/` first (documented in
-`README.md` too). Do not claim a fresh clone builds until either a
-licence for the art is confirmed or the art is replaced.
+**The fresh-clone frontend build gap is closed.** The 8 untracked
+pack `.webp` files are no longer imported anywhere: 4 original,
+licence-clean SVG illustrations created for this commit
+(`web/shared/assets/trade.svg`, `wallet.svg`, `security.svg`,
+`identity.svg`, each 768×512, flat geometric style in the site's own
+tokens `--vx-green`/`--vx-accent`/`--vx-bg`) replace them, and the 4
+`-small` imports in `AppShell.vue` now point at the same SVGs (the
+smalls were half-size copies of the same art). All 10 importing Vue
+files updated (`AppShell`, `HomeMarketing`, `PublicPanel`,
+`TraderPanel`, `CoveragePanel`, `DemoPanel`, `ReferralPanel`,
+`StrategyPanel`, `TicketsPanel`, `WithdrawalPanel`); no layout, CSS,
+or component logic changed — every image is still a decorative
+`<img alt="">` with the same `object-fit: cover` sizing. `.gitignore`
+now excludes `web/shared/assets/*.webp` so the pack renders cannot
+be re-tracked by accident. The pack `.webp` files were **not**
+tracked, copied into the repo, or claimed under any licence; the
+copies that were in the working tree are kept only outside the repo
+at `/tmp/velix-v15-webp-backup/` (not deleted outright, in case the
+comparison is needed again).
+
+### Fresh-clone proof (no `.webp` present)
+
+- Local build with the 8 `.webp` files moved out of the working
+  tree: `cd web && npm run build` (`vue-tsc --noEmit` + Vite, Node
+  v24.22.1) pass, exit 0; 3 entries (trader/admin/support). The
+  bundle contains all 4 SVGs (3 base64 data URLs + `security.svg`
+  URL-encoded — Vite's two inlining forms; verified by decoding the
+  built `dist/assets/*.js`: all four aria-labels, shield path, and
+  checkmark present).
+- True fresh-clone check: `git clone` of this branch into
+  `~/workspace/velix-v15-fresh` (committed state only — no untracked
+  files can leak in), `npm ci` (Node v24.22.1), `npm run build`:
+  pass, exit 0. `ls web/shared/assets/` in the clone shows only
+  the 4 SVGs + `velix-logo.svg` + `avatars/`; no `.webp` anywhere.
+  (First attempt in `/tmp/velix-v15-fresh` failed on a corrupt
+  `npm ci`: the 512M `/tmp` tmpfs was 100% full and truncated
+  `node_modules/typescript/package.json` to 0 bytes — an
+  environment failure, not a repo failure. Re-ran on disk-backed
+  `~/workspace` with `TMPDIR` pointed there; that run is the proof.
+  Same tmpfs pressure was recorded in V13/V14.)
+- Counter-check: deleting `security.svg` from the tree makes the
+  build fail (Vite cannot resolve the import), so the import is
+  live and the passing build really exercises the replacement.
+
+### Verification — V15 (PostgreSQL 16.16)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| Go tests, no PG | `go test -count=1 ./...` | pass, 23 packages ok, 144 `func Test…` |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=<redacted>` + `go test -count=1 ./...` (PostgreSQL 16, DB `velix_test`, role `velix`) | pass, 23 packages ok, 144/144; the 5 `TestPostgres…` tests all PASS (account, auth, ledger conservation, trading, withdrawals) |
+| Fresh migrate ×2 | `VELIX_DATABASE_URL=<redacted>` + `go run ./cmd/migrate` on a fresh DB | 21/21 applied, then "no pending migrations" |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Frontend build | `cd web && npm run build` (Node v24.22.1) | pass, exit 0; 3 entries |
+| API smoke | `go run ./cmd/api` (in-memory sandbox) + `curl /healthz`, `/readyz`, `/api/v1/public/home?locale=en`, `/api/v1/public/faq?locale=fa`, `/api/v1/public/markets?tab=losers` / `?tab=bogus` | `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked, `no_go`; home 200 (markets disabled); faq fa 200 (`faq:[]`, `seeded_faq` 7, `locale_fallback_en:true`); markets losers 200, bogus 400 |
+| OpenAPI | `python3 -c "yaml.safe_load(open('api/openapi.yaml'))"` | parses; v1.11.0-sandbox, 256 paths |
+
+No custody, matching, ledger, RBAC, launch-gate, or production change.
+No live Custodium/Ourbit calls, no real funds.
+
+### Screenshots — V15 (new art visible)
+
+Re-captured from the running app on this branch (same method as
+V10–V14: vanilla Chrome Headless Shell 161.0.8207.0 in `/tmp/chs/`,
+Go API on 127.0.0.1:8080 + Vite dev on 127.0.0.1:5173, entry
+`/trader/`), saved outside the repo in
+`~/workspace/your_files/velix-v15-screenshots/`:
+`velix-v15-home.png`, `velix-v15-markets.png`,
+`velix-v15-faq.png`, `velix-v15-network-status.png` (all 1440×900;
+the last three are 1440×900 crops from 1440×2600/8000 full-page
+captures — the app is one long single page, panels below the fold),
+plus `velix-v15-trust-cards.png` (1440×900 crop of the homepage
+trust cards, the clearest view of the new art). Verified by eye:
+hero shows the new trade art (flat silver ₿ coin + rising green
+chart line/arrow on pale-green gradient); trust cards show all
+three new arts (trade coin/chart, wallet with clasp + coin,
+shield with checkmark); community/app splitcards show the new
+identity art (person tile + coin) and wallet art; shortcut cards
+show the same SVGs small. Layout, copy, and states are unchanged
+vs V14 (markets ETH/SOL "—" + disabled, FAQ "Nothing published
+yet.", network-status all disabled/unavailable).
+
+**Look change, stated honestly:** the old art was photorealistic
+3D "Chrome & Glass" renders (glossy silver coin, translucent green
+glass wallet/shield/person tile, silver ribbon). The replacements
+are flat vector illustrations in the same pale-green/silver
+palette and the same 3:2 framing, so the layout is identical, but
+the page now reads flatter and more graphic — closer to the
+editorial type-led design than to a 3D product render. The wallet
+coin was nudged up inside its frame after the first capture showed
+it half-clipped by the card's `object-fit: cover` crop.
+
+## Brand art — fixed in V15 (was: decision recorded)
+
+**Fixed 2026-12-08 in V15 (branch `v15-frontend-art`, see the V15
+section above).** A fresh clone **can now build the frontend** with
+no pack files: the 8 `.webp` files
+(`identity`, `identity-small`, `security`, `security-small`,
+`trade`, `trade-small`, `wallet`, `wallet-small`) are no longer
+imported anywhere and are no longer needed. They were replaced by 4
+original SVG illustrations created for V15
+(`web/shared/assets/trade.svg`, `wallet.svg`, `security.svg`,
+`identity.svg`), tracked in the repo; the `-small` imports reuse
+the same SVGs. The pack files were never tracked and no licence was
+ever claimed for them — the old "Chrome & Glass renders retained
+from V7" (only licence in the pack was Tailwind MIT, which does not
+cover art) are gone from the build entirely. `.gitignore` excludes
+`web/shared/assets/*.webp` to keep it that way. The V14 note in
+`docs/ci-workflow.md` saying the CI `web` job would fail on missing
+art is now stale and was corrected in the same commit.
 
 ## Stale-text fixed in this commit
 

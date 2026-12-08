@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
-import identityArt from './assets/identity.webp'
+import identityArt from './assets/identity.svg'
 
 // Phase 7 customer support tickets in the trader shell: create, list,
 // view (customer-visible messages only — internal notes never arrive),

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import { formatAssetAtomic } from './format'
-import walletArt from './assets/wallet.webp'
+import walletArt from './assets/wallet.svg'
 
 // Referral/affiliate panel: trader dashboard (code/link copy, masked
 // referrals, real commission records, verify-by-UID, affiliate apply),

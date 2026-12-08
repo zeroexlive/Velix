@@ -62,17 +62,22 @@ used. See `AGENTS.md` for phase evidence/limitations,
 `docs/runbooks.md`, `docs/phase9-launch-gates.md`, `sdk/README.md`, `docs/withdrawals-treasury.md`, `docs/trading.md`,
 `docs/custody-deposits.md`, `docs/auth.md`, and `docs/ledger.md`.
 
-Build note (2026-12-08, v11-verification): V10 public site is merged
-to `main` (`feb4eb1`, PR #1). The frontend build needs 8 brand-art
-`.webp` files in `web/shared/assets/` (`identity`, `identity-small`,
-`security`, `security-small`, `trade`, `trade-small`, `wallet`,
-`wallet-small`) that are **not tracked in this repo**: they come from
-the Velix agent pack ("original static Chrome & Glass renders retained
-from V7") and no licence covering them was found in the pack, so they
-are deliberately not committed here. A fresh clone **cannot build the
-frontend** until those files are present — copy them from the pack into
-`web/shared/assets/` first. See `docs/verification.md` for the full
-verification record and what is still unrun.
+Build note (2026-12-08, v11-verification; art gap fixed in V15):
+V10 public site is merged to `main` (`feb4eb1`, PR #1). The frontend
+build used to need 8 brand-art `.webp` files in `web/shared/assets/`
+(`identity`, `identity-small`, `security`, `security-small`, `trade`,
+`trade-small`, `wallet`, `wallet-small`) that were **not tracked in
+this repo**: they came from the Velix agent pack ("original static
+Chrome & Glass renders retained from V7") and no licence covering
+them was found in the pack, so they were deliberately not committed
+here, and a fresh clone could not build the frontend until they were
+copied in. **V15 fixed this:** the `.webp` files are no longer
+imported or needed — 4 original SVG illustrations created for V15
+(`web/shared/assets/trade.svg`, `wallet.svg`, `security.svg`,
+`identity.svg`) replace them, and a fresh clone now builds with
+`npm ci && npm run build` and no pack files (proven by a clean-clone
+build in V15). See `docs/verification.md` for the full verification
+record and what is still unrun.
 
 V12 (2026-12-08): `ROADMAP.md` added at the repo root. PostgreSQL
 integration tests were run locally for the first time (PostgreSQL

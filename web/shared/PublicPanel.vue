@@ -2,10 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
-import identityArt from './assets/identity.webp'
-import tradeArt from './assets/trade.webp'
-import securityArt from './assets/security.webp'
-import walletArt from './assets/wallet.webp'
+import identityArt from './assets/identity.svg'
+import tradeArt from './assets/trade.svg'
+import securityArt from './assets/security.svg'
+import walletArt from './assets/wallet.svg'
 
 // Public-site panel: hash-routed public concepts (#/markets, #/fees, …)
 // rendered from real public APIs only. Empty lists stay empty, legal is

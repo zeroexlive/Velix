@@ -166,6 +166,27 @@ PostgreSQL 16, govulncheck clean, npm build pass, OpenAPI 256
 paths). No custody, matching, ledger, RBAC, launch-gate, or UI
 change. Screenshots re-captured, no visual regression.
 
+### V15 — Frontend art gap fixed (this branch)
+
+The 8 untracked pack `.webp` brand-art files (no licence covered
+them, so a fresh clone could not build the frontend) are replaced
+by 4 original SVG illustrations created for this commit
+(`web/shared/assets/trade.svg`, `wallet.svg`, `security.svg`,
+`identity.svg`; the `-small` imports reuse the same files). All 10
+importing Vue files updated; no layout or logic change — the page
+now reads flatter/more graphic (flat vector art instead of the
+photorealistic 3D "Chrome & Glass" renders) with the layout
+identical. Fresh-clone proof: `git clone` of this branch into a
+temp dir, `npm ci`, `npm run build` — pass, with no `.webp` files
+present. `.gitignore` now excludes `web/shared/assets/*.webp`.
+Full verification re-run (gofmt clean, go vet pass, go test 144/144
+with live PostgreSQL 16, fresh migrate 21/21 twice, govulncheck
+clean, API smoke, OpenAPI 256 paths). Screenshots re-captured,
+including a trust-cards shot showing the new art. CI is still not
+live (V14 403 stands; `.github/workflows/ci.yml` not in this
+commit's scope). No custody, matching, ledger, RBAC, launch-gate,
+or production change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

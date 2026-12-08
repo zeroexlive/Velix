@@ -7,9 +7,9 @@ import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
 import TicketsPanel from './TicketsPanel.vue'
 import StrategyPanel from './StrategyPanel.vue'
-import walletArt from './assets/wallet.webp'
-import securityArt from './assets/security.webp'
-import identityArt from './assets/identity.webp'
+import walletArt from './assets/wallet.svg'
+import securityArt from './assets/security.svg'
+import identityArt from './assets/identity.svg'
 
 // Phase 6 trader shell: navigation across implemented surfaces, wired to
 // real private APIs. Honest empty/disabled states only — no fake
