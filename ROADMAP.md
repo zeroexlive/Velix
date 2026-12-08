@@ -303,6 +303,36 @@ CI is still not live (V14 403 stands; `.github/workflows/ci.yml`
 not in this commit's scope). No custody, matching, ledger, RBAC,
 launch-gate, or production change.
 
+### V20 — Full reference-fidelity audit (this branch, not pushed)
+
+Audits all 131 routes against their PAGE-SPEC / PAGE-SPEC-V8 specs
+and fixes what the existing backend supports, frontend-only (no Go
+change). Spec fidelity: match 10 / partial 111 / blocked 10 →
+match 93 / partial 28 / blocked 10 — 83 pages moved partial to
+match; the per-page table (route, spec reference, before verdict,
+V20 fix or blocker) is in `docs/reference-fidelity.md`. Highlights:
+markets favorites; fees network-fee column; status incidents;
+`#/help-article/<id>` and `#/event-detail/<id>` routes; copy-trading
+search/sort with honest `—` performance columns; order/trade/deposit
+detail columns and fills; spot order type + time-in-force; address-
+book labels with cooldown; API-key IP allowlist; settings language
+save; lead-apply bio/approach/agreement; DCA cards from live
+markets; admin surveillance/audit filters; CS assign/escalate/
+resolve; referral commission summary; finance policy column. One
+wrong label was caught from the V20 screenshot itself: leader cards
+showed a hardcoded "strategies disabled" pill even when strategies
+were enabled — they now show the leader's real status. 64 new i18n
+keys × 9 locales (537/locale, English fallback, unreviewed). Full
+verification re-run (gofmt clean, go vet pass, go test 148/148 with
+live PostgreSQL 16 — reinstalled on the rebuilt cell — fresh migrate
+22/22 twice, govulncheck clean, npm build pass, API smoke, OpenAPI
+v1.13.0-sandbox, 258 paths, unchanged). Locale matrix re-run:
+**1,179/1,179, 131/131 in every locale**. 67 screenshots re-captured
+(1440×900), including the first authenticated trader/admin/support
+shots. CI is still not live (V14 403 stands;
+`.github/workflows/ci.yml` not in this commit's scope). No custody,
+matching, ledger, RBAC, launch-gate, or production change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

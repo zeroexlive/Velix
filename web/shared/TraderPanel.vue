@@ -39,10 +39,10 @@ const tabs: { id: Tab; key: string }[] = [
 
 interface Balance { asset_id: string; available_atomic: string; hold_atomic: string; decimals: number }
 interface Order { id: string; symbol: string; side: string; type: string; status: string; price_ticks: number; filled_lots: number; qty_lots: number; created_at: string }
-interface Trade { id: string; symbol: string; price_ticks: number; qty_lots: number; created_at: string }
+interface Trade { id: string; symbol: string; price_ticks: number; qty_lots: number; created_at: string; maker_order_id?: string; taker_order_id?: string; buyer_uid?: string; seller_uid?: string; buyer_fee_base_atomic?: string; seller_fee_quote_atomic?: string }
 interface Deposit { id: string; network: string; asset_id: string; status: string; canonical_amount_atomic: string; created_at: string; updated_at?: string; tx_hash?: string; from_address?: string; to_address?: string; block_number?: number; confirmations?: number; confirmations_required?: number; held?: boolean; reason?: string }
 interface Network { network: string; asset_id: string; deposit_status: string; withdrawal_status: string }
-interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; created_at: string; last_used_at?: string; revoked_at?: string }
+interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; ip_allowlist?: string[]; created_at: string; last_used_at?: string; revoked_at?: string }
 interface Notif { id: string; kind: string; detail?: string; created_at: string; read_at?: string }
 interface LoginEvent { id: string; success: boolean; reason?: string; ip?: string; created_at: string }
 interface Prefs { trades: boolean; deposits: boolean; withdrawals: boolean; security: boolean; email: boolean }
@@ -110,12 +110,28 @@ const allocation = computed(() => {
 
 const keyName = ref('')
 const keyScope = ref('read')
+const keyIpAllowlist = ref('')
 const newSecret = ref('')
 const stepUpPassword = ref('')
 const currentPassword = ref('')
 const newPassword = ref('')
 const depNetwork = ref('ethereum')
 const depAsset = ref('ETH')
+// V20: own UID (trade side/fee), date-range + deposit filters, settings
+// language. Trade side/fee are derived from the trade record + own UID;
+// no new endpoint.
+const meUid = ref('')
+const orderFrom = ref('')
+const orderTo = ref('')
+const tradePair = ref('')
+const tradeFrom = ref('')
+const tradeTo = ref('')
+const depAssetFilter = ref('')
+const depNetworkFilter = ref('')
+const depStatusFilter = ref('')
+const profileLocale = ref(localStorage.getItem('velix-locale') ?? 'en')
+const stmtFrom = ref('')
+const stmtTo = ref('')
 
 const balanceQuery = ref('')
 const hideZero = ref(false)
@@ -131,9 +147,44 @@ const visibleBalances = computed(() =>
 const visibleOrders = computed(() =>
   orders.value.filter((o) =>
     (!orderPair.value || o.symbol === orderPair.value) &&
-    (!orderStatus.value || o.status === orderStatus.value)),
+    (!orderStatus.value || o.status === orderStatus.value) &&
+    (!orderFrom.value || o.created_at.slice(0, 10) >= orderFrom.value) &&
+    (!orderTo.value || o.created_at.slice(0, 10) <= orderTo.value)),
 )
 const orderStatuses = computed(() => [...new Set(orders.value.map((o) => o.status))])
+// V20: trade side/fee from the trade record + own UID; fills for the
+// selected order from the already-loaded trades (maker/taker order id).
+function tradeSide(tr: Trade): string {
+  if (meUid.value && tr.buyer_uid === meUid.value) return 'buy'
+  if (meUid.value && tr.seller_uid === meUid.value) return 'sell'
+  return '—'
+}
+function tradeFee(tr: Trade): string {
+  const side = tradeSide(tr)
+  const base = tr.symbol.split('/')[0] ?? ''
+  const quote = tr.symbol.split('/')[1] ?? ''
+  if (side === 'buy' && tr.buyer_fee_base_atomic) return formatAssetAtomic(tr.buyer_fee_base_atomic, base)
+  if (side === 'sell' && tr.seller_fee_quote_atomic) return formatAssetAtomic(tr.seller_fee_quote_atomic, quote)
+  return '—'
+}
+const visibleTrades = computed(() =>
+  trades.value.filter((tr) =>
+    (!tradePair.value || tr.symbol === tradePair.value) &&
+    (!tradeFrom.value || tr.created_at.slice(0, 10) >= tradeFrom.value) &&
+    (!tradeTo.value || tr.created_at.slice(0, 10) <= tradeTo.value)),
+)
+const selectedOrderFills = computed(() =>
+  selectedOrder.value
+    ? trades.value.filter((tr) => tr.maker_order_id === selectedOrder.value!.id || tr.taker_order_id === selectedOrder.value!.id)
+    : [],
+)
+const visibleDeposits = computed(() =>
+  deposits.value.filter((d) =>
+    (!depAssetFilter.value || d.asset_id.toLowerCase().includes(depAssetFilter.value.toLowerCase())) &&
+    (!depNetworkFilter.value || d.network.toLowerCase().includes(depNetworkFilter.value.toLowerCase())) &&
+    (!depStatusFilter.value || d.status === depStatusFilter.value)),
+)
+const depositStatuses = computed(() => [...new Set(deposits.value.map((d) => d.status))])
 // Valued totals from real balances + local last trade only (USDT=1);
 // unpriced assets make the total partial, shown with a dash note.
 function valuedTotal(part: 'available_atomic' | 'hold_atomic'): number | null {
@@ -180,6 +231,8 @@ async function load() {
   const jobs: [string, (v: never) => void][] = []
   void jobs
   try {
+    const me = await api<{ account: { uid: string } }>('/api/v1/auth/me')
+    meUid.value = me.account.uid
     orders.value = (await api<{ orders: Order[] }>('/api/v1/account/history/orders?limit=50')).orders
     trades.value = (await api<{ trades: Trade[] }>('/api/v1/account/history/trades?limit=50')).trades
     deposits.value = (await api<{ deposits: Deposit[] }>('/api/v1/account/history/deposits?limit=50')).deposits
@@ -234,12 +287,16 @@ async function stepUp() {
 const createKey = () =>
   act(async () => {
     await stepUp()
+    const body: Record<string, unknown> = { name: keyName.value, scopes: [keyScope.value] }
+    const allowlist = keyIpAllowlist.value.split(',').map((s) => s.trim()).filter(Boolean)
+    if (allowlist.length) body.ip_allowlist = allowlist
     const res = await api<{ secret: string }>('/api/v1/account/api-keys', {
       method: 'POST',
-      body: JSON.stringify({ name: keyName.value, scopes: [keyScope.value] }),
+      body: JSON.stringify(body),
     })
     newSecret.value = res.secret
     keyName.value = ''
+    keyIpAllowlist.value = ''
   })
 
 const revokeKey = (id: string) =>
@@ -285,6 +342,55 @@ const requestAddress = () =>
       method: 'POST',
       body: JSON.stringify({ network: depNetwork.value, asset_id: depAsset.value }),
     })
+  })
+
+// V20: cancel an open order (POST /api/v1/orders/{id}/cancel, the same
+// endpoint ActionPanel uses); copy helpers; statement date range
+// (RFC3339 from/to, accepted by the statement JSON + CSV endpoints);
+// settings language save (PATCH /api/v1/account/profile locale).
+const cancelOrder = (id: string) =>
+  act(async () => {
+    await api(`/api/v1/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' })
+    selectedOrder.value = null
+  })
+
+function scrollToDepositHistory() {
+  document.getElementById('deposit-history')?.scrollIntoView({ behavior: 'smooth' })
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notice.value = props.t.copied ?? text
+  } catch {
+    notice.value = text
+  }
+}
+
+const loadStatement = () =>
+  act(async () => {
+    const params = new URLSearchParams({ limit: '50' })
+    if (stmtFrom.value) params.set('from', `${stmtFrom.value}T00:00:00Z`)
+    if (stmtTo.value) params.set('to', `${stmtTo.value}T23:59:59Z`)
+    statement.value = (await api<{ entries: typeof statement.value }>(`/api/v1/account/statement?${params}`)).entries
+  })
+
+const statementCsvHref = computed(() => {
+  const params = new URLSearchParams()
+  if (stmtFrom.value) params.set('from', `${stmtFrom.value}T00:00:00Z`)
+  if (stmtTo.value) params.set('to', `${stmtTo.value}T23:59:59Z`)
+  const qs = params.toString()
+  return qs ? `/api/v1/account/statement.csv?${qs}` : '/api/v1/account/statement.csv'
+})
+
+const saveLanguage = () =>
+  act(async () => {
+    await api('/api/v1/account/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ locale: profileLocale.value }),
+    })
+    localStorage.setItem('velix-locale', profileLocale.value)
+    notice.value = props.t.saved ?? ''
   })
 
 onMounted(() => {
@@ -394,16 +500,17 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         <div class="vx-tablecard">
           <h3>{{ props.t.accountOverview }}</h3>
           <table>
-            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.availableBalance }}</th><th>{{ props.t.inOrders }}</th><th>{{ props.t.total }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.availableBalance }}</th><th>{{ props.t.inOrders }}</th><th>{{ props.t.total }}</th><th>{{ props.t.pending }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="b in balances" :key="b.asset_id">
                 <td><b>{{ b.asset_id }}</b></td>
                 <td>{{ fmtAtomic(b.available_atomic, b.decimals) }}</td>
                 <td>{{ fmtAtomic(b.hold_atomic, b.decimals) }}</td>
                 <td>{{ fmtAtomic(String(BigInt(b.available_atomic) + BigInt(b.hold_atomic)), b.decimals) }}</td>
+                <td>—</td>
                 <td><button type="button" class="vx-btn" @click="tab = 'balances'">{{ props.t.viewHistory }}</button></td>
               </tr>
-              <tr v-if="balances.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noBalances }}</td></tr>
+              <tr v-if="balances.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noBalances }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -457,23 +564,24 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <button type="button" class="vx-btn" :aria-pressed="hideZero" @click="hideZero = !hideZero">{{ props.t.hideZero }}</button>
           </div>
           <table>
-            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.availableBalance }}</th><th>{{ props.t.inOrders }}</th><th>{{ props.t.total }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.availableBalance }}</th><th>{{ props.t.inOrders }}</th><th>{{ props.t.total }}</th><th>{{ props.t.withdrawalHold }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="b in visibleBalances" :key="b.asset_id">
                 <td><b>{{ b.asset_id }}</b></td>
                 <td>{{ fmtAtomic(b.available_atomic, b.decimals) }}</td>
                 <td>{{ fmtAtomic(b.hold_atomic, b.decimals) }}</td>
                 <td>{{ fmtAtomic(String(BigInt(b.available_atomic) + BigInt(b.hold_atomic)), b.decimals) }}</td>
+                <td>—</td>
                 <td><button type="button" class="vx-btn" @click="tab = 'orders'">{{ props.t.viewHistory }}</button></td>
               </tr>
-              <tr v-if="visibleBalances.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noBalances }}</td></tr>
+              <tr v-if="visibleBalances.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noBalances }}</td></tr>
             </tbody>
           </table>
         </div>
         <div class="vx-tablecard">
           <h3>{{ props.t.statementsExports }}</h3>
           <div class="vx-filters">
-            <a class="vx-btn vx-btn-dark" href="/api/v1/account/statement.csv">{{ props.t.downloadCsv }}</a>
+            <a class="vx-btn vx-btn-dark" :href="statementCsvHref">{{ props.t.downloadCsv }}</a>
           </div>
           <table>
             <thead><tr><th>{{ props.t.updated }}</th><th>{{ props.t.operation }}</th><th>{{ props.t.asset }}</th><th>{{ props.t.amount }}</th></tr></thead>
@@ -506,12 +614,13 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             </div>
             <div class="mt-4 flex flex-wrap gap-2">
               <button type="button" class="vx-btn vx-btn-dark" @click="requestAddress">{{ props.t.requestAddress }}</button>
-              <button type="button" class="vx-btn" @click="tab = 'orders'">{{ props.t.depositHistory }}</button>
+              <button type="button" class="vx-btn" @click="scrollToDepositHistory">{{ props.t.depositHistory }}</button>
             </div>
             <div v-if="depositAddresses.length === 0" class="vx-noticebox">{{ props.t.noDeposits }}</div>
             <ul v-else class="mt-3 space-y-2">
               <li v-for="a in depositAddresses" :key="a.network + a.asset_id" class="break-all">
                 {{ a.network }}/{{ a.asset_id }} — <span class="vx-status warn">{{ a.status }}</span> {{ a.address ?? '' }}
+                <button v-if="a.address" type="button" class="vx-btn" @click="copyText(a.address)">{{ props.t.copyAddress }}</button>
               </li>
             </ul>
           </div>
@@ -527,19 +636,29 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <div class="vx-noticebox">{{ props.t.foundationNotice }}</div>
           </div>
         </div>
-        <div class="vx-tablecard">
+        <div id="deposit-history" class="vx-tablecard">
           <h3>{{ props.t.depositHistory }}</h3>
+          <div class="vx-filters">
+            <label>{{ props.t.asset }}<input v-model="depAssetFilter" :placeholder="props.t.asset" /></label>
+            <label>{{ props.t.networkStatus }}<input v-model="depNetworkFilter" :placeholder="props.t.networkStatus" /></label>
+            <label>{{ props.t.status }}
+              <select v-model="depStatusFilter"><option value="">{{ props.t.status }}</option>
+                <option v-for="st in depositStatuses" :key="st" :value="st">{{ st }}</option></select>
+            </label>
+          </div>
           <table>
-            <thead><tr><th>{{ props.t.asset }}</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <thead><tr><th>ID</th><th>{{ props.t.asset }}</th><th>{{ props.t.networkStatus }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.confirmations }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
-              <tr v-for="d in deposits" :key="d.id">
+              <tr v-for="d in visibleDeposits" :key="d.id">
+                <td class="font-mono">{{ d.id.slice(0, 8) }}</td>
                 <td><b>{{ d.asset_id }}</b></td><td>{{ d.network }}</td>
                 <td>{{ formatAssetAtomic(d.canonical_amount_atomic, d.asset_id) }}</td>
                 <td><span class="vx-status warn">{{ d.status }}</span></td>
+                <td>{{ d.confirmations ?? '—' }} / {{ d.confirmations_required ?? '—' }}</td>
                 <td>{{ d.created_at.slice(0, 10) }}</td>
                 <td><button type="button" class="vx-pillbtn" @click="selectedDeposit = d">{{ props.t.viewDetail }}</button></td>
               </tr>
-              <tr v-if="deposits.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noDeposits }}</td></tr>
+              <tr v-if="visibleDeposits.length === 0"><td colspan="8" class="text-subdued">{{ props.t.noDeposits }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -561,6 +680,10 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
               <div v-if="selectedDeposit.reason"><small>{{ props.t.reason }}</small><b>{{ selectedDeposit.reason }}</b></div>
               <div><small>{{ props.t.updated }}</small><b>{{ selectedDeposit.updated_at ? selectedDeposit.updated_at.slice(0, 16).replace('T', ' ') : '—' }}</b></div>
             </div>
+            <p class="mt-3 flex flex-wrap gap-2">
+              <button v-if="selectedDeposit.tx_hash" type="button" class="vx-btn" @click="copyText(selectedDeposit.tx_hash)">{{ props.t.copyTxId }}</button>
+              <button type="button" class="vx-btn" @click="tab = 'tickets'">{{ props.t.contactSupport }}</button>
+            </p>
           </div>
           <div class="vx-formcard">
             <h3>{{ props.t.restrictedEvidence }}</h3>
@@ -581,6 +704,8 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
               <select v-model="orderStatus"><option value="">{{ props.t.status }}</option>
                 <option v-for="st in orderStatuses" :key="st" :value="st">{{ st }}</option></select>
             </label>
+            <label>{{ props.t.dateFrom }}<input v-model="orderFrom" type="date" /></label>
+            <label>{{ props.t.dateTo }}<input v-model="orderTo" type="date" /></label>
             <a class="vx-btn" href="/api/v1/account/reports/trades.csv">{{ props.t.downloadCsv }}</a>
           </div>
           <table>
@@ -601,15 +726,18 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         <div class="vx-tablecard">
           <h3>{{ props.t.openOrders }}</h3>
           <table>
-            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.status }}</th></tr></thead>
+            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.side }}</th><th>{{ props.t.orderType }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.filled }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="o in visibleOrders.filter((x) => ['open', 'partially_filled', 'pending_trigger'].includes(x.status))" :key="'open' + o.id">
                 <td class="font-mono">{{ o.id.slice(0, 8) }}</td><td><b>{{ o.symbol }}</b></td>
+                <td>{{ o.side }}</td><td>{{ o.type }}</td>
                 <td>{{ o.price_ticks }}</td><td>{{ o.qty_lots }}</td>
+                <td>{{ o.qty_lots ? Math.round((o.filled_lots / o.qty_lots) * 100) : 0 }}%</td>
                 <td><span class="vx-status warn">{{ o.status }}</span></td>
+                <td><button type="button" class="vx-btn" @click="cancelOrder(o.id)">{{ props.t.cancelOrder }}</button></td>
               </tr>
               <tr v-if="!visibleOrders.some((x) => ['open', 'partially_filled', 'pending_trigger'].includes(x.status))">
-                <td colspan="5" class="text-subdued">{{ props.t.noOrders }}</td></tr>
+                <td colspan="9" class="text-subdued">{{ props.t.noOrders }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -623,21 +751,47 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
               <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ selectedOrder.status }}</span></b></div>
               <div><small>{{ props.t.created }}</small><b>{{ selectedOrder.created_at.slice(0, 16).replace('T', ' ') }}</b></div>
             </div>
+            <p class="mt-3 flex flex-wrap gap-2">
+              <button v-if="['open', 'partially_filled', 'pending_trigger'].includes(selectedOrder.status)" type="button" class="vx-btn" @click="cancelOrder(selectedOrder.id)">{{ props.t.cancelOrder }}</button>
+              <button type="button" class="vx-btn" @click="tab = 'spot'">{{ props.t.trade }}</button>
+            </p>
+            <h3 class="mt-4 font-semibold">{{ props.t.tradeHistory }}</h3>
+            <table>
+              <thead><tr><th>ID</th><th>{{ props.t.side }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.updated }}</th></tr></thead>
+              <tbody>
+                <tr v-for="tr in selectedOrderFills" :key="tr.id">
+                  <td class="font-mono">{{ tr.id.slice(0, 8) }}</td><td>{{ tradeSide(tr) }}</td>
+                  <td>{{ tr.price_ticks }}</td><td>{{ tr.qty_lots }}</td>
+                  <td>{{ tr.created_at.slice(0, 16).replace('T', ' ') }}</td>
+                </tr>
+                <tr v-if="selectedOrderFills.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noLocalTrades }}</td></tr>
+              </tbody>
+            </table>
           </div>
           <div class="vx-formcard"><h3>{{ props.t.restrictedEvidence }}</h3>
             <p class="text-subdued">{{ props.t.foundationNotice }}</p></div>
         </div>
         <div class="vx-tablecard">
           <h3>{{ props.t.tradeHistory }}</h3>
+          <div class="vx-filters">
+            <label>{{ props.t.pair }}
+              <select v-model="tradePair"><option value="">{{ props.t.pair }}</option>
+                <option v-for="m in markets" :key="m.symbol" :value="m.symbol">{{ m.symbol }}</option></select>
+            </label>
+            <label>{{ props.t.dateFrom }}<input v-model="tradeFrom" type="date" /></label>
+            <label>{{ props.t.dateTo }}<input v-model="tradeTo" type="date" /></label>
+          </div>
           <table>
-            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.updated }}</th></tr></thead>
+            <thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.side }}</th><th>{{ props.t.price }}</th><th>{{ props.t.quantity }}</th><th>{{ props.t.fee }}</th><th>{{ props.t.updated }}</th></tr></thead>
             <tbody>
-              <tr v-for="tr in trades" :key="tr.id">
+              <tr v-for="tr in visibleTrades" :key="tr.id">
                 <td class="font-mono">{{ tr.id.slice(0, 8) }}</td><td><b>{{ tr.symbol }}</b></td>
+                <td>{{ tradeSide(tr) }}</td>
                 <td>{{ tr.price_ticks }}</td><td>{{ tr.qty_lots }}</td>
+                <td>{{ tradeFee(tr) }}</td>
                 <td>{{ tr.created_at.slice(0, 16).replace('T', ' ') }}</td>
               </tr>
-              <tr v-if="trades.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noLocalTrades }}</td></tr>
+              <tr v-if="visibleTrades.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noLocalTrades }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -651,8 +805,13 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             {{ row.symbol }} · realized {{ row.realized_pnl_quote_atomic }} · {{ row.valuation }}
           </li>
         </ul>
+        <div class="vx-filters mt-3">
+          <label>{{ props.t.dateFrom }}<input v-model="stmtFrom" type="date" /></label>
+          <label>{{ props.t.dateTo }}<input v-model="stmtTo" type="date" /></label>
+          <button type="button" class="vx-btn" @click="loadStatement">{{ props.t.filter }}</button>
+        </div>
         <div class="mt-3 flex gap-4">
-          <a class="underline" href="/api/v1/account/statement.csv">{{ props.t.statement }} CSV</a>
+          <a class="underline" :href="statementCsvHref">{{ props.t.statement }} CSV</a>
           <a class="underline" href="/api/v1/account/reports/trades.csv">{{ props.t.recentTrades }} CSV</a>
         </div>
       </div>
@@ -675,6 +834,10 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
               <tr v-if="Object.keys(security).length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a class="vx-btn vx-btn-dark" href="#auth">{{ props.t.enrolMfa }}</a>
+          <a class="vx-btn" href="#auth">{{ props.t.sessionsDevices }}</a>
         </div>
         <div class="flex flex-wrap gap-2">
           <input v-model="stepUpPassword" type="password" class="rounded border border-line px-2 py-1" :placeholder="props.t.stepUp" :aria-label="props.t.stepUp" />
@@ -710,20 +873,22 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             <label>{{ props.t.scopes }}
               <select v-model="keyScope"><option value="read">read</option><option value="trade">trade</option></select>
             </label>
+            <label>{{ props.t.ipAllowlist }}<input v-model="keyIpAllowlist" placeholder="1.2.3.4, 5.6.7.8" /></label>
             <button type="button" class="vx-btn vx-btn-dark" @click="createKey">{{ props.t.createApiKey }}</button>
           </div>
           <p v-if="newSecret" class="vx-noticebox break-all">{{ props.t.secretOnce }}: <code>{{ newSecret }}</code></p>
           <table>
-            <thead><tr><th>{{ props.t.keyName }}</th><th>{{ props.t.scopes }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+            <thead><tr><th>{{ props.t.keyName }}</th><th>{{ props.t.scopes }}</th><th>{{ props.t.ipAllowlist }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
             <tbody>
               <tr v-for="k in apiKeys" :key="k.id">
                 <td><b>{{ k.name }}</b> · {{ k.prefix }}…</td>
                 <td>{{ k.scopes.join(', ') }}</td>
+                <td>{{ (k.ip_allowlist ?? []).join(', ') || '—' }}</td>
                 <td>{{ (k.last_used_at ?? k.created_at).slice(0, 10) }}</td>
                 <td><span class="vx-status" :class="k.revoked_at ? 'warn' : 'ok'">{{ k.revoked_at ? 'revoked' : 'active' }}</span></td>
                 <td><button v-if="!k.revoked_at" type="button" class="vx-btn" @click="revokeKey(k.id)">{{ props.t.revoke }}</button></td>
               </tr>
-              <tr v-if="apiKeys.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+              <tr v-if="apiKeys.length === 0"><td colspan="6" class="text-subdued">{{ props.t.noResults }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -744,7 +909,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
                 <td>{{ n.kind }}</td>
                 <td>{{ n.created_at.slice(0, 16).replace('T', ' ') }}</td>
                 <td><span class="vx-status" :class="n.read_at ? '' : 'ok'">{{ n.read_at ? 'read' : 'unread' }}</span></td>
-                <td><button v-if="!n.read_at" type="button" class="vx-btn" @click="markRead(n.id)">{{ props.t.confirm }}</button></td>
+                <td><button v-if="!n.read_at" type="button" class="vx-btn" @click="markRead(n.id)">{{ props.t.markRead }}</button></td>
               </tr>
               <tr v-if="notifications.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
             </tbody>
@@ -775,6 +940,22 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
         <div class="vx-tablecard" style="padding: 22px">
           <h3 style="margin: 0 0 14px">{{ props.t.profile }}</h3>
           <p>{{ props.t.language }} · {{ props.t.settings }}</p>
+          <div class="vx-filters">
+            <label>{{ props.t.language }}
+              <select v-model="profileLocale">
+                <option value="en">English</option>
+                <option value="fa">فارسی</option>
+                <option value="zh-CN">简体中文</option>
+                <option value="ar">العربية</option>
+                <option value="tr">Türkçe</option>
+                <option value="ru">Русский</option>
+                <option value="de">Deutsch</option>
+                <option value="vi">Tiếng Việt</option>
+                <option value="ja">日本語</option>
+              </select>
+            </label>
+            <button type="button" class="vx-btn vx-btn-dark" @click="saveLanguage">{{ props.t.saveProfile }}</button>
+          </div>
           <p class="text-subdued">{{ props.t.emailDeliveryUnavailable }}</p>
         </div>
       </div>

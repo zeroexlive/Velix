@@ -1676,3 +1676,134 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V20 — Full reference-fidelity audit (2026-12-08, branch `v20-reference-fidelity`, not pushed)
+
+Audits all 131 routes against their PAGE-SPEC / PAGE-SPEC-V8 spec
+and fixes what the existing backend supports, frontend-only (no Go
+change). Full per-page table in `docs/reference-fidelity.md`
+(before match 10 / partial 111 / blocked 10 → after match 93 /
+partial 28 / blocked 10; 83 pages moved partial → match).
+
+- PublicPanel: markets favorites (star, localStorage
+  `velix-favorites`, favorites first); fees network-fee column +
+  filter + schedule card; status incidents; `#/help-article/<id>`
+  + `#/event-detail/<id>` routes with honest not-found; help titles
+  link to detail; FAQ `<details>` accordion; copy-trading search /
+  sort + honest `—` performance columns; events/careers/community
+  real columns + filters; DCA live-markets table; affiliate/listing
+  intake fields composed into the existing intake message;
+  about/referral/trust-center/strategy-risk/reserve-inclusion/
+  feedback/support-inquiry nav buttons to real destinations.
+- TraderPanel: Pending + Withdrawal-hold columns (`—`); deposit
+  Copy-address + filters + ID/Confirmations; deposit-detail
+  Copy-TxID; orders date filter; open-orders Side/Type/Filled +
+  Cancel; order-detail fills from own trades; trade-history
+  Side/Fee (side/fee derived from own UID via `/api/v1/auth/me`);
+  reports/statements date ranges; security cross-links; API-keys
+  IP-allowlist; notifications Mark-read label fix; settings
+  language save.
+- SpotPanel: order type + TIF selects (was hardcoded limit/GTC).
+  WithdrawalPanel: address-book label/cooldown/Remove (step-up),
+  cancel-if-eligible + Copy-TxID. TicketsPanel: Updated column,
+  Category sent on create, attach-file, reopen hint. AuthPanel:
+  reset confirm-password, sessions Last-active, MFA recovery hint.
+- CoveragePanel: copy/DCA detail fetchers, verification Requirement
+  column, closure eligible/blockers, rewards commission summary,
+  knowledge/journals search, reports selector, fees version, custody
+  summary, gas native balance, incidents severity, verification-queue
+  Open-case, trader help article links. StrategyPanel: lead-apply
+  bio/approach/agreement (approach composed into bio), Allocation
+  columns, DCA cards from live markets, Amount/Next-run/Spent
+  columns, leader cards show real `status` (was a hardcoded
+  "strategies disabled" pill — wrong label caught from the V20
+  screenshot). AdminPanel: overview nav buttons, users Status
+  filter, staff/surveillance UID columns + filters + detail KV,
+  adjustments approval-detail KV, audit filters. SupportPanel:
+  queue filters + Assign-to-me, case Escalate (admin/finance/
+  security) + Resolve, escalations ID/Team, macros Copy, profile
+  language, deposit Copy-TxID. ReferralPanel: dashboard date filter
+  + program-terms link + commission summary, growth type filter.
+  FinancePanel: withdrawals Policy column + detail card, sweeps
+  Created column.
+- i18n: 64 new keys × 9 locales (537/locale, was 473), English
+  fallback, `V20_FALLBACK_EN_KEYS`; no key removed, no value
+  changed. `messages.json` re-serialized to the original 1-space
+  indent so the diff shows only the added keys.
+- Blocked (10) stay honest: reserves / reserve-inclusion / terms /
+  privacy / risk-disclosure / download (no reserve evidence, legal
+  approval, signed build); lead-dashboard P&L (no verified track
+  record); market-maker inventory/exposure (no MM capital);
+  treasury vault balances + reconciliation custody totals (no
+  deployed custody). Partial (28) stay on recorded backend gaps
+  (no market/role-create, staff-revoke, rewards-claim,
+  campaign-join, cancel-all, copy-preview endpoints; no timezone
+  on profile PATCH; no key expiry/rotate; no address-book
+  edit-label; closure takes no reason; blacklist takes no network;
+  KB takes no category; audit has no ID; webhooks have no attempts;
+  CS lookup `q=` only; no server-side order date range; no
+  single-record GET for verification cases; no explorer-URL config;
+  OpenAPI repo-file only; no QR dependency).
+- Seed/demo (local `velix_test` only, not in repo): V19 demo rows
+  were lost when `velix_test` was dropped/recreated for the clean
+  migrate redo; V20 re-seeded via real HTTP flows (announcement
+  `ann_da7670ab1c19701bc7e6cd6c`, maintenance; KB articles
+  `kb_8fd82c55fb91f4b443062a73` + `kb_bfee91344dfc4a82540df1b6`
+  — the latter tagged `category: faq` in PG; leader
+  `lead_389059c8f0605a16fb1281ba` `v20demo` approved with step-up;
+  ticket `tkt_4ef58654b88473a659442808`) plus direct
+  `coverage_records` rows where no endpoint exists (event
+  `evt_v20_demo`, job `job_v20_demo`, channel `chn_v20_demo`).
+  Staff `ops2@velix.local` (platform_owner, admin_operations — the
+  review needs `strategy.manage`, which platform_owner alone does
+  not carry) MFA-enrolled with `VELIX_MFA_KEY`; customer
+  `demo@velix.local` verified in PG (email unavailable). Scripts:
+  `~/workspace/velix-v20-scratch/{seed,relogin,shoot}.js`.
+
+Verified (exact):
+- `gofmt -l` clean; `go vet ./...` pass. `go test -count=1 ./...`
+  without PG: 143 PASS + 5 SKIP = 148; with live PostgreSQL 16.16
+  **148/148, 0 FAIL, 0 SKIP** (23 packages).
+- Cell rebuilt since V19: PostgreSQL 16 was gone; reinstalled via
+  apt (`postgresql-16` after `apt --fix-broken install`; do NOT use
+  `apt-get install -f` on this cell — it removes clang-18),
+  cluster 16/main, role `velix` / DB `velix_test` recreated.
+- Fresh migrate twice on fresh DB `velix_v20_fresh`: 22/22, then
+  "no pending migrations"; `velix_test` dropped/recreated: 22/22.
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass (vue-tsc + Vite, 5.81s, 3 entries).
+- Locale matrix re-run (V17 script, Chrome Headless Shell
+  161.0.8207.0, ~19 min): **1,179/1,179, 131/131 every locale,
+  0 failures**; detail routes 99/99 cells. Invalid-locale probes
+  still 400; aliases still normalise.
+- API smoke (PG-backed `:8080`, `VELIX_STRATEGIES=1`,
+  `VELIX_MFA_KEY` set): `/healthz` ok; `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`, database ok,
+  strategies `enabled_sandbox`, mfa ok; coverage unchanged
+  (trader 38/1/1, admin 34/1/0, CS 16/0/0, public 35/5/0).
+- Screenshots: 67 files, 1440×900, in
+  `~/workspace/your_files/velix-v20-screenshots/`, Chrome Headless
+  Shell 161.0.8207.0 via playwright-core — **first authenticated
+  Velix screenshots** (staff MFA session + verified customer
+  session). Standard 4 + every fixed page. Admin/CS tab shots were
+  re-taken scrolled to the panel nav (first pass showed the
+  "Signed in as" card above the nav, tab content below the fold).
+
+Failed / unrun (honest):
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V19);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; the 64 new V20 keys are English
+  in all locales pending review; register/staff-provision body
+  `locale` still stored unvalidated.
+- The V19 dedicated `detail-matrix.py` was not re-run (hardcoded to
+  dead V18/V19 seed ids; subsumed by the 1,179/1,179 matrix).
+- Trader-shell header always shows "Sign in" (static link, no
+  authed state) even with a live customer session — pre-existing,
+  out of V20 scope, not changed.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

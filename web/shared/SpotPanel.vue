@@ -41,6 +41,10 @@ const buyPrice = ref('')
 const buyQty = ref('')
 const sellPrice = ref('')
 const sellQty = ref('')
+// V20: order type + time in force were hardcoded limit/GTC; the API
+// accepts limit/market and GTC/IOC/FOK/POST_ONLY, so both are selectable.
+const orderType = ref('limit')
+const orderTif = ref('GTC')
 const buyPct = ref(0)
 const sellPct = ref(0)
 const balances = ref<Balance[]>([])
@@ -244,7 +248,7 @@ async function place(side: 'buy' | 'sell') {
     const res = await api<{ order: { status: string } }>('/api/v1/orders', {
       method: 'POST',
       body: JSON.stringify({
-        symbol: symbol.value, side, type: 'limit', time_in_force: 'GTC',
+        symbol: symbol.value, side, type: orderType.value, time_in_force: orderTif.value,
         price: side === 'buy' ? buyPrice.value : sellPrice.value,
         quantity: side === 'buy' ? buyQty.value : sellQty.value,
         client_order_id: `web-${Date.now()}`,
@@ -399,6 +403,20 @@ onMounted(load)
             <form class="vx-sidepanel" @submit.prevent="place('buy')">
               <h4 class="vx-pos">{{ props.t.buy }} {{ current?.base_asset ?? '' }}</h4>
               <p class="vx-avail">{{ props.t.availableBalance }}: {{ buyAvail === null ? '—' : buyAvail }} {{ current?.quote_asset ?? '' }}</p>
+              <label class="block text-sm">{{ props.t.orderType }}
+                <select v-model="orderType" class="mt-1 w-full" :disabled="!enabled">
+                  <option value="limit">limit</option>
+                  <option value="market">market</option>
+                </select>
+              </label>
+              <label class="block text-sm">{{ props.t.timeInForce }}
+                <select v-model="orderTif" class="mt-1 w-full" :disabled="!enabled">
+                  <option value="GTC">GTC</option>
+                  <option value="IOC">IOC</option>
+                  <option value="FOK">FOK</option>
+                  <option value="POST_ONLY">POST_ONLY</option>
+                </select>
+              </label>
               <label class="block text-sm">{{ props.t.price }}
                 <input v-model="buyPrice" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
               </label>
@@ -422,6 +440,20 @@ onMounted(load)
             <form class="vx-sidepanel" @submit.prevent="place('sell')">
               <h4 class="vx-neg">{{ props.t.sell }} {{ current?.base_asset ?? '' }}</h4>
               <p class="vx-avail">{{ props.t.availableBalance }}: {{ sellAvail === null ? '—' : sellAvail }} {{ current?.base_asset ?? '' }}</p>
+              <label class="block text-sm">{{ props.t.orderType }}
+                <select v-model="orderType" class="mt-1 w-full" :disabled="!enabled">
+                  <option value="limit">limit</option>
+                  <option value="market">market</option>
+                </select>
+              </label>
+              <label class="block text-sm">{{ props.t.timeInForce }}
+                <select v-model="orderTif" class="mt-1 w-full" :disabled="!enabled">
+                  <option value="GTC">GTC</option>
+                  <option value="IOC">IOC</option>
+                  <option value="FOK">FOK</option>
+                  <option value="POST_ONLY">POST_ONLY</option>
+                </select>
+              </label>
               <label class="block text-sm">{{ props.t.price }}
                 <input v-model="sellPrice" inputmode="decimal" class="mt-1 w-full" :disabled="!enabled" />
               </label>

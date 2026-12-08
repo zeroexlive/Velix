@@ -20,7 +20,7 @@ interface Withdrawal {
 }
 interface Entry {
   id: string; network: string; asset_id: string; address: string
-  memo?: string; usable_at: string
+  label?: string; memo?: string; usable_at: string
 }
 interface Estimate {
   status: string; reason?: string; gross?: string; fee?: string; net?: string
@@ -32,6 +32,8 @@ const selected = ref('')
 const history = ref<Withdrawal[]>([])
 const addressBook = ref<Entry[]>([])
 const destination = ref('')
+const addressLabel = ref('')
+const stepUpPassword = ref('')
 const memo = ref('')
 const amount = ref('')
 const notice = ref('')
@@ -114,12 +116,63 @@ async function addAddress() {
   notice.value = ''
   try {
     await api('/api/v1/wallet/address-book',
-      { method: 'POST', body: JSON.stringify(payload()) })
+      { method: 'POST', body: JSON.stringify({ ...payload(), label: addressLabel.value }) })
+    addressLabel.value = ''
     await load()
   } catch (e) {
     notice.value = e instanceof ApiFailure ? e.message : 'failed'
   }
 }
+
+// V20: address-book remove and withdrawal cancel both sit behind
+// step-up (password re-auth), so the panel takes the password here.
+async function stepUp() {
+  await api('/api/v1/auth/step-up', {
+    method: 'POST',
+    body: JSON.stringify({ password: stepUpPassword.value }),
+  })
+  stepUpPassword.value = ''
+}
+
+async function removeAddress(id: string) {
+  notice.value = ''
+  try {
+    await stepUp()
+    await api(`/api/v1/wallet/address-book/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    await load()
+  } catch (e) {
+    notice.value = e instanceof ApiFailure ? e.message : 'failed'
+  }
+}
+
+async function cancelWithdrawal() {
+  if (!detail.value) return
+  notice.value = ''
+  try {
+    await stepUp()
+    const res = await api<{ withdrawal: Withdrawal }>(
+      `/api/v1/wallet/withdrawals/${encodeURIComponent(detail.value.id)}/cancel`,
+      { method: 'POST', body: '{}' })
+    detail.value = res.withdrawal
+    await load()
+  } catch (e) {
+    notice.value = e instanceof ApiFailure ? e.message : 'failed'
+  }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notice.value = props.t.copied ?? text
+  } catch {
+    notice.value = text
+  }
+}
+
+function entryCooling(e: Entry): boolean {
+  return new Date(e.usable_at).getTime() > Date.now()
+}
+const CANCELLABLE = ['held', 'under_review', 'approved']
 
 async function request() {
   notice.value = ''
@@ -180,6 +233,7 @@ onMounted(load)
           </label>
           <label>{{ props.t.amount }}<input v-model="amount" inputmode="decimal" /></label>
           <label>{{ props.t.destinationAddress }}<input v-model="destination" /></label>
+          <label>{{ props.t.label }}<input v-model="addressLabel" :placeholder="props.t.label" /></label>
           <label>{{ props.t.memoTag }}<input v-model="memo" /></label>
         </div>
         <div class="mt-4 flex flex-wrap gap-2">
@@ -216,16 +270,22 @@ onMounted(load)
     </div>
     <div class="vx-tablecard">
       <h3>{{ props.t.addressBook }}</h3>
+      <div class="vx-filters">
+        <label>{{ props.t.stepUp }}<input v-model="stepUpPassword" type="password" :placeholder="props.t.stepUp" /></label>
+      </div>
       <table>
-        <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.destinationAddress }}</th><th>{{ props.t.memoTag }}</th><th>{{ props.t.updated }}</th></tr></thead>
+        <thead><tr><th>{{ props.t.networkStatus }}</th><th>{{ props.t.destinationAddress }}</th><th>{{ props.t.label }}</th><th>{{ props.t.memoTag }}</th><th>{{ props.t.cooldown }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
         <tbody>
           <tr v-for="e in addressBook" :key="e.id">
             <td>{{ e.network }}:{{ e.asset_id }}</td>
             <td class="break-all">{{ e.address }}</td>
+            <td>{{ e.label ?? '—' }}</td>
             <td>{{ e.memo ?? '—' }}</td>
             <td>{{ e.usable_at.slice(0, 10) }}</td>
+            <td><span class="vx-status" :class="entryCooling(e) ? 'warn' : 'ok'">{{ entryCooling(e) ? 'cooling' : 'usable' }}</span></td>
+            <td><button type="button" class="vx-btn" @click="removeAddress(e.id)">{{ props.t.removeAddress }}</button></td>
           </tr>
-          <tr v-if="addressBook.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          <tr v-if="addressBook.length === 0"><td colspan="7" class="text-subdued">{{ props.t.noResults }}</td></tr>
         </tbody>
       </table>
     </div>
@@ -280,6 +340,10 @@ onMounted(load)
           <div><small>{{ props.t.status }}</small><b><span class="vx-status warn">{{ detail.status }}</span></b></div>
           <div><small>{{ props.t.updated }}</small><b>{{ String(detail.updated_at ?? '—').slice(0, 16).replace('T', ' ') }}</b></div>
         </div>
+        <p class="mt-3 flex flex-wrap gap-2">
+          <button v-if="CANCELLABLE.includes(detail.status)" type="button" class="vx-btn" @click="cancelWithdrawal">{{ props.t.cancel }}</button>
+          <button v-if="detail.chain_tx_hash" type="button" class="vx-btn" @click="copyText(detail.chain_tx_hash)">{{ props.t.copyTxId }}</button>
+        </p>
       </div>
       <div class="vx-formcard">
         <h3>{{ props.t.eventTimeline }}</h3>

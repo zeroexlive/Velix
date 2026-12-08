@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
+import { formatAssetAtomic } from './format'
 import identityArt from './assets/identity.svg'
 import tradeArt from './assets/trade.svg'
 
@@ -9,16 +10,20 @@ import tradeArt from './assets/trade.svg'
 // never estimated. No profit share.
 const props = defineProps<{ t: Record<string, string> }>()
 
-interface Leader { leader_id: string; handle: string; followers: number; local_fills: number; performance: string }
-interface Sub { id: string; symbol: string; state: string }
-interface Plan { id: string; symbol: string; interval: string; state: string; next_slot_utc: string }
+interface Leader { leader_id: string; handle: string; followers: number; local_fills: number; performance: string; status?: string }
+interface Sub { id: string; symbol: string; state: string; allocation_quote_atomic?: string }
+interface Plan { id: string; symbol: string; interval: string; state: string; next_slot_utc: string; amount_quote_atomic?: string; spent_quote_atomic?: string }
 
 const enabled = ref(false)
 const leaders = ref<Leader[]>([])
 const subs = ref<Sub[]>([])
 const plans = ref<Plan[]>([])
+const markets = ref<{ symbol: string; status: string }[]>([])
 const error = ref('')
 const handle = ref('')
+const bio = ref('')
+const approach = ref('')
+const agreement = ref(false)
 const notice = ref('')
 const leadRows = ref<Record<string, unknown>[]>([])
 
@@ -30,6 +35,12 @@ async function load() {
     leaders.value = pub.leaders
   } catch (e) {
     error.value = e instanceof ApiFailure ? e.message : 'unavailable'
+  }
+  try {
+    const m = await api<{ markets: { symbol: string; status: string }[] }>('/api/v1/public/markets')
+    markets.value = m.markets
+  } catch {
+    markets.value = []
   }
   try {
     const dash = await api<Record<string, unknown>>('/api/v1/copy/leader-dashboard')
@@ -50,9 +61,13 @@ async function load() {
 async function applyLeader() {
   notice.value = ''
   try {
+    // applyLeaderBody takes handle/bio/agreement_version only; the
+    // trading approach has no dedicated field, so it is composed into
+    // the bio (labelled), the same intake pattern as affiliate/listing.
+    const composed = [bio.value, approach.value ? `Trading approach: ${approach.value}` : ''].filter(Boolean).join('\n')
     await api('/api/v1/copy/leader-applications', {
       method: 'POST',
-      body: JSON.stringify({ handle: handle.value, bio: '', agreement_version: 'v1' }),
+      body: JSON.stringify({ handle: handle.value, bio: composed, agreement_version: 'v1' }),
     })
     notice.value = 'pending'
     await load()
@@ -75,7 +90,14 @@ onMounted(load)
         <form class="flex flex-wrap gap-2" @submit.prevent="applyLeader">
           <input v-model="handle" class="rounded-[11px] border border-line px-3 py-2 text-sm"
             :placeholder="props.t.copyLeaders" :disabled="!enabled" />
-          <button type="submit" class="vx-btn vx-btn-accent" :disabled="!enabled">{{ props.t.confirm }}</button>
+          <input v-model="bio" class="rounded-[11px] border border-line px-3 py-2 text-sm"
+            :placeholder="props.t.biography" :disabled="!enabled" />
+          <input v-model="approach" class="rounded-[11px] border border-line px-3 py-2 text-sm"
+            :placeholder="props.t.tradingApproach" :disabled="!enabled" />
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="agreement" type="checkbox" required :disabled="!enabled" /> {{ props.t.acceptAgreement }}
+          </label>
+          <button type="submit" class="vx-btn vx-btn-accent" :disabled="!enabled || !agreement">{{ props.t.confirm }}</button>
         </form>
         <p v-if="notice" class="text-sm">{{ notice }}</p>
         <p v-if="error" class="text-sm">{{ error }}</p>
@@ -88,17 +110,17 @@ onMounted(load)
         <span class="vx-eyebrow">{{ props.t.copyLeaders }}</span>
         <h3>{{ l.handle }}</h3>
         <p>{{ l.followers }} · {{ l.local_fills }} · {{ l.performance }}</p>
-        <span class="vx-status warn">{{ props.t.strategiesDisabled }}</span>
+        <span class="vx-status warn">{{ l.status ?? '—' }}</span>
       </div>
     </div>
     <div v-else class="vx-tablecard"><div class="vx-directory-empty">{{ props.t.noLeaders }}</div></div>
     <div class="vx-tablecard">
       <h3>{{ props.t.activityRecords }}</h3>
       <table>
-        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.allocation }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
-          <tr v-for="sub in subs" :key="sub.id"><td><b>{{ sub.symbol }}</b></td><td><span class="vx-status warn">{{ sub.state }}</span></td></tr>
-          <tr v-if="subs.length === 0"><td colspan="2" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          <tr v-for="sub in subs" :key="sub.id"><td><b>{{ sub.symbol }}</b></td><td>{{ sub.allocation_quote_atomic != null ? formatAssetAtomic(sub.allocation_quote_atomic, 'USDT') : '—' }}</td><td><span class="vx-status warn">{{ sub.state }}</span></td></tr>
+          <tr v-if="subs.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
         </tbody>
       </table>
     </div>
@@ -124,10 +146,10 @@ onMounted(load)
     </div>
     <div v-for="sec in [props.t.copyPortfolio, props.t.copySetup, props.t.copyHistory, props.t.leadTraderProfile, props.t.copyDetail]" :key="sec" class="vx-tablecard">
       <h3>{{ sec }}</h3>
-      <table><thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.status }}</th></tr></thead>
+      <table><thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.allocation }}</th><th>{{ props.t.status }}</th></tr></thead>
       <tbody>
-        <tr v-for="sub in subs" :key="sec + sub.id"><td><b>{{ sub.symbol }}</b></td><td><span class="vx-status warn">{{ sub.state }}</span></td></tr>
-        <tr v-if="subs.length === 0"><td colspan="2" class="text-subdued">{{ enabled ? props.t.noResults : props.t.strategiesDisabled }}</td></tr>
+        <tr v-for="sub in subs" :key="sec + sub.id"><td><b>{{ sub.symbol }}</b></td><td>{{ sub.allocation_quote_atomic != null ? formatAssetAtomic(sub.allocation_quote_atomic, 'USDT') : '—' }}</td><td><span class="vx-status warn">{{ sub.state }}</span></td></tr>
+        <tr v-if="subs.length === 0"><td colspan="3" class="text-subdued">{{ enabled ? props.t.noResults : props.t.strategiesDisabled }}</td></tr>
       </tbody></table>
     </div>
     <div class="vx-banner">
@@ -140,39 +162,48 @@ onMounted(load)
       <div class="vx-banner-art"><img :src="tradeArt" alt="" /></div>
     </div>
     <div class="vx-cardgrid3">
-      <div v-for="pair in ['ETH / USDT', 'SOL / USDT']" :key="pair" class="vx-leadercard">
-        <div class="vx-initial">{{ pair.slice(0, 1) }}</div>
+      <div v-for="m in markets" :key="m.symbol" class="vx-leadercard">
+        <div class="vx-initial">{{ m.symbol.slice(0, 1) }}</div>
         <span class="vx-eyebrow">{{ props.t.dcaPlans }}</span>
-        <h3>{{ pair }}</h3>
+        <h3>{{ m.symbol.replace(/USDT$/, '/USDT') }}</h3>
         <p>{{ props.t.foundationNotice }}</p>
-        <span class="vx-status warn">{{ enabled ? props.t.dcaPlans : props.t.strategiesDisabled }}</span>
+        <span class="vx-status warn">{{ m.status }}</span>
+      </div>
+      <div v-if="markets.length === 0" class="vx-leadercard">
+        <span class="vx-eyebrow">{{ props.t.dcaPlans }}</span>
+        <h3>—</h3>
+        <p>{{ props.t.noResults }}</p>
       </div>
     </div>
     <div v-for="sec in [props.t.createDcaPlan, props.t.dcaDetail, props.t.dcaHistory, props.t.recurringPlans]" :key="sec" class="vx-tablecard">
       <h3>{{ sec }}</h3>
       <table>
-        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.amountPerRun }}</th><th>{{ props.t.nextRun }}</th><th>{{ props.t.spent }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
           <tr v-for="plan in plans" :key="sec + plan.id">
             <td><b>{{ plan.symbol }}</b> · {{ plan.interval }}</td>
+            <td>{{ plan.amount_quote_atomic != null ? formatAssetAtomic(plan.amount_quote_atomic, 'USDT') : '—' }}</td>
             <td>{{ plan.next_slot_utc.slice(0, 16).replace('T', ' ') }}</td>
+            <td>{{ plan.spent_quote_atomic != null ? formatAssetAtomic(plan.spent_quote_atomic, 'USDT') : '—' }}</td>
             <td><span class="vx-status warn">{{ plan.state }}</span></td>
           </tr>
-          <tr v-if="plans.length === 0"><td colspan="3" class="text-subdued">{{ enabled ? props.t.noDcaPlans : props.t.strategiesDisabled }}</td></tr>
+          <tr v-if="plans.length === 0"><td colspan="5" class="text-subdued">{{ enabled ? props.t.noDcaPlans : props.t.strategiesDisabled }}</td></tr>
         </tbody>
       </table>
     </div>
     <div class="vx-tablecard">
       <h3>{{ props.t.dcaPlans }}</h3>
       <table>
-        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.updated }}</th><th>{{ props.t.status }}</th></tr></thead>
+        <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.amountPerRun }}</th><th>{{ props.t.nextRun }}</th><th>{{ props.t.spent }}</th><th>{{ props.t.status }}</th></tr></thead>
         <tbody>
           <tr v-for="plan in plans" :key="plan.id">
             <td><b>{{ plan.symbol }}</b> · {{ plan.interval }}</td>
+            <td>{{ plan.amount_quote_atomic != null ? formatAssetAtomic(plan.amount_quote_atomic, 'USDT') : '—' }}</td>
             <td>{{ plan.next_slot_utc.slice(0, 16).replace('T', ' ') }}</td>
+            <td>{{ plan.spent_quote_atomic != null ? formatAssetAtomic(plan.spent_quote_atomic, 'USDT') : '—' }}</td>
             <td><span class="vx-status warn">{{ plan.state }}</span></td>
           </tr>
-          <tr v-if="plans.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noDcaPlans }}</td></tr>
+          <tr v-if="plans.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noDcaPlans }}</td></tr>
         </tbody>
       </table>
     </div>

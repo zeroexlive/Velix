@@ -1043,3 +1043,287 @@ Vite dev 127.0.0.1:5173, tall captures cropped with
   not by a screenshot.
 - Register/staff-provision body `locale` values are still stored
   unvalidated (V17 open item, unchanged).
+
+## V20 — Full reference-fidelity audit (2026-12-08, branch `v20-reference-fidelity`, not pushed)
+
+Audits every one of the 131 routes in `screens.json` against its
+`PAGE-SPEC.md` / `PAGE-SPEC-V8.md` spec (sections, fields, actions,
+states) and fixes what is fixable with the existing backend — no
+external evidence faked, no production/markets/deposits enabled.
+The full per-page table (route, spec reference, before verdict, V20
+fix or blocker) is in `docs/reference-fidelity.md`.
+
+Before → after (spec fidelity, not route coverage — see the
+two-metrics note in `docs/reference-fidelity.md`):
+
+| Surface | Match before | Partial before | Blocked before | Match after | Partial after | Blocked after |
+|---|---|---|---|---|---|---|
+| Public | 8 | 26 | 6 | 32 | 2 | 6 |
+| Trader | 0 | 39 | 1 | 31 | 8 | 1 |
+| Admin | 1 | 31 | 3 | 21 | 11 | 3 |
+| CS | 1 | 15 | 0 | 9 | 7 | 0 |
+| **Total** | **10** | **111** | **10** | **93** | **28** | **10** |
+
+83 pages moved from partial to match by frontend-only fixes against
+existing APIs. 10 pages stay blocked on external evidence
+(reserves / reserve-inclusion / terms / privacy / risk-disclosure /
+download — no custody reserve evidence, legal approval, or signed
+native build; trader lead-dashboard per-market P&L — no verified
+track record; admin market-maker inventory/exposure — no MM
+capital/programme; treasury vault balances and reconciliation
+custody totals — no deployed custody). 28 pages stay partial on
+backend gaps recorded in `docs/reference-fidelity.md` (no
+market-create / role-create / staff-revoke / rewards-claim /
+campaign-join / cancel-all / copy-preview endpoints; no timezone on
+profile PATCH; no API-key expiry/rotate; no address-book edit-label;
+closure POST takes no reason; blacklist propose takes no network; KB
+create takes no category; audit events carry no ID; webhooks carry
+no attempts; CS lookup is `q=` only; order history has no
+server-side date range; no single-record GET for verification cases;
+no explorer-URL config; OpenAPI is a repo file, not served; no QR
+dependency; copy-trader performance fields do not exist).
+
+What changed (all frontend, `web/shared/`; no Go change):
+
+- PublicPanel: markets favorites (star, `velix-favorites`
+  localStorage, favorites sort first); fees network-fee column from
+  the public `network` map + filter + schedule detail card;
+  status incidents table + subscribe-unavailable note; help-article
+  and event-detail hash routes (`#/help-article/<id>`,
+  `#/event-detail/<id>`, honest not-found); help article titles
+  link to their detail; FAQ as `<details>` accordion + Help center
+  / Contact support buttons; copy-trading search + sort
+  (followers/fills) + honest `—` 30d-return / max-drawdown /
+  closed-trades columns + Start-copying + My-copy-portfolio +
+  Become-lead-trader buttons; announcements stray detail block
+  removed; events Campaign/Eligibility/Ends/Status columns +
+  category filter + View-campaign + My-rewards; careers Role /
+  Location / Employment type / Posted columns; community Channel /
+  Purpose / Status columns; network-status Asset/Network filters;
+  DCA branch with a live-markets table + Create-DCA-plan / DCA-plans
+  / Read-DCA-guide buttons; about / referral / trust-center /
+  strategy-risk / reserve-inclusion / feedback / support-inquiry
+  navigation buttons to their real destinations (terms, security,
+  reserve disclosures, risk disclosure, program terms, copy
+  trading, DCA guide, help center, sign-in); affiliate + listing
+  intake forms with their real fields composed into the existing
+  intake subject/message; developer View-API-docs link to the repo
+  OpenAPI file; reserves Verify-reserve-inclusion button (page
+  itself stays blocked).
+- TraderPanel: dashboard Pending column (`—`); balances
+  Withdrawal-hold column (`—`); deposits Copy-address per row +
+  Asset/Network/Status filters + Deposit-ID + Confirmations columns
+  (the "View deposit history" button now scrolls to
+  `#deposit-history` instead of the orders tab); deposit detail
+  Copy-TxID + Contact-support; orders date-range filter; open
+  orders Side/Type/Filled columns + per-row Cancel; order detail
+  fills table (own trades matched by maker/taker order id) +
+  Cancel-remaining + Open-market; trade history Side/Fee columns
+  (side/fee derived from own UID via `/api/v1/auth/me`) + pair/date
+  filters; reports date-range + Apply + ranged CSV links;
+  statements CSV carries the range; security Enable-MFA +
+  Manage-sessions cross-links to `#auth`; API keys IP-allowlist
+  input + column; notifications per-row button correctly labelled
+  Mark-read; settings language select (9 locales) + Save via
+  `PATCH /api/v1/account/profile`.
+- SpotPanel: order type (limit/market) + time-in-force (GTC/IOC/FOK/
+  POST_ONLY) selects on both buy and sell forms (was hardcoded
+  limit/GTC).
+- WithdrawalPanel: address-book Label input + Label/Cooldown/Status
+  columns + step-up-gated Remove; withdrawal detail Cancel when
+  held/under_review/approved (step-up) + Copy-TxID.
+- TicketsPanel: Updated column; Category input now sent on create
+  (was disabled); attach-file in the conversation (FormData + CSRF,
+  quarantined server-side); reopen hint on resolved/closed tickets
+  (customer reply reopens — service behaviour).
+- AuthPanel: reset-password Confirm-password with mismatch check;
+  sessions Last-active column (`last_seen_at`); login MFA field
+  recovery-code hint (backend accepts TOTP/recovery).
+- CoveragePanel: detail tab fetches copy-subscription and DCA-plan
+  records; trader verification Requirement column
+  (`data.document_type`); closure renders eligible + blockers (not
+  raw JSON); rewards commission summary (accrued/paid) + date-range
+  filter + View-events; knowledge search + click-to-read; journals
+  search + Export CSV; reports type selector + Download CSV; fees
+  Schedule-version column; custody summary block
+  (provider/health/configured/events-by-status/reconciliation); gas
+  Native-balance column; incidents Severity column; admin
+  verification-queue Open-case button; trader help article titles
+  link to `#/help-article/<id>`.
+- StrategyPanel: lead-apply Biography + Trading-approach inputs +
+  Accept-agreement checkbox (approach is composed into the bio as
+  `Trading approach: <approach>` — no dedicated backend field, same
+  intake-composition pattern as affiliate/listing); copy tables gain
+  Allocation; DCA cards built from live markets (was hardcoded
+  ETH/SOL); DCA tables gain Amount-per-run / Next-run / Spent
+  (the old "Updated" column was `next_slot_utc`, now correctly
+  headed Next run); leader cards now show the leader's real
+  `status` instead of the hardcoded "strategies disabled" pill —
+  a wrong label caught from the V20 screenshot (the pill claimed
+  strategies were disabled even when enabled and the leader
+  approved).
+- AdminPanel: overview Open-incidents + View-reconciliation
+  buttons; users Status filter; staff UID column; surveillance UID
+  column + UID/Pair filters + per-row detail KV card; adjustments
+  rows open a real approval-detail KV card (was a static
+  "noResults" placeholder); audit Actor/Action/Date client-side
+  filters.
+- SupportPanel: overview queue Assignee column + Open-queue /
+  New-ticket buttons; queue Priority/Status filters + Assign-to-me;
+  case workspace Escalate target select (admin/finance/security) +
+  Escalate + Resolve buttons; escalations ID + Team columns + Open;
+  macros Copy button per row; profile language select + Save;
+  deposit investigation Copy-TxID button (shown when the record
+  carries `chain_tx_hash`).
+- ReferralPanel: referral-dashboard date-range filter + View-program-
+  terms link + commission summary (accrued/paid/policy/rate) in place
+  of the raw JSON dump; admin growth type filter
+  (policies/affiliate/commission).
+- FinancePanel: withdrawals Policy column (`fee_policy_id` v`n`) +
+  per-row detail card (destination, gross/fee/net, policy, TxID,
+  created); sweeps Created column.
+- i18n: 64 new keys × 9 locales (**537/locale, was 473**), English
+  in all locales, listed in `V20_FALLBACK_EN_KEYS`
+  (`web/shared/publicNav.ts`), flagged unreviewed. No key removed,
+  no value changed. OpenAPI unchanged (v1.13.0-sandbox, 258 paths)
+  — V20 changes no API.
+
+Demo data (local `velix_test` only, no seed endpoint, not in repo):
+the V19 demo rows were lost when `velix_test` was dropped and
+recreated for the clean V20 migrate redo (see below), so V20
+re-seeded through the real HTTP flows where they exist, plus the
+V18 direct-row method where no endpoint exists: one published
+announcement `ann_da7670ab1c19701bc7e6cd6c`
+(`v20-sandbox-maintenance`, `maintenance`, "Sandbox maintenance
+window (V20 demo)"); two published KB articles
+`kb_8fd82c55fb91f4b443062a73` ("How do I start trading on Velix?")
+and `kb_bfee91344dfc4a82540df1b6` ("What fees does Velix charge?",
+tagged `category: faq` in PG — no category field on the KB create
+body, a recorded backend gap); one approved leader
+`lead_389059c8f0605a16fb1281ba` (handle `v20demo`, customer applied
+via the real endpoint, staff approved via the review endpoint with
+step-up; strategies enabled in the test server with
+`VELIX_STRATEGIES=1`); one ticket
+`tkt_4ef58654b88473a659442808` ("V20 demo ticket — where is my
+deposit?"); one published event `evt_v20_demo` ("Sandbox trading
+campaign"), one job `job_v20_demo`, one verified channel
+`chn_v20_demo` (direct `coverage_records` rows — no staff create
+endpoint exists for these kinds). Staff `ops2@velix.local`
+(`platform_owner`, `admin_operations`, MFA enrolled via the real
+enrol flow with `VELIX_MFA_KEY` set) and customer
+`demo@velix.local` (registered via the API, marked verified in PG
+because email delivery is unavailable). Seed + screenshot scripts:
+`~/workspace/velix-v20-scratch/seed.js`, `relogin.js`, `shoot.js`.
+
+Verification (branch `v20-reference-fidelity`, main 56e4ebb):
+
+- `gofmt -l` clean; `go vet ./...` pass, exit 0. (No Go files
+  changed in V20; the Go verification below re-proves the tree.)
+- `go test -count=1 ./...` without PG: all 23 packages ok, **143
+  PASS + 5 SKIP = 148 executions** (the 5 `TestPostgres…` tests
+  skip without a database URL).
+- `go test` with live PostgreSQL 16.16
+  (`VELIX_TEST_DATABASE_URL` → `velix_test`): **148/148 PASS,
+  0 FAIL, 0 SKIP** (all 5 `TestPostgres…` PASS).
+- Cell note: this cell was rebuilt since V19, so PostgreSQL 16 was
+  gone. Reinstalled from apt (`postgresql-16`, after `apt
+  --fix-broken install` repaired the package state; note for other
+  work on this cell: `apt-get install -f` removes clang-18 — do not
+  use it here), cluster 16/main on 5432, role `velix` /
+  database `velix_test` recreated.
+- Fresh migrate twice on fresh DB `velix_v20_fresh`: **22/22
+  applied**, then "no pending migrations". `velix_test` was dropped
+  and recreated for a clean record: **22/22 applied**, then "no
+  pending migrations" (this is what lost the V19 demo rows).
+- `govulncheck ./...`: "No vulnerabilities found", exit 0.
+- `npm run build` pass (vue-tsc + Vite, 5.81s final, 3 entries;
+  chunk-size warning only). The `messages.json` diff was
+  re-serialized to the original 1-space indent so the commit shows
+  only the 64 added keys per locale (585 insertions, 9 deletions).
+- API smoke (PG-backed API on 127.0.0.1:8080, `VELIX_STRATEGIES=1`,
+  `VELIX_MFA_KEY` set): `/healthz` ok; `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`, database ok,
+  strategies `enabled_sandbox`, mfa ok; markets/fees/help 200;
+  coverage unchanged (admin 34/1/0, trader 38/1/1, CS 16/0/0,
+  public 35/5/0); no custody, matching, ledger, RBAC, launch-gate
+  or production change; no live Custodium/Ourbit calls; no real
+  funds.
+- `api/openapi.yaml` parses, v1.13.0-sandbox, 258 paths (unchanged).
+- Locale matrix re-run (script
+  `~/workspace/velix-v17-scratch/locale-matrix.py`, Chrome Headless
+  Shell 161.0.8207.0, ~19 min): **1,179/1,179 — 131/131 in en, fa,
+  zh-CN, ar, tr, ru, de, vi, ja. 0 failures.** All 11 detail-ish
+  routes pass 99/99 cells (copy-trader, announcement-detail,
+  help-article, event-detail, order/deposit/withdrawal/ticket/copy/
+  dca/user/approval detail). Invalid-locale probes still 400 on all
+  four probed endpoints; aliases still normalise (`zh`→`zh-CN`,
+  `en-US`→`en`, no fallback flag). Results in
+  `/tmp/velix-v20-matrix.json` (the script's default checkpoint
+  path is `~/workspace/velix-v17-scratch/matrix-checkpoint.jsonl`).
+  The V19 dedicated `detail-matrix.py` was not re-run: it is
+  hardcoded to the V18/V19 seed ids, which no longer exist after
+  the `velix_test` recreate; its coverage is subsumed by the
+  1,179/1,179 matrix above.
+
+Screenshots (1440×900, `~/workspace/your_files/velix-v20-screenshots/`,
+67 files, Chrome Headless Shell 161.0.8207.0 via playwright-core,
+Go API 127.0.0.1:8080 PG-backed + Vite dev 127.0.0.1:5173,
+**authenticated sessions** — staff `ops2@velix.local`
+(MFA-enrolled) and verified customer `demo@velix.local` — a first
+for Velix screenshots; earlier phases were unauthenticated):
+
+- Standard 4: `velix-v20-home-en.png`, `velix-v20-home-fa.png`
+  (full RTL), `velix-v20-admin-en.png`, `velix-v20-support-en.png`.
+- Public (fixed pages): markets (Favorites column), fees (Network
+  fee + schedule), status (incidents), announcements,
+  announcement-detail (maintenance category), help, help-article
+  (real article), faq (real FAQ article), copy-trading (search/sort,
+  honest `—` performance columns), copy-trader (approved `v20demo`
+  leader), strategy-risk, about, trust-center, referral, affiliate,
+  events (published campaign row), event-detail, careers (published
+  role), network-status (filters), community (verified channel),
+  developer, listing, dca (live-markets table), login (MFA
+  recovery-code hint), reset (confirm password).
+- Trader (customer session): dashboard, spot (type/TIF selects),
+  balances (Withdrawal-hold), deposits (Copy-address, filters),
+  withdrawals (label/cooldown), orders (date range, Side/Type/
+  Filled), strategies (lead-apply form with Biography + Trading
+  approach + agreement; leader card now shows **approved**, not
+  the false "disabled" pill), reports (date range), security
+  (cross-links), api-keys (IP allowlist), tickets (Updated/
+  Category), settings (language save), referral-dashboard
+  (commission summary, date filter), coverage help (article links),
+  verification (Requirement), rewards (commission), closure
+  (eligible/blockers), transfers.
+- Admin (staff session): users (Status filter, 4 users),
+  strategies, audit (filters), orders (surveillance + detail),
+  deposits (Policy + detail), content (announcements), finance
+  (Policy + detail card, sweeps Created), coverage verification /
+  journals / reports / custody (provider/health/reconciliation) /
+  gas (Native balance) / fees (Schedule version) / incidents
+  (Severity), growth (type filter).
+- Support (staff session): queue (Priority/Status filters,
+  Assignee, Assign-to-me), case (open demo ticket, Escalate +
+  Resolve), escalations, macros (Copy), profile (language save).
+- The admin/CS tab shots were re-taken scrolled to the panel nav:
+  the first pass showed the "Signed in as" card above the nav and
+  the tab content below the fold.
+
+### Failed / unrun (honest) — V20
+
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V19);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review of the 9 locales: not done; the 64 new V20
+  keys are English in all locales pending review.
+- The dedicated V19 `detail-matrix.py` was not re-run (hardcoded to
+  dead V18/V19 seed ids; subsumed by the 1,179/1,179 matrix).
+- The trader-shell header always shows "Sign in" (static link,
+  no authed state) even with a live customer session — pre-existing,
+  out of V20 scope, not changed.
+- Register/staff-provision body `locale` values are still stored
+  unvalidated (V17 open item, unchanged).
+- Demo data above is local `velix_test` only (not in the repo, not
+  in the commit); the commit itself contains no demo accounts.
