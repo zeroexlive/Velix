@@ -1420,3 +1420,90 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V17 — 9-locale E2E verification (2026-12-08, branch `v17-locale-e2e`, not pushed)
+
+Matrix first, run for real: `~/workspace/velix-v17-scratch/locale-matrix.py`
+enumerates 131 routes × 9 locales = 1,179 cells and checks every one
+against the running app (Go API :8080 + Vite :5173, Chrome Headless
+Shell 161.0.8207.0 `--dump-dom`, 6 workers, ~20 min/run, per-cell
+JSONL checkpoint). Per cell: `<html lang>`/`<dir>` correct, shell
+mounted, no `{{ }}`, the route's own destination label translated
+in that locale in the right place (PublicPanel `<h2>`, active
+`bg-accent` tab button, tab label present for admin/CS tabs which
+have no URL selector, auth view title); public GET endpoints also
+hit with `?locale=` (200 + correct `locale_fallback_en` on
+locale-aware ones). Mappings asserted against the Vue sources first.
+Baseline 1,161/1,179 (129/131 per locale); all 18 failures were
+Public `copy-trader` + `announcement-detail` (no section → hash
+silently rendered home).
+
+Delivered: both routes now have `PublicPanel` sections rendering
+real data (leaders list / published announcements list; per-item
+`#/<slug>/<id>` detail still open, nothing links to it yet) — the
+section nav shows each label twice (shared heading key), visible
+in the screenshots. Unknown `?locale=` now 400s: new
+`internal/platform/web/locale.go` (`resolveQueryLocale` /
+`requireQueryLocale`, via `i18n.Lookup`, aliases normalize) wired
+into all six locale-aware public handlers (home, faq,
+announcements, announcement-detail, help, help-article); before,
+`?locale=xx` returned 200 claiming `locale_fallback_en:true` and
+`?locale=en-US` claimed fallback for English. New
+`TestPublicLocaleValidation` (9 locales × 4 endpoints, 400s,
+alias normalization, 404 for valid locale + unknown id).
+Post-fix full matrix re-run: **1,179/1,179, 131/131 every locale,
+0 failures**. Key parity 452/452, zero missing/empty; English-
+identical values per locale (fa 34, zh-CN 136, ar 136, tr 139,
+ru 136, de 150, vi 141, ja 136) mix legitimate acronyms/loanwords
+with English fallback copy (grouped nav titles, `spotTrading`,
+newer admin/staff keys) — no translations invented, no
+native-speaker review claimed. `docs/public-site.md` rows for the
+two routes updated to "implemented (list)"; README/ROADMAP numbers
+updated (146 tests, 452 keys).
+
+Verified (exact):
+- `gofmt -l cmd internal sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (23 pkgs, 141 PASS +
+  5 SKIP = 146 `func Test…`, was 145; new
+  `TestPublicLocaleValidation`) and with live PostgreSQL 16
+  (`VELIX_TEST_DATABASE_URL`, DB `velix_test` recreated fresh
+  after a cell service restart wiped the cluster — role/DB
+  recreated per the V12 setup, migrations applied 21/21)
+  **146/146**; all 5 `TestPostgres…` PASS.
+- Fresh migrate twice on fresh DB `velix_v17_fresh`: 21/21, then
+  "no pending migrations".
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass, 3 entries.
+- API smoke (in-memory sandbox): `/healthz` ok; `/readyz`
+  `trade_ready:false`, gates blocked, `no_go`; coverage serves
+  admin 34/1/0, trader 38/1/1, CS 16/0/0, public 35/5/0; home fa
+  200, faq ja 200 (flag true), markets bogus tab 400, leaders 200
+  (disabled, empty); `?locale=xx` 400 `invalid_locale`,
+  `?locale=en-US` fallback false, `?locale=zh` fallback true;
+  live register 201 + login 200 + me 200 (`v17smoke@example.com`).
+- OpenAPI parses, v1.12.0-sandbox, 257 paths (unchanged).
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0
+  (`/tmp/chs/` → `~/workspace/tools/chrome-headless-shell-linux64/`,
+  kept persistent after the restart wiped `/tmp`) in
+  `~/workspace/your_files/velix-v17-screenshots/` (all 1440×900;
+  panel shots are crops from taller full-page captures): home,
+  markets, faq, network-status (en), home + markets in fa (RTL),
+  home in zh-CN, plus `velix-v17-copy-trader.png` and
+  `velix-v17-announcement-detail.png` proving the two fixed routes
+  render their own sections. RTL renders cleanly (mirrored nav/
+  hero/panels, Persian copy); the fa/zh-CN shots show the grouped
+  nav titles still in English (fallback, documented above).
+
+Failed / unrun (honest):
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V16);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; per-item detail views not built;
+  register/staff-provision body `locale` still stored unvalidated
+  (only profile-locale update + `?locale=` query validate).
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

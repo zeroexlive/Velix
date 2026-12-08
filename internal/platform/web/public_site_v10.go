@@ -61,9 +61,9 @@ func (s *Server) registerPublicSiteV10Routes() {
 // only: published announcements, local markets, published events and
 // verified channels, and the seeded FAQ. Empty lists stay empty.
 func (s *Server) handlePublicHome(w http.ResponseWriter, r *http.Request) {
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	locale, ok := requireQueryLocale(w, r, s.cfg.DefaultLocale)
+	if !ok {
+		return
 	}
 	announcements, err := s.publishedAnnouncements(r, locale)
 	if err != nil {

@@ -24,7 +24,7 @@ order and exit criteria rather than calendar dates.
 | Markets | ETH/USDT and SOL/USDT, disabled by default |
 | Deposits, withdrawals, copy / DCA | Disabled by default |
 | CI | **Not live** — `.github/workflows/ci.yml` was refused on push twice (GitHub App 403, V11 and V14); manual install route in `docs/ci-workflow.md` |
-| PostgreSQL | Integration tests run locally on PostgreSQL 16: 5 of 5 pass in V13 (144/144 Go tests with live PG; V12 found 2 defects, both fixed in V13) — see below |
+| PostgreSQL | Integration tests run locally on PostgreSQL 16: 5 of 5 pass, 146/146 Go tests with live PG (V17; V12 found 2 defects, both fixed in V13) — see below |
 
 Markets, deposits, withdrawals, and copy / DCA stay disabled until
 the launch gates below clear. `VELIX_ENV=production` is refused in
@@ -215,6 +215,43 @@ the new gas tab and verification form. CI is still not live (V14
 No custody, matching, ledger, RBAC, launch-gate, or production
 change.
 
+### V17 — 9-locale E2E verification (this branch, not pushed)
+
+Ran the full route × locale matrix for real: 131 routes × 9
+locales = 1,179 cells, each checked in a running browser (Chrome
+Headless Shell against the live Vite dev server + Go API) and, for
+public routes with a GET endpoint, against the API with
+`?locale=`. Baseline was 1,161/1,179 (129/131 per locale); the 18
+failures were two public routes with no shell section —
+`copy-trader` and `announcement-detail` — whose hash silently
+rendered home. Both now have PublicPanel sections rendering real
+data (leaders list / published announcements list); the
+per-item `#/<slug>/<id>` detail views are still open. The matrix
+also caught unknown `?locale=` values being accepted with a false
+fallback flag (`?locale=xx` returned 200 with
+`locale_fallback_en:true`; `?locale=en-US` even claimed fallback
+for English). All six locale-aware public endpoints now validate
+via `i18n.Lookup` and return 400 `invalid_locale` for unknown
+values; aliases normalize (`zh` → `zh-CN`, `en-US` → `en`, no
+fallback flag). Post-fix full matrix: **1,179/1,179, 131/131 in
+every locale**. Key parity 452/452 in all locales, zero missing or
+empty; per-locale values identical to English (fa 34, zh-CN 136,
+ar 136, tr 139, ru 136, de 150, vi 141, ja 136) include legitimate
+acronyms/loanwords (SLA, FAQ, Dashboard in de) plus English
+fallback copy — notably the grouped nav titles
+(`tradeMenu`/`strategiesMenu`/`eventsMenu`/`moreMenu`) and
+`spotTrading`, which are visibly English in the fa/zh-CN
+screenshots. No translations were invented and no native-speaker
+review is claimed. Full verification re-run (gofmt clean, go vet
+pass, go test 146/146 with live PostgreSQL 16 — now 146 tests
+with the new locale-validation test — fresh migrate 21/21 twice,
+govulncheck clean, npm build pass, API smoke, OpenAPI
+v1.12.0-sandbox, 257 paths). Screenshots re-captured, including
+fa (RTL) and zh-CN home plus the two fixed routes. CI is still
+not live (V14 403 stands; `.github/workflows/ci.yml` not in this
+commit's scope). No custody, matching, ledger, RBAC, launch-gate,
+or production change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.
@@ -282,11 +319,11 @@ exact commands and outcomes) — **both fixed in V13**:
 
 Frontend coverage is thinner than backend coverage: the web app
 has no frontend test files, only typecheck and build scripts.
-Backend tests total 144 Go test functions; with live PostgreSQL
-(V13) **144 pass** (V12: 143 pass, 1 failed on withdrawals).
+Backend tests total 146 Go test functions; with live PostgreSQL
+(V17) **146 pass** (V12: 143 pass, 1 failed on withdrawals).
 
 Internationalisation ships 9 locales — en, fa, zh-CN, ar, tr, ru,
-de, vi, ja — with 444 keys each. The strings are noted in the
+de, vi, ja — with 452 keys each. The strings are noted in the
 repo as unreviewed and should be reviewed before any public pilot.
 
 ## Launch gates — the critical path

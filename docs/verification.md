@@ -585,3 +585,194 @@ art is now stale and was corrected in the same commit.
   headings still say "(local only, not pushed)" even though each phase
   was pushed on 2026-12-07 — the "Update:" lines under them record the
   pushes. Fixing all of those headings is a separate docs-only pass.
+
+## V17 — 9-locale E2E verification (2026-12-08, branch `v17-locale-e2e`, not pushed)
+
+**The matrix, run for real.** `~/workspace/velix-v17-scratch/locale-matrix.py`
+enumerates the registry (131 routes) × the 9 locales (1,179 cells) and
+checks EVERY cell against the running app (Go API on 127.0.0.1:8080 +
+Vite dev on 127.0.0.1:5173, in-memory sandbox; Chrome Headless Shell
+161.0.8207.0, `--dump-dom`, 6 workers, ~20 min per full run;
+checkpointed to `matrix-checkpoint.jsonl` so a kill loses nothing).
+Per cell, the browser check requires `<html lang>`/`<dir>` correct
+for the locale, the shell mounted, no unrendered `{{ }}`, and the
+route's own destination label translated in that locale rendered in
+the right place (PublicPanel pagehead `<h2>` for public sections;
+an active `bg-accent` tab button for URL-selectable trader/coverage
+tabs; the tab label present for admin/CS tabs, which have no URL
+tab selector; the auth view title for login/register/verify/recover/
+reset/MFA). For public routes with a GET endpoint the script also
+GETs it with `?locale=` and requires HTTP 200; locale-aware
+endpoints (home, faq, announcements, help) must carry
+`locale_fallback_en == (locale != en)` wherever the flag appears.
+Route → destination mappings are asserted against the Vue sources
+(PublicPanel sections, Trader/Admin/Support/Coverage tab arrays,
+AuthPanel views) before any browser load, so a mapping with no
+destination fails its 9 cells with the reason, not a silent pass.
+Key parity is asserted first: 452 keys × 9 locales, no missing,
+no empty.
+
+**Baseline (before fixes): 1,161/1,179 — 129/131 in every locale.**
+
+| Locale | Pass / 131 |
+| --- | ---: |
+| en | 129 |
+| fa | 129 |
+| zh-CN | 129 |
+| ar | 129 |
+| tr | 129 |
+| ru | 129 |
+| de | 129 |
+| vi | 129 |
+| ja | 129 |
+
+All 18 failures were the same two routes in all 9 locales:
+
+| Route | Failure |
+| --- | --- |
+| Public `copy-trader` (×9) | No `PublicPanel` section: `#/copy-trader` silently rendered home |
+| Public `announcement-detail` (×9) | No `PublicPanel` section: `#/announcement-detail` silently rendered home |
+
+API side of the baseline (261 endpoint checks): 216 cells hit
+locale-ignorant endpoints (fees, markets, status, network-status,
+assets, legal, pages, events, careers, community, downloads,
+leaders — English-only content, `?locale=` ignored, no flag);
+27 cells hit locale-aware endpoints with empty lists (announcements,
+help — nothing published, so no content to flag); 18 cells carried
+the fallback flag correctly (home, faq). The invalid-locale probes
+(not part of the 1,179) showed the second defect: `?locale=xx`
+returned 200 on home/faq/announcements/help with
+`locale_fallback_en:true`; `?locale=en-US` returned 200 with
+`locale_fallback_en:true` (an English alias flagged as fallback);
+`?locale=zh` returned 200 with the flag true.
+
+**Fixed in this commit (both defects, no translations invented).**
+
+1. `web/shared/PublicPanel.vue`: `copy-trader` and
+   `announcement-detail` sections added. `copy-trader` renders the
+   real leaders list (same endpoint as `copy-trading`, the
+   help/help-article precedent); `announcement-detail` renders the
+   real published list (`pathFor` extended). Both share their
+   list counterpart's heading key, so the section nav shows the
+   label twice (two "Copy trading" chips, two "Announcements"
+   chips) — visible in the screenshots, recorded, not hidden. The
+   per-item `#/<slug>/<id>` detail views (`GET
+   /api/v1/public/copy/leaders/{id}`,
+   `/api/v1/public/announcements/{id}`) are still open; nothing
+   links to them in the shell today.
+2. Locale validation: new `internal/platform/web/locale.go`
+   (`resolveQueryLocale` / `requireQueryLocale`) validates `?locale=`
+   against the nine-locale registry via `i18n.Lookup` (aliases
+   normalize: `zh` → `zh-CN`, `en-US` → `en`). All six locale-aware
+   public handlers (home, faq, announcements, announcement-detail,
+   help, help-article) now return 400 `invalid_locale` for unknown
+   values; defaults unchanged (empty → configured default / `en`).
+   New `TestPublicLocaleValidation` locks it in: all 9 locales × 4
+   list endpoints 200 with the correct flag, `?locale=xx` 400 on
+   all six endpoints, `zh` → fallback true, `en-US` → fallback
+   false, valid locale + unknown id still 404.
+
+**Post-fix full matrix (fresh re-run, same script): 1,179/1,179 —
+131/131 in every locale, 0 failures.** Invalid-locale probes now
+400 `{"code":"invalid_locale","message":"unknown locale"}` on all
+four probed endpoints; `?locale=zh` 200 fallback true,
+`?locale=en-US` 200 fallback false.
+
+**Fallback scope (measured, not claimed).** Per-locale keys whose
+value is identical to English: fa 34, zh-CN 136, ar 136, tr 139,
+ru 136, de 150, vi 141, ja 136 of 452. That count includes
+legitimate acronyms/loanwords (`sla`, `faq`, `dashboard`/`wallet`
+in de) as well as English fallback copy — most visibly the grouped
+nav titles (`tradeMenu`/`strategiesMenu`/`eventsMenu`/`moreMenu`)
+and `spotTrading`, which are English in all 8 non-English locales
+(visible in the fa/zh-CN screenshots), plus newer admin/staff keys
+(`orderSurveillance`, `custodyIntegration`, `gasStation`, …).
+No new non-English strings were written and no native-speaker
+review is claimed; reviewed translations remain open work.
+
+### Verification — V17 (PostgreSQL 16.16)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Go vet | `go vet ./...` (Go 1.27.4) | pass, exit 0 |
+| gofmt | `gofmt -l cmd internal sdk` | clean |
+| Go tests, no PG | `go test -count=1 ./...` | pass, 23 packages, **146 `func Test…`** (141 PASS + 5 SKIP; new `TestPublicLocaleValidation`) |
+| Go tests, live PG | `VELIX_TEST_DATABASE_URL=<redacted>` `go test -count=1 ./...` | pass, **146/146**, 0 fail; all 5 `TestPostgres…` PASS (account, auth, ledger conservation, trading, withdrawals) |
+| Fresh migrate twice | fresh DB `velix_v17_fresh`, `go run ./cmd/migrate` | 21/21, then "no pending migrations" |
+| govulncheck | `govulncheck ./...` | **No vulnerabilities found**, exit 0 |
+| Frontend build | `cd web && npm run build` (vue-tsc + Vite) | pass, exit 0; 3 entries |
+| API smoke | `go run ./cmd/api` (in-memory sandbox) + curl | `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked, `no_go`; coverage admin 34/1/0, trader 38/1/1, CS 16/0/0, public 35/5/0; home fa 200 (`locale_fallback_en:true`, 7 seeded FAQ); faq ja 200 (flag true, `faq:[]`); markets bogus tab 400; leaders 200 (disabled, empty); `?locale=xx` 400 `invalid_locale`; `?locale=en-US` fallback false; `?locale=zh` fallback true; live register 201 + login 200 + me 200 (`v17smoke@example.com`) |
+| OpenAPI | `python3 -c "yaml.safe_load(open('api/openapi.yaml'))"` | parses; v1.12.0-sandbox, 257 paths (unchanged — no new routes) |
+
+Environment notes (honest): the cell's service restarted mid-run
+once, wiping `/tmp` (including the earlier Chrome Headless Shell
+copy) and stopping the PostgreSQL 16 cluster plus the
+`velix_test` database/role. The shell was re-downloaded
+(161.0.8207.0, same version) and is now also kept at
+`~/workspace/tools/chrome-headless-shell-linux64/` with `/tmp/chs`
+pointing at it, so a `/tmp` wipe no longer loses it; the cluster
+was restarted and `velix_test` recreated per the V12 setup (role
+`velix`, same documented password). The first matrix run was
+killed by that restart at ~16 min with no output (stdout
+buffered); the script was then made resumable (per-cell JSONL
+checkpoint) and unbuffered before the successful runs. The first
+PG test run in V17 failed only because the recreated `velix_test`
+had no schema yet (`api_keys` missing) — migrations were then
+applied (21/21) and the full suite passed 146/146.
+
+### Screenshots — V17
+
+Captured from the running app (Go API on 127.0.0.1:8080 + Vite dev
+on 127.0.0.1:5173, both in-memory sandbox), saved outside the repo
+in `~/workspace/your_files/velix-v17-screenshots/` (all 1440×900;
+panel shots are crops from taller full-page captures, same method
+as V10–V16):
+
+- `velix-v17-home-en.png` — homepage, English.
+- `velix-v17-markets-en.png` — Markets: Hot/New/Gainers/Losers/
+  24h volume tabs, ETH/USDT + SOL/USDT disabled, "—" values.
+- `velix-v17-faq-en.png` — FAQ: "published FAQ articles only in
+  faq; empty means none published. seeded_faq is the pack's static
+  English copy, not CMS content", "Nothing published yet."
+- `velix-v17-network-en.png` — Network status: BNB/USDT bsc
+  disabled / withdrawal unavailable.
+- `velix-v17-home-fa.png` — homepage in fa: full RTL mirror
+  (logo/nav/hero right-aligned, Persian copy); grouped nav titles
+  (Trade/Strategies/Events/More) and "Spot trading" still English
+  (fallback, see above).
+- `velix-v17-markets-fa.png` — Markets panel in fa (RTL):
+  "بازارها" heading, Persian labels, ETH/SOL cards, "همه بازارهای
+  اسپات" table; the ranking note stays English (fallback key).
+- `velix-v17-home-zh-CN.png` — homepage in zh-CN: Chinese hero
+  ("为未来。"), Chinese nav/shortcuts; grouped nav titles still
+  English (fallback).
+- `velix-v17-copy-trader-en.png` — the fix: `#/copy-trader`
+  renders its own "Copy trading" section (second chip
+  highlighted), "actual local fills only; performance unavailable,
+  never estimated", "Nothing published yet."
+- `velix-v17-announcement-detail-en.png` — the fix:
+  `#/announcement-detail` renders its own "Announcements" section
+  (second chip highlighted), "Nothing published yet."
+
+## Failed / unrun (honest)
+
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V16);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, ledger, RBAC, launch-gate, or production
+  change; no live Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review of the 9 locales: not done; translations
+  remain unreviewed (see fallback scope above).
+- Per-item detail views `#/copy-trader/<id>` and
+  `#/announcement-detail/<id>`: not built (list-level routing
+  only); the backend detail endpoints exist and are tested at the
+  API level (valid locale + unknown id → 404).
+- Register/staff-provision body `locale` values are still stored
+  unvalidated (only the profile-locale update validates via
+  `i18n.Lookup`); the `?locale=` query path fixed here does not
+  cover them. Recorded, not fixed in this commit.
+- Authenticated trader/admin/CS panels verified by API tests, not
+  screenshot (screenshot session unauthenticated, as in V6–V16).
+  Admin/CS tab checks are "tab present in that locale" (no URL tab
+  selector exists for those panels); trader tabs and public
+  sections are checked as actually selected/rendered.

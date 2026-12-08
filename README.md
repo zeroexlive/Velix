@@ -59,6 +59,12 @@ V16 closed the gas station (dedicated endpoint + maker-checker
 policy thresholds/top-ups; native balances unknown, top-ups
 unavailable without deployed custody) and added the trader
 verification case-submission form (records only, KYC undecided).
+V17 ran the full 9-locale route matrix (131 routes × 9 locales =
+1,179 cells) for real: 1,179/1,179 pass after fixing two public
+routes that silently fell back to home (copy-trader,
+announcement-detail) and rejecting unknown `?locale=` values with
+400 `invalid_locale` (was 200 with a false fallback flag); 452
+i18n keys per locale, zero missing.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

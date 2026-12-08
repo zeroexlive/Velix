@@ -169,9 +169,9 @@ type coverageBody struct {
 // --- Public ---
 
 func (s *Server) handlePublicHelp(w http.ResponseWriter, r *http.Request) {
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	locale, ok := requireQueryLocale(w, r, s.cfg.DefaultLocale)
+	if !ok {
+		return
 	}
 	articles, err := s.coverage.PublicKB(r.Context(), locale)
 	if err != nil {
@@ -183,9 +183,9 @@ func (s *Server) handlePublicHelp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicHelpArticle(w http.ResponseWriter, r *http.Request) {
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	locale, ok := requireQueryLocale(w, r, s.cfg.DefaultLocale)
+	if !ok {
+		return
 	}
 	articles, err := s.coverage.PublicKB(r.Context(), locale)
 	if err != nil {
