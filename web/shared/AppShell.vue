@@ -65,6 +65,35 @@ async function loadReferralConfig() {
     referralEnabled.value = false
   }
 }
+// V23: the trader header showed a static "Sign in" link even with a
+// live session. Derive the header state from the real session endpoint
+// (GET /api/v1/auth/me): signed-in identity + sign-out when a session
+// exists, "Sign in" only when anonymous. Re-checked on mount, on
+// hash navigation and on window focus so a sign-in/out in the auth
+// form below is reflected without a page reload.
+const me = ref<{ uid: string; email: string } | null>(null)
+async function loadMe() {
+  if (props.workspace !== 'trader') return
+  try {
+    const res = await api<{ account: { uid: string; email: string } }>('/api/v1/auth/me')
+    me.value = res.account
+  } catch {
+    me.value = null
+  }
+}
+async function signOut() {
+  try {
+    await api('/api/v1/auth/logout', { method: 'POST', body: '{}' })
+  } catch {
+    // Already anonymous; the header still returns to signed-out state.
+  }
+  me.value = null
+}
+onMounted(() => {
+  loadMe()
+  window.addEventListener('hashchange', loadMe)
+  window.addEventListener('focus', loadMe)
+})
 const visibleShortcuts = computed(() =>
   PRODUCT_SHORTCUTS.filter((s) => s.key !== 'referral' || referralEnabled.value),
 )
@@ -134,8 +163,14 @@ watchEffect(() => {
           :title="theme === 'dark' ? t.lightTheme : t.darkTheme"
           @click="theme = theme === 'dark' ? 'light' : 'dark'"
         ><NavIcon :name="theme === 'dark' ? 'sun' : 'moon'" /></button>
-        <a href="#auth" class="vx-signin text-sm font-semibold"><NavIcon name="signIn" />{{ t.signIn }}</a>
-        <a href="#auth" class="vx-btn vx-btn-dark">{{ t.signUp }}</a>
+        <template v-if="me">
+          <a href="#dashboard" class="vx-signin text-sm font-semibold" :title="me.email"><NavIcon name="signIn" />{{ me.email || me.uid }}</a>
+          <button type="button" class="vx-btn vx-btn-dark" @click="signOut">{{ t.signOut }}</button>
+        </template>
+        <template v-else>
+          <a href="#auth" class="vx-signin text-sm font-semibold"><NavIcon name="signIn" />{{ t.signIn }}</a>
+          <a href="#auth" class="vx-btn vx-btn-dark">{{ t.signUp }}</a>
+        </template>
         <button
           type="button" class="vx-hamburger" :aria-label="t.menu"
           :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"
@@ -152,7 +187,9 @@ watchEffect(() => {
           @click="menuOpen = false"
         ><NavIcon :name="link.key" />{{ t[link.key] ?? link.route }}</a>
       </template>
-      <a href="#auth" @click="menuOpen = false"><NavIcon name="signIn" />{{ t.signIn }}</a>
+      <a v-if="me" href="#dashboard" @click="menuOpen = false"><NavIcon name="signIn" />{{ me.email || me.uid }}</a>
+      <a v-if="me" href="#auth" @click="menuOpen = false; signOut()"><NavIcon name="signIn" />{{ t.signOut }}</a>
+      <a v-else href="#auth" @click="menuOpen = false"><NavIcon name="signIn" />{{ t.signIn }}</a>
     </nav>
 
     <main id="top" class="vx-content">

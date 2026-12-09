@@ -1670,3 +1670,215 @@ Shell 161.0.8207.0, 1440×900, in
   (IP+email); the smoke creates a fresh analyst account per run for
   the allow/deny proof, and the ops/finance accounts are created
   once per fresh DB.
+
+## V23 — Polish and hardening (2026-12-09, branch `v23-polish-hardening`, not pushed)
+
+Fixes the known defects and small gaps left by V20–V22, in priority
+order. No change to the 4 partial / 10 blocked external-evidence
+pages; spec fidelity stays match 117 / partial 4 / blocked 10.
+No new migration. OpenAPI v1.16.0-sandbox, 279 paths.
+
+Delivered (all real stores, real validation, permissions/step-up/audit
+where the existing patterns require them; sandbox-safe only):
+
+- **Item 1 — invalid-locale 500s: investigated, not reproduced.**
+  Live probes against the in-memory API and against the PostgreSQL
+  16-backed API (fresh migrated DB, plus a seeded published
+  announcement and KB article) all return the correct results:
+  `?locale=xx` → 400 `invalid_locale` on all six locale-aware
+  endpoints (home, faq, announcements, help, announcement-detail,
+  help-article); `?locale=zh` → 200 with `locale_fallback_en:true`;
+  `?locale=en-US` → 200 with `locale_fallback_en:false`. The V22
+  matrix record (`~/workspace/velix-v22-scratch/matrix-results.json`)
+  confirms the 500s happened there (`home?locale=zh` and
+  `home?locale=en-US` → 500 `internal`), while the same run's
+  `zh-CN` registry-id cells passed the same handler with the same
+  normalized locale — so the most likely cause is a transient
+  PostgreSQL connectivity failure in the V22 restart window (the
+  V22 restarted API's log was not preserved). Hardening applied: the
+  existing Go test `TestPublicLocaleValidation` was extended so
+  alias probes (`zh`, `en-US`) run on all six locale-aware
+  endpoints, not just home. No handler code changed: no root cause
+  was reproduced, so no fix was invented.
+- **Item 2 — CS stale investigation state: fixed** in
+  `web/shared/SupportPanel.vue`: `investigate()`,
+  `investigateDeposit()`, and `lookup()` now clear their detail rows
+  on failure (`invRows`, `orderFills`, `csLedger`, `depositRows`,
+  `lookupRows`/`lookupResult`), and a new `watch(tab, …)` clears all
+  investigation state on tab switch. Proven by the V23 screenshot:
+  a successful customer lookup followed by a failed order lookup
+  shows `order not found (not_found)` + "No results" and no rows
+  from the earlier lookup.
+- **Item 3 — register / staff-provision body `locale`: fixed.**
+  New shared helper `requireBodyLocale` in
+  `internal/platform/web/locale.go` validates body locales with the
+  same rules as `?locale=` (aliases normalised, unknown → 400
+  `invalid_locale`); wired into `handleRegister` and
+  `handleProvisionStaff` in `internal/platform/web/auth_handlers.go`.
+  Covered by `TestPublicLocaleValidation` (register) and the live
+  smoke (provision `xx` → 400, provision `zh` → 201 with locale
+  `zh-CN`).
+- **Item 4 — API-key active count ignores expiry: fixed.**
+  `handleSecurity` in `internal/platform/web/account_handlers.go`
+  now counts only keys with `RevokedAt == nil` AND (`ExpiresAt ==
+  nil` or in the future). It now uses the account service clock
+  (`s.account.Now()`) instead of `time.Now()` so expiry counting
+  matches key creation/authentication and is testable. Covered by
+  `TestSecurityExpiredKeysNotActive` and the live smoke (one
+  never-expiring key + one key expiring in 1s → active count drops
+  from 2 to 1 after the expiry passes).
+- **Item 5 — OpenAPI as JSON: done.** New `gopkg.in/yaml.v3
+  v3.0.1` (checksum pinned in `go.sum`, covered by govulncheck),
+  new `api/openapi_json.go` (`SpecJSONBytes`, parsed once from the
+  embedded YAML, so JSON and YAML cannot drift), new `GET
+  /api/openapi.json` handler in `internal/platform/web/server.go`;
+  `/openapi.yaml` still served. **Real spec bug found by this
+  work:** `api/openapi.yaml` had four pre-existing duplicate path
+  keys (PyYAML had silently overwritten them):
+  `/staff/v1/admin/staff` (POST vs GET),
+  `/api/v1/wallet/address-book/{id}` (PATCH vs DELETE),
+  `/staff/v1/admin/markets` (POST vs GET),
+  `/staff/v1/admin/users` (two GETs with different summaries) —
+  all merged into single entries. OpenAPI is now
+  **v1.16.0-sandbox, 279 paths** (verified by parsing the YAML:
+  279 paths). Covered by `TestOpenAPIJSONMatchesYAML` and the live
+  smoke (openapi.json 279 paths, v1.16.0-sandbox).
+- **Item 6 — CS redaction consistency: fixed.** New
+  `redactCSSubscription` / `redactCSDCAPlan` in
+  `internal/platform/web/strategy_handlers.go`: the CS per-record
+  endpoints (`GET /staff/v1/cs/strategy/subscriptions/{id}`, `GET
+  /staff/v1/cs/strategy/dca-plans/{id}`) now return states/config
+  only — no follower/account/owner UIDs, no allocation/cap/amount
+  figures — matching the already-redacted CS overview
+  (`handleCSStrategyRead`). Covered by
+  `TestCSStrategyPerRecordRedaction` and the live smoke (unknown
+  ids → 404, anonymous → 401).
+- **Item 7 — trader-shell authed header: fixed** in
+  `web/shared/AppShell.vue`: on mount (plus `hashchange`/`focus`)
+  it calls `GET /api/v1/auth/me`; when signed in it shows the
+  user's email (or UID) linking to `#dashboard` plus a Sign out
+  button (`POST /api/v1/auth/logout`); when anonymous it shows the
+  old Sign in / Sign up links. Same conditional treatment in the
+  mobile menu. Proven by the V23 screenshots: signed-in home shows
+  the customer email + "Sign out", anonymous home still shows
+  "Sign in".
+- **Item 8 — frontend tests: done, via Node's built-in runner,
+  not Vitest.** `npm install vitest` fails repeatedly in this
+  environment with `Cannot read properties of null (reading
+  'edgesOut')`, even in a fresh scratch project — npm itself is
+  broken for installing new packages here. Fallback used: Node 24's
+  native test runner with TypeScript type stripping. New
+  `web/tests/` with 3 files, 11 tests, all passing via new `npm
+  test` script (`node --test tests/*.test.ts`): `locale.test.ts`
+  (registry of exactly 9 locales, fa/ar RTL, alias parity with
+  backend `i18n.Lookup`, unknown → en), `i18n.test.ts` (identical
+  key sets across all 9 locales, all values non-empty strings, en
+  key count asserted at 595), `nav.test.ts` (every NAV_MENU /
+  NAV_PRIMARY / PRODUCT_SHORTCUTS / FOOTER_GROUPS / HERO_CTAS link
+  resolves to a real shell section, never `#`; every link/group key
+  exists in all 9 locales; no duplicate route+key within a group).
+  Frontend `lookupLocale` in `web/shared/i18n/registry.ts` was also
+  extended with the backend alias table (zh/zh-cn/zh-hans → zh-CN;
+  fa-ir, ar-eg, ar-sa, en-us, en-gb, tr-tr, ru-ru, de-de, vi-vn,
+  ja-jp → base language; case-insensitive) so the shell now matches
+  the backend instead of falling back to English for aliases. No
+  coverage beyond what the tests run is claimed.
+- **Item 9 — PostgreSQL 17 check: SUCCEEDED.** Ubuntu 24.04 ships
+  only PostgreSQL 16, so the PGDG apt repository was added
+  (`/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y`,
+  exit 0) and PostgreSQL **17.12** installed. Cluster 17/main runs
+  on port **5433** (cluster 16/main on 5432). Fresh migrate on PG17:
+  **26/26 applied**, then "no pending migrations". Full Go test
+  suite against PG17: **184/184 PASS, 0 FAIL**.
+
+Verified (exact):
+- `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (**177 PASS + 7 SKIP**,
+  V22 was 172+7; +5: 4 in
+  `internal/platform/web/v23_polish_test.go` — body-locale
+  validation, security expired-keys, OpenAPI JSON handler, CS
+  strategy redaction — plus 1 in `api/openapi_json_test.go`
+  asserting the JSON spec matches the YAML: same version, same
+  path set) and with live PostgreSQL 16 (`VELIX_TEST_DATABASE_URL`,
+  DB `velix_test` recreated fresh) **184/184 PASS, 0 FAIL** and
+  with live PostgreSQL 17 (cluster 17/main, port 5433, DB
+  `velix_test` recreated fresh) **184/184 PASS, 0 FAIL**.
+- Fresh migrate twice: PG16 `velix_v23_fresh` 26/26 then "no pending
+  migrations"; PG17 `velix_v23_fresh` 26/26 then "no pending
+  migrations".
+- `govulncheck ./...`: No vulnerabilities found (covers the new
+  yaml.v3 dependency).
+- `npm run build` pass (9.28s; chunk-size warning is pre-existing).
+  `npm test`: **11/11 pass**.
+- API smoke (built API, PG16-backed `velix_test`,
+  `VELIX_STRATEGIES=1`, `VELIX_MFA_KEY` set from the V22 key file):
+  `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked,
+  `no_go`; live 42-check endpoint smoke
+  (`~/workspace/velix-v23-scratch/smoke.js`) **42/42 PASS**
+  (healthz/readyz, all invalid-locale probes incl. aliases on all
+  six locale-aware endpoints, register locale validation, customer
+  login/step-up, API-key expiry creation and counting, openapi.json
+  279 paths v1.16.0-sandbox, openapi.yaml still 200, coverage
+  unchanged, owner login+MFA enrol, provision locale `xx` → 400 /
+  `zh` → 201 with `zh-CN`, CS login+MFA enrol, CS subscription/DCA
+  unknown → 404, CS subscription anonymous → 401). The first smoke
+  run was 36/42: the 6 staff failures were because the API had been
+  started without `VELIX_MFA_KEY`, so `POST
+  /staff/v1/auth/mfa/enrol` returned `mfa_unavailable` and staff
+  login could not complete MFA enrolment — an environment mistake,
+  not a code defect; restarted with the key, 42/42.
+- Locale matrix re-run (same V17 script, V23 copy in
+  `~/workspace/velix-v23-scratch/locale-matrix.py`):
+  **1,179/1,179, 131/131 every locale, 0 failures**; key parity
+  595/595 (the script's log line still prints the stale hardcoded
+  "452 keys" label — the assertion itself compares the real sets).
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0 in
+  `~/workspace/your_files/velix-v23-screenshots/` (all 1440×900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus every
+  changed behaviour: home signed-in (customer email + "Sign out"
+  in the header), trader spot, trader API keys (Expires column, the
+  never-expiring key `active`), trader security, admin console,
+  support console, CS investigation failure (successful customer
+  lookup, then failed order lookup `ord_missing_v23` → `order not
+  found (not_found)` + "No results", no stale rows). One shoot
+  quirk, fixed in the script: Vite binds `[::1]:5173` by default,
+  so the first run served `localhost` and the session cookies
+  (domain `127.0.0.1`) did not apply — the signed-in shots showed
+  the anonymous header; re-ran Vite with `--host 127.0.0.1` and
+  the signed-in shots now show the real session.
+
+### Screenshots — V23
+
+Real app (Go API :8080 PG16-backed + Vite :5173 on 127.0.0.1),
+Chrome Headless Shell 161.0.8207.0, 1440×900, in
+`~/workspace/your_files/velix-v23-screenshots/`:
+
+- Public (no session): home en + fa (RTL), markets, FAQ.
+- Trader (customer session): home signed-in (email + Sign out),
+  spot, API keys (Expires column), security.
+- Admin (owner session): console.
+- Support (CS session): console, investigation failure (order not
+  found, "No results", no stale rows from the earlier customer
+  lookup).
+
+### Failed / unrun (honest) — V23
+
+- Item 1 was investigated, not reproduced: no handler code changed,
+  because no root cause was reproduced — the 500s are most likely a
+  transient PostgreSQL connectivity failure in the V22 restart
+  window. Locked in by the extended regression test (alias probes
+  on all six locale-aware endpoints) + live probes on PG16/PG17
+  with seeded data. If the 500s recur, the next step is to capture
+  the API log at the moment of the failure.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; the 595 keys are English in all
+  locales pending review (no new i18n keys in V23).
+- npm cannot install new packages in this environment (`Cannot read
+  properties of null (reading 'edgesOut')`, reproduced even in a
+  fresh scratch project) — frontend tests therefore use Node's
+  built-in test runner, not Vitest.
+- A `copy_execution` 200-path HTTP test is still not covered (needs
+  a settled leader-fill fixture).

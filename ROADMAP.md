@@ -369,38 +369,37 @@ the V21 smoke: API-key creation with no scopes/allowlist returned
 the service now normalises both to empty arrays, covered by
 `TestPostgresAccountStore`.
 
-### V22 — RBAC redesign + remaining detail gaps (this branch, not pushed)
+### V23 — Polish and hardening (this branch, not pushed)
 
-Closes the RBAC redesign V21 left open plus the six detail gaps
-implementable without external evidence, and wires the frontend to
-them: custom-role definitions (migration 0026 extends the roles
-mirror; `POST /staff/v1/admin/roles` with validation against the
-57-permission vocabulary, `staff.provision` + never-granted refused,
-step-up + audit; PATCH permission set; DELETE blocked while assigned;
-assignment; `Authorize()` re-plumbed through a store-backed
-`Authorizer`, built-in behaviour identical), staff ledger views
-(admin + redacted CS), webhook attempts (custody events + inbox
-deliveries, real counts), monitoring alerts (4 rules evaluated
-against real metrics/health data + durable acknowledge), CS order
-fills (redacted), CS withdrawal Copy-TxID. Spec fidelity: match 110 /
-partial 11 / blocked 10 → match 117 / partial 4 / blocked 10 — 7
-pages moved partial to match; the per-page table is in
-`docs/reference-fidelity.md`. Left open: the 4 remaining partial
-pages (copy-trading/copy-trader performance values, verification KYC
-decision) plus the 10 blocked-external pages. 21 new i18n keys × 9
-locales (595/locale, English fallback, unreviewed). Full verification
-re-run (gofmt clean, go vet pass, go test 179/179 with live
-PostgreSQL 16 — fresh migrate 26/26 twice, govulncheck clean, npm
-build pass, API smoke 57/57 incl. the custom-role allow/deny proof,
-OpenAPI v1.15.0-sandbox, 278 paths). Locale matrix re-run:
-**1,179/1,179, 131/131 in every locale**. Screenshots re-captured
-(1440×900), including every page changed/wired in V22. CI is still
-not live (V14 403 stands; `.github/workflows/ci.yml` not in this
-commit's scope). No custody, matching, launch-gate, or production
-change. One real bug found and fixed by the V22 smoke: duplicate role
-creation returned 500 on PostgreSQL (raw 23505 from the `roles`
-INSERT); the store now maps it to `ErrRoleExists` (409), covered by
-`TestPostgresRoleStore`.
+Fixes the known defects and small gaps left by V20–V22, in priority
+order, without touching the 4 partial / 10 blocked external-evidence
+pages (spec fidelity stays match 117 / partial 4 / blocked 10): CS
+investigation stale state cleared on failed lookup and tab switch;
+register/staff-provision body `locale` validated like `?locale=`
+(400 `invalid_locale` on unknown values, aliases normalised);
+API-key active count now excludes expired keys; OpenAPI served as
+JSON too (`GET /api/openapi.json`) — which exposed four pre-existing
+duplicate path keys in the YAML (PyYAML had silently overwritten
+them), now merged; CS per-record strategy endpoints redacted like
+the overview; trader-shell header shows the signed-in user's email +
+Sign out from the real session endpoint; the first frontend tests
+(11, Node's built-in runner — npm cannot install new packages in
+this environment, so Vitest was not used); PostgreSQL 17.12 verified
+locally (PGDG repo; cluster 17/main on port 5433): fresh migrate
+26/26, full suite 184/184, same as PostgreSQL 16. The V22
+invalid-locale 500s were investigated and could not be reproduced on
+PG16/PG17 with seeded data (most likely a transient restart-window
+pool failure); locked in by an extended regression test (alias probes
+on all six locale-aware endpoints). No new migration, no new i18n
+keys (595/locale). Full verification re-run (gofmt clean, go vet
+pass, go test 177+7 without PG and 184/184 with live PostgreSQL 16
+and 17, fresh migrate 26/26 twice per version, govulncheck clean,
+npm build + npm test 11/11 pass, API smoke 42/42, OpenAPI
+v1.16.0-sandbox, 279 paths). Locale matrix re-run: **1,179/1,179,
+131/131 in every locale**. Screenshots re-captured (1440×900),
+including every changed behaviour. CI is still not live (V14 403
+stands; `.github/workflows/ci.yml` not in this commit's scope). No
+custody, matching, launch-gate, or production change.
 
 ## Remaining product gaps
 

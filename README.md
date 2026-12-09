@@ -111,7 +111,22 @@ blocked 10 to match 117 / partial 4 / blocked 10; the 4 remaining
 partial pages (copy-trading/copy-trader performance, verification KYC)
 and the 10 blocked-external pages stay honest on external evidence.
 21 new i18n keys per locale (595/locale, English fallback, unreviewed);
-OpenAPI v1.15.0-sandbox, 278 paths.
+OpenAPI v1.15.0-sandbox, 278 paths. V23 polished and hardened what
+V20–V22 left behind without touching the external-evidence pages:
+CS investigation stale state cleared on failed lookup/tab switch,
+register/staff-provision body `locale` validated like `?locale=`,
+API-key active count now excludes expired keys, OpenAPI served as
+JSON too (`GET /api/openapi.json`, which also exposed four duplicate
+path keys in the YAML that are now merged), CS per-record strategy
+endpoints redacted like the overview, trader-shell header shows the
+signed-in user's email + Sign out from the real session, the first
+frontend tests (11, Node's built-in runner — npm cannot install new
+packages in this environment, so Vitest was not used), and a full
+PostgreSQL 17.12 verification (migrate 26/26, go test 184/184) next
+to PostgreSQL 16. The V22 invalid-locale 500s were investigated and
+could not be reproduced on PG16/PG17 with seeded data (likely a
+transient restart-window pool failure), and are locked in by an
+extended regression test. OpenAPI v1.16.0-sandbox, 279 paths.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

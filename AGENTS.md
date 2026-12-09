@@ -1317,6 +1317,7 @@ Failed / unrun (honest):
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
 
+
 ## V16 — Route-coverage gaps closed (2026-12-08, branch `v16-route-coverage`, not pushed)
 
 Audit first: the brief quoted the tranche-1 snapshot (trader
@@ -2107,6 +2108,160 @@ Failed / unrun (honest):
   for the failed-event flip and asserts the retry result (attempts
   floor) rather than an exact count — failed events are re-attempted
   on every worker tick, so attempts only grows.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V23 — Polish and hardening (2026-12-09, branch `v23-polish-hardening`, not pushed)
+
+Fixes the known defects and small gaps left by V20–V22, in priority
+order. No change to the 4 partial / 10 blocked external-evidence
+pages; spec fidelity stays match 117 / partial 4 / blocked 10. No
+new migration. OpenAPI v1.16.0-sandbox, 279 paths.
+
+Delivered (all real stores, real validation, permissions/step-up/audit
+where the existing patterns require them; sandbox-safe only):
+
+- **Item 1 — invalid-locale 500s: investigated, not reproduced.**
+  Live probes against the in-memory API and the PostgreSQL 16-backed
+  API (fresh migrated DB, seeded published announcement + KB article)
+  all return the correct results: `?locale=xx` → 400
+  `invalid_locale` on all six locale-aware endpoints; `?locale=zh`
+  → 200 with `locale_fallback_en:true`; `?locale=en-US` → 200 with
+  `locale_fallback_en:false`. The V22 matrix record confirms the 500s
+  happened there, while the same run's `zh-CN` cells passed the same
+  handler with the same normalized locale — most likely a transient
+  PostgreSQL connectivity failure in the V22 restart window (the V22
+  restarted API's log was not preserved). Hardening: the existing
+  `TestPublicLocaleValidation` now runs alias probes (`zh`, `en-US`)
+  on all six locale-aware endpoints, not just home. No handler code
+  changed: no root cause was reproduced, so no fix was invented.
+- **Item 2 — CS stale investigation state: fixed** in
+  `web/shared/SupportPanel.vue`: `investigate()`,
+  `investigateDeposit()`, and `lookup()` clear their detail rows on
+  failure, and a new `watch(tab, …)` clears all investigation state
+  on tab switch. Proven by the V23 screenshot (successful customer
+  lookup, then failed order lookup → `order not found (not_found)` +
+  "No results", no stale rows).
+- **Item 3 — register / staff-provision body `locale`: fixed.**
+  New shared helper `requireBodyLocale` in
+  `internal/platform/web/locale.go` (same rules as `?locale=`,
+  aliases normalised, unknown → 400 `invalid_locale`); wired into
+  `handleRegister` and `handleProvisionStaff`. Covered by
+  `TestPublicLocaleValidation` (register) and the live smoke
+  (provision `xx` → 400, `zh` → 201 with locale `zh-CN`).
+- **Item 4 — API-key active count ignores expiry: fixed.**
+  `handleSecurity` now counts only keys with `RevokedAt == nil` AND
+  (`ExpiresAt == nil` or in the future), using the account service
+  clock (`s.account.Now()`) instead of `time.Now()`. Covered by
+  `TestSecurityExpiredKeysNotActive` and the live smoke (one
+  never-expiring key + one key expiring in 1s → active count drops
+  from 2 to 1 after the expiry passes).
+- **Item 5 — OpenAPI as JSON: done.** New `gopkg.in/yaml.v3 v3.0.1`
+  (checksum pinned in `go.sum`, covered by govulncheck), new
+  `api/openapi_json.go` (`SpecJSONBytes`, parsed once from the
+  embedded YAML, so JSON and YAML cannot drift), new `GET
+  /api/openapi.json`; `/openapi.yaml` still served. **Real spec bug
+  found by this work:** `api/openapi.yaml` had four pre-existing
+  duplicate path keys (PyYAML had silently overwritten them):
+  `/staff/v1/admin/staff`, `/api/v1/wallet/address-book/{id}`,
+  `/staff/v1/admin/markets`, `/staff/v1/admin/users` — all merged
+  into single entries. OpenAPI now v1.16.0-sandbox, 279 paths.
+  Covered by `TestOpenAPIJSONMatchesYAML` and the live smoke.
+- **Item 6 — CS redaction consistency: fixed.** New
+  `redactCSSubscription` / `redactCSDCAPlan` in
+  `internal/platform/web/strategy_handlers.go`: the CS per-record
+  endpoints now return states/config only — no follower/account/owner
+  UIDs, no allocation/cap/amount figures — matching the already-
+  redacted CS overview. Covered by
+  `TestCSStrategyPerRecordRedaction` and the live smoke (unknown
+  ids → 404, anonymous → 401).
+- **Item 7 — trader-shell authed header: fixed** in
+  `web/shared/AppShell.vue`: on mount (plus `hashchange`/`focus`)
+  it calls `GET /api/v1/auth/me`; signed-in shows the user's email
+  (or UID) linking to `#dashboard` plus a Sign out button (`POST
+  /api/v1/auth/logout`); anonymous shows Sign in / Sign up. Same
+  conditional treatment in the mobile menu. Proven by the V23
+  screenshots.
+- **Item 8 — frontend tests: done, via Node's built-in runner, not
+  Vitest.** `npm install vitest` fails repeatedly in this environment
+  with `Cannot read properties of null (reading 'edgesOut')`, even in
+  a fresh scratch project — npm itself is broken for installing new
+  packages here. Fallback: Node 24's native test runner with
+  TypeScript type stripping. New `web/tests/` with 3 files, 11 tests,
+  all passing via new `npm test` script (`node --test
+  tests/*.test.ts`): locale normalisation/validation parity with the
+  backend, i18n key-parity across all 9 locales, public-nav route
+  registry (every link resolves to a real shell section, never `#`).
+  Frontend `lookupLocale` in `web/shared/i18n/registry.ts` was also
+  extended with the backend alias table so the shell now matches the
+  backend instead of falling back to English for aliases. No
+  coverage beyond what the tests run is claimed.
+- **Item 9 — PostgreSQL 17 check: SUCCEEDED.** Ubuntu 24.04 ships
+  only PostgreSQL 16, so the PGDG apt repository was added and
+  PostgreSQL **17.12** installed. Cluster 17/main runs on port
+  **5433** (cluster 16/main on 5432). Fresh migrate on PG17: 26/26
+  applied, then "no pending migrations". Full Go test suite against
+  PG17: **184/184 PASS, 0 FAIL**.
+
+Verified (exact):
+- `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (**177 PASS + 7 SKIP**,
+  V22 was 172+7; +5: 4 in
+  `internal/platform/web/v23_polish_test.go` + 1 in
+  `api/openapi_json_test.go`) and with live PostgreSQL 16
+  (`VELIX_TEST_DATABASE_URL`, DB `velix_test` recreated fresh)
+  **184/184 PASS, 0 FAIL** and with live PostgreSQL 17 (cluster
+  17/main, port 5433, DB `velix_test` recreated fresh) **184/184
+  PASS, 0 FAIL**.
+- Fresh migrate twice: PG16 `velix_v23_fresh` 26/26 then "no pending
+  migrations"; PG17 `velix_v23_fresh` 26/26 then "no pending
+  migrations".
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass (9.28s; chunk-size warning is pre-existing).
+  `npm test`: **11/11 pass**.
+- API smoke (built API, PG16-backed `velix_test`,
+  `VELIX_STRATEGIES=1`, `VELIX_MFA_KEY` set from the V22 key file):
+  `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked,
+  `no_go`; live 42-check endpoint smoke
+  (`~/workspace/velix-v23-scratch/smoke.js`) **42/42 PASS**. The
+  first smoke run was 36/42: the 6 staff failures were because the
+  API had been started without `VELIX_MFA_KEY`, so `POST
+  /staff/v1/auth/mfa/enrol` returned `mfa_unavailable` — an
+  environment mistake, not a code defect; restarted with the key,
+  42/42.
+- Locale matrix re-run (same V17 script, V23 copy in
+  `~/workspace/velix-v23-scratch/locale-matrix.py`):
+  **1,179/1,179, 131/131 every locale, 0 failures**; key parity
+  595/595 (the script's log line still prints the stale hardcoded
+  "452 keys" label — the assertion itself compares the real sets).
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0 in
+  `~/workspace/your_files/velix-v23-screenshots/` (all 1440×900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus every
+  changed behaviour: home signed-in (customer email + "Sign out"),
+  trader spot, trader API keys (Expires column), trader security,
+  admin console, support console, CS investigation failure (no stale
+  rows). One shoot quirk, fixed in the script: Vite binds `[::1]:5173`
+  by default, so the first run served `localhost` and the session
+  cookies (domain `127.0.0.1`) did not apply — re-ran Vite with
+  `--host 127.0.0.1`.
+
+Failed / unrun (honest):
+- Item 1 investigated, not reproduced (see above); if the 500s recur,
+  capture the API log at the moment of the failure.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; the 595 keys are English in all
+  locales pending review (no new i18n keys in V23).
+- npm cannot install new packages in this environment (`Cannot read
+  properties of null (reading 'edgesOut')`, reproduced even in a
+  fresh scratch project) — frontend tests therefore use Node's
+  built-in test runner, not Vitest.
+- A `copy_execution` 200-path HTTP test is still not covered (needs
+  a settled leader-fill fixture).
 
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not

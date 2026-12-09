@@ -37,3 +37,20 @@ func requireQueryLocale(w http.ResponseWriter, r *http.Request, def string) (str
 	}
 	return locale, true
 }
+
+// requireBodyLocale validates a locale carried in a JSON request body
+// with the same rules as ?locale= (aliases normalised, unknown values
+// rejected with invalid_locale). Empty means the caller's default.
+// V23: register and staff-provision stored body locales unvalidated
+// since V17; the profile-locale update already validated them.
+func requireBodyLocale(w http.ResponseWriter, r *http.Request, raw, def string) (string, bool) {
+	if raw == "" {
+		return def, true
+	}
+	loc, ok := i18n.Lookup(raw)
+	if !ok {
+		writeError(w, idFrom(r), http.StatusBadRequest, "invalid_locale", "unknown locale")
+		return "", false
+	}
+	return loc.ID, true
+}

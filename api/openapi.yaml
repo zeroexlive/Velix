@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.15.0-sandbox
+  version: 1.16.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -17,7 +17,7 @@ info:
     notes never customer-visible, announcements; CS denied financial
     mutations; Phase 8 advanced orders triggered by local last trade
     only, MM controls, gated copy/DCA disabled by default, SDK/ops
-    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; V21 backend gaps: market creation (disabled), rewards-claim (recorded, never paid), campaign-join (participation only), cancel-all orders, copy/transfer previews (read-only), API-key expiry + rotate, address-book label edit, profile timezone, closure reason, blacklist network, KB category, CS lookup type/reference/network, order-history server-side date range, per-referral reward, ticket link, SLA breach drilldown, OpenAPI served at /openapi.yaml, deposit explorer URL only when VELIX_EXPLORER_URL is configured; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout; Public site fees from policy, FAQ/events/careers/community/downloads published-records only, legal drafts not approved, reserves evidence unavailable, isolated demo synthetic separate ledger/book never real volume, intake consent-gated rate-limited opaque receipt, verify-channel exact-match never fetched, sitemap/robots); readiness trade_ready=false). Errors use
+    status; Phase 9 launch gates all BLOCKED, pilot NO-GO, production refused; V21 backend gaps: market creation (disabled), rewards-claim (recorded, never paid), campaign-join (participation only), cancel-all orders, copy/transfer previews (read-only), API-key expiry + rotate, address-book label edit, profile timezone, closure reason, blacklist network, KB category, CS lookup type/reference/network, order-history server-side date range, per-referral reward, ticket link, SLA breach drilldown, OpenAPI served at /openapi.yaml, deposit explorer URL only when VELIX_EXPLORER_URL is configured; V23 polish: register/staff-provision body locale validated (invalid_locale, aliases normalised), security active API keys exclude expired keys, OpenAPI also served as JSON at /api/openapi.json, CS per-record strategy reads redacted (states/config only), trader header shows the signed-in identity with sign-out; Coverage tranche 1 help/KB, incidents, manual blacklist, verification records-only KYC undecided, transfers sandbox-only, closure, quarantined attachments malware-scan unavailable, journals/reports/monitoring/webhooks/custody/policies, SLA/profile; Referral/affiliate codes, immutable signup attribution, dashboard, verify-by-UID, commission policy default disabled rate 0, accrual from actual fee ledger entries, maker-checker payout; Public site fees from policy, FAQ/events/careers/community/downloads published-records only, legal drafts not approved, reserves evidence unavailable, isolated demo synthetic separate ledger/book never real volume, intake consent-gated rate-limited opaque receipt, verify-channel exact-match never fetched, sitemap/robots); readiness trade_ready=false). Errors use
     the envelope {code, message, request_id, details}. Customer and staff
     are separate realms with separate session/CSRF cookies; cookie-auth
     mutations require the X-CSRF-Token double-submit header. Email
@@ -33,6 +33,8 @@ paths:
     get: { summary: Prometheus text metrics (bounded cardinality), responses: { '200': { description: Metrics } } }
   /openapi.yaml:
     get: { summary: Served OpenAPI spec (this file, verbatim), responses: { '200': { description: application/yaml } } }
+  /api/openapi.json:
+    get: { summary: Served OpenAPI spec as JSON (mechanical conversion of this file), responses: { '200': { description: application/json } } }
   /api/v1/orders/cancel-all:
     post: { summary: Cancel all resting orders of the caller (optional symbol), responses: { '200': { description: canceled_order_ids + count }, '401': { description: Unauthorized } } }
   /api/v1/copy/preview:
@@ -47,7 +49,9 @@ paths:
     post: { summary: Rotate an API key (revokes old, mints new secret once), responses: { '201': { description: New key + secret }, '404': { description: Key not found } } }
   /api/v1/wallet/address-book/{id}:
     patch: { summary: Edit an address-book entry label only, responses: { '200': { description: Updated entry }, '404': { description: Entry not found } } }
+    delete: { summary: Remove own address-book entry (step-up), responses: { '200': { description: Deleted } } }
   /staff/v1/admin/markets:
+    get: { summary: Market config + status (enabling is operator config), responses: { '200': { description: Markets } } }
     post: { summary: Create a market (DISABLED; enabling stays operator config), responses: { '201': { description: Created market }, '400': { description: Validation failed }, '409': { description: Duplicate symbol } } }
   /staff/v1/admin/verification-cases/{id}:
     get: { summary: Single verification case (records only; KYC undecided), responses: { '200': { description: Case }, '404': { description: Not found } } }
@@ -108,8 +112,9 @@ paths:
   /staff/v1/auth/mfa/confirm:
     post: { summary: Staff TOTP confirm, responses: { '200': { description: MFA enabled } } }
   /staff/v1/admin/users:
-    get: { summary: List accounts (admin.user.read), responses: { '200': { description: Customers + staff }, '403': { description: Forbidden / MFA enrolment required } } }
+    get: { summary: Search/list customers+staff (admin.user.read; search/status filters), responses: { '200': { description: Customers + staff }, '403': { description: Forbidden / MFA enrolment required } } }
   /staff/v1/admin/staff:
+    get: { summary: Staff accounts, responses: { '200': { description: Staff } } }
     post: { summary: Provision staff (staff.provision + step-up), responses: { '201': { description: Staff account } } }
   /staff/v1/cs/cases:
     get: { summary: CS cases (support.case.read; honestly empty, not implemented), responses: { '200': { description: Empty list } } }
@@ -188,8 +193,6 @@ paths:
   /api/v1/wallet/address-book:
     get: { summary: Own address book, responses: { '200': { description: Entries } } }
     post: { summary: Add allowlisted destination+memo (checksum-validated canonical, verified + step-up, 24h cooling), responses: { '201': { description: Entry with usable_at } } }
-  /api/v1/wallet/address-book/{id}:
-    delete: { summary: Remove own address-book entry (step-up), responses: { '200': { description: Deleted } } }
   /staff/v1/admin/finance/withdrawals:
     get: { summary: 'Staff withdrawals list/queue (?status=, finance.read; CS denied)', responses: { '200': { description: Withdrawals }, '403': { description: Forbidden } } }
   /staff/v1/admin/finance/withdrawals/{id}:
@@ -279,8 +282,6 @@ paths:
     get: { summary: Published announcements incl. category (listing/delisting/maintenance/policy/general; locale param, honest en fallback), responses: { '200': { description: Announcements } } }
   /staff/v1/admin/overview:
     get: { summary: Operations overview from real aggregates incl. 14-day activity_series orders/trades/tickets per UTC day (admin.user.read), responses: { '200': { description: Overview } } }
-  /staff/v1/admin/users:
-    get: { summary: Search/list customers+staff (search/status filters), responses: { '200': { description: Users } } }
   /staff/v1/admin/users/{uid}:
     get: { summary: Customer detail (balances read-only; adjustments maker-checker), responses: { '200': { description: Customer } } }
   /staff/v1/admin/users/{uid}/freeze:
@@ -289,8 +290,6 @@ paths:
     post: { summary: Unfreeze customer (step-up+audit), responses: { '200': { description: Restored status } } }
   /staff/v1/admin/users/{uid}/sessions/revoke:
     post: { summary: Revoke customer sessions (step-up+audit), responses: { '200': { description: Revoked } } }
-  /staff/v1/admin/markets:
-    get: { summary: Market config + status (enabling is operator config), responses: { '200': { description: Markets } } }
   /staff/v1/admin/markets/{symbol}/halt:
     post: { summary: Halt market (emergency perm+step-up+reason), responses: { '200': { description: Halted market } } }
   /staff/v1/admin/markets/{symbol}/resume:
@@ -305,8 +304,6 @@ paths:
     get: { summary: Trade surveillance, local fills only (finance.read), responses: { '200': { description: Trades } } }
   /staff/v1/admin/deposits:
     get: { summary: Deposit operations list (finance.read), responses: { '200': { description: Deposits } } }
-  /staff/v1/admin/staff:
-    get: { summary: Staff accounts, responses: { '200': { description: Staff } } }
   /staff/v1/admin/roles:
     get: { summary: Role/permission catalogue incl. custom roles + vocabulary + never-granted, responses: { '200': { description: Roles } } }
     post: { summary: Create a custom staff role (staff.provision + step-up + audit; never-granted and staff.provision refused), responses: { '201': { description: Role }, '400': { description: Validation failed }, '409': { description: Duplicate role } } }

@@ -760,7 +760,10 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	ac := authFrom(r)
 	sessions, _ := s.auth.Store.ListSessions(r.Context(), identity.RealmCustomer, ac.Account.UID)
 	active := 0
-	now := time.Now().UTC()
+	// V23: use the account service clock (wall clock in production) so
+	// expiry counting is consistent with key creation/authentication
+	// and testable by advancing the service clock.
+	now := s.account.Now().UTC()
 	for _, sess := range sessions {
 		if sess.Active(now) {
 			active++
@@ -769,7 +772,9 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	keys, _ := s.account.ListAPIKeys(r.Context(), ac.Account.UID)
 	activeKeys := 0
 	for _, k := range keys {
-		if k.RevokedAt == nil {
+		// V23: an expired key is not active. Previously only RevokedAt
+		// was checked, so expired keys were still counted active.
+		if k.RevokedAt == nil && (k.ExpiresAt == nil || now.Before(*k.ExpiresAt)) {
 			activeKeys++
 		}
 	}

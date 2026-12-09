@@ -631,24 +631,54 @@ func (s *Server) handleCSStrategyRead(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// redactCSSubscription is the CS view of one copy subscription: states
+// and configuration only — no follower/account UIDs, no allocation or
+// cap amounts. V23: the per-record endpoints returned the full record
+// while the CS overview (handleCSStrategyRead) was deliberately redacted.
+func redactCSSubscription(sub strategy.CopySubscription) map[string]any {
+	return map[string]any{
+		"id": sub.ID, "leader_id": sub.LeaderID, "symbol": sub.Symbol,
+		"state": sub.State, "ratio_bps": sub.RatioBps,
+		"slippage_bps": sub.SlippageBps, "consent_version": sub.ConsentVersion,
+		"pause_reason": sub.PauseReason, "version": sub.Version,
+		"created_at": sub.CreatedAt, "updated_at": sub.UpdatedAt,
+		"note": "redacted; escalate for any strategy change",
+	}
+}
+
+// redactCSDCAPlan is the CS view of one DCA plan: schedule and state
+// only — no owner/account UIDs, no amount, cap or spent figures.
+func redactCSDCAPlan(plan strategy.DCAPlan) map[string]any {
+	return map[string]any{
+		"id": plan.ID, "symbol": plan.Symbol, "interval": plan.Interval,
+		"anchor_utc": plan.AnchorUTC, "next_slot_utc": plan.NextSlotUTC,
+		"end_at": plan.EndAt, "slippage_bps": plan.SlippageBps,
+		"state": plan.State, "consent_version": plan.ConsentVersion,
+		"version": plan.Version, "created_at": plan.CreatedAt,
+		"updated_at": plan.UpdatedAt,
+		"note":       "redacted; escalate for any strategy change",
+	}
+}
+
 // handleCSSubscription returns one copy subscription by id for CS
-// investigation (any owner). Read-only; CS cannot mutate strategy state.
+// investigation (any owner). Read-only and redacted; CS cannot mutate
+// strategy state.
 func (s *Server) handleCSSubscription(w http.ResponseWriter, r *http.Request) {
 	sub, err := s.strategy.GetSubscription(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.strategyError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"subscription": sub})
+	writeJSON(w, http.StatusOK, map[string]any{"subscription": redactCSSubscription(sub)})
 }
 
 // handleCSDCAPlan returns one DCA plan by id for CS investigation
-// (any owner). Read-only; CS cannot mutate strategy state.
+// (any owner). Read-only and redacted; CS cannot mutate strategy state.
 func (s *Server) handleCSDCAPlan(w http.ResponseWriter, r *http.Request) {
 	plan, err := s.strategy.GetDCAPlan(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.strategyError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plan": plan})
+	writeJSON(w, http.StatusOK, map[string]any{"plan": redactCSDCAPlan(plan)})
 }
