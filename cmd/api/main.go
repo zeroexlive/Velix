@@ -21,7 +21,9 @@ import (
 	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
+	"github.com/zeroexlive/Velix/internal/monitoring"
 	"github.com/zeroexlive/Velix/internal/platform/web"
+	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/referral"
 	"github.com/zeroexlive/Velix/internal/strategy"
 	"github.com/zeroexlive/Velix/internal/support"
@@ -53,6 +55,8 @@ func main() {
 	var refStore referral.Store
 	var demoSvc *demo.Service
 	var emailStore email.Store
+	var roleStore rbac.RoleStore
+	var monStore monitoring.Store
 	storeKind := "memory_dev_only"
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -75,6 +79,8 @@ func main() {
 		covStore = coverage.NewPostgresStore(store.Pool)
 		refStore = referral.NewPostgresStore(store.Pool)
 		emailStore = email.NewPostgresStore(store.Pool)
+		roleStore = rbac.NewPostgresRoleStore(store.Pool)
+		monStore = monitoring.NewPostgresStore(store.Pool)
 		// Isolated demo: separate demo schema via search_path pool, so
 		// demo ledger/engine rows never touch real tables.
 		demoPoolCfg := store.Pool.Config().Copy()
@@ -163,6 +169,9 @@ func main() {
 		account.NewService(acctStore), support.NewService(supStore), strat,
 		launchgate.NewService(gateStore), coverage.NewService(covStore),
 		referral.NewService(refStore, led), demoSvc, emailSvc)
+	// V22: custom-role definitions + alert acknowledgements use the same
+	// PostgreSQL pool when configured, else the in-memory defaults.
+	webSrv.SetV22Stores(roleStore, monStore)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           webSrv.Handler(),

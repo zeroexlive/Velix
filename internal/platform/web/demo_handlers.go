@@ -85,7 +85,7 @@ func (s *Server) handleDemoSession(w http.ResponseWriter, r *http.Request) {
 			writeError(w, idFrom(r), http.StatusForbidden, "csrf_failed", "missing or invalid CSRF token")
 			return
 		}
-		if !rbac.Authorize(acc.Principal(), rbac.PermCustomerDemoOwn) {
+		if !s.authorize(acc.Principal(), rbac.PermCustomerDemoOwn) {
 			writeError(w, idFrom(r), http.StatusForbidden, "forbidden", "permission denied")
 			return
 		}
@@ -143,7 +143,7 @@ func (s *Server) demoAuth(next http.HandlerFunc) http.HandlerFunc {
 					return
 				}
 			}
-			if !rbac.Authorize(acc.Principal(), rbac.PermCustomerDemoOwn) {
+			if !s.authorize(acc.Principal(), rbac.PermCustomerDemoOwn) {
 				writeError(w, idFrom(r), http.StatusForbidden, "forbidden", "permission denied")
 				return
 			}

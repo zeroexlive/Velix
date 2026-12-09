@@ -393,6 +393,7 @@ func (s *MemoryStore) InsertCustodyEvent(_ context.Context, eventID, eventType s
 		s.events[eventID] = CustodyEvent{
 			EventID: eventID, EventType: eventType, Status: "pending",
 			Body: append([]byte(nil), body...), CreatedAt: now, UpdatedAt: now,
+			Attempts: 1,
 		}
 	}
 	return nil
@@ -422,6 +423,21 @@ func (s *MemoryStore) UpdateCustodyEvent(_ context.Context, eventID, status, det
 		return ErrNotFound
 	}
 	e.Status, e.Detail, e.UpdatedAt = status, detail, time.Now().UTC()
+	s.events[eventID] = e
+	return nil
+}
+
+// RecordCustodyEventAttempt counts one processing pass over the event.
+func (s *MemoryStore) RecordCustodyEventAttempt(_ context.Context, eventID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.events[eventID]
+	if !ok {
+		return ErrNotFound
+	}
+	e.Attempts++
+	now := time.Now().UTC()
+	e.LastAttemptAt = &now
 	s.events[eventID] = e
 	return nil
 }

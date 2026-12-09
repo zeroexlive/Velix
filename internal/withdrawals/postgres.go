@@ -458,8 +458,8 @@ func (s *PostgresStore) ListReconSnapshots(ctx context.Context, limit int) ([]Re
 // Custody events share the custody_events table from migration 0004.
 func (s *PostgresStore) InsertCustodyEvent(ctx context.Context, eventID, eventType string, body []byte, now time.Time) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO custody_events
-		(event_id, event_type, status, detail, body, created_at, updated_at)
-		VALUES ($1,$2,'pending','',$3,$4,$4) ON CONFLICT (event_id) DO NOTHING`,
+		(event_id, event_type, status, detail, body, created_at, updated_at, attempts)
+		VALUES ($1,$2,'pending','',$3,$4,$4,1) ON CONFLICT (event_id) DO NOTHING`,
 		eventID, eventType, body, now)
 	return err
 }
@@ -469,7 +469,7 @@ func (s *PostgresStore) PendingCustodyEvents(ctx context.Context, limit int) ([]
 		limit = 100
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT event_id, event_type, status, detail,
-		body, created_at, updated_at FROM custody_events
+		body, created_at, updated_at, attempts, last_attempt_at FROM custody_events
 		WHERE status IN ('pending','failed')
 		  AND (event_type LIKE 'withdrawal.%' OR event_type LIKE 'sweep.%')
 		ORDER BY created_at LIMIT $1`, limit)
@@ -481,12 +481,23 @@ func (s *PostgresStore) PendingCustodyEvents(ctx context.Context, limit int) ([]
 	for rows.Next() {
 		var e CustodyEvent
 		if err := rows.Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail,
-			&e.Body, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Body, &e.CreatedAt, &e.UpdatedAt, &e.Attempts, &e.LastAttemptAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// RecordCustodyEventAttempt counts one processing pass over the event.
+func (s *PostgresStore) RecordCustodyEventAttempt(ctx context.Context, eventID string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE custody_events
+		SET attempts=attempts+1, last_attempt_at=now(), updated_at=now()
+		WHERE event_id=$1`, eventID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
 }
 
 func (s *PostgresStore) UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error {
@@ -501,8 +512,8 @@ func (s *PostgresStore) UpdateCustodyEvent(ctx context.Context, eventID, status,
 func (s *PostgresStore) CustodyEventByID(ctx context.Context, eventID string) (CustodyEvent, error) {
 	var e CustodyEvent
 	err := s.Pool.QueryRow(ctx, `SELECT event_id, event_type, status, detail,
-		body, created_at, updated_at FROM custody_events WHERE event_id=$1`, eventID).
-		Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.Body, &e.CreatedAt, &e.UpdatedAt)
+		body, created_at, updated_at, attempts, last_attempt_at FROM custody_events WHERE event_id=$1`, eventID).
+		Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.Body, &e.CreatedAt, &e.UpdatedAt, &e.Attempts, &e.LastAttemptAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CustodyEvent{}, ErrNotFound
 	}

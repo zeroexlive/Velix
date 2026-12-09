@@ -946,6 +946,8 @@ func (s *Service) ReceiveInbox(ctx context.Context, provider, eventID string, bo
 			return err
 		}
 		if found {
+			// V22: every re-delivery counts, identical or altered.
+			_ = tx.RecordInboxDelivery(ctx, provider, eventID)
 			if existingHash == hash {
 				status = "duplicate"
 				return nil

@@ -369,6 +369,39 @@ the V21 smoke: API-key creation with no scopes/allowlist returned
 the service now normalises both to empty arrays, covered by
 `TestPostgresAccountStore`.
 
+### V22 — RBAC redesign + remaining detail gaps (this branch, not pushed)
+
+Closes the RBAC redesign V21 left open plus the six detail gaps
+implementable without external evidence, and wires the frontend to
+them: custom-role definitions (migration 0026 extends the roles
+mirror; `POST /staff/v1/admin/roles` with validation against the
+57-permission vocabulary, `staff.provision` + never-granted refused,
+step-up + audit; PATCH permission set; DELETE blocked while assigned;
+assignment; `Authorize()` re-plumbed through a store-backed
+`Authorizer`, built-in behaviour identical), staff ledger views
+(admin + redacted CS), webhook attempts (custody events + inbox
+deliveries, real counts), monitoring alerts (4 rules evaluated
+against real metrics/health data + durable acknowledge), CS order
+fills (redacted), CS withdrawal Copy-TxID. Spec fidelity: match 110 /
+partial 11 / blocked 10 → match 117 / partial 4 / blocked 10 — 7
+pages moved partial to match; the per-page table is in
+`docs/reference-fidelity.md`. Left open: the 4 remaining partial
+pages (copy-trading/copy-trader performance values, verification KYC
+decision) plus the 10 blocked-external pages. 21 new i18n keys × 9
+locales (595/locale, English fallback, unreviewed). Full verification
+re-run (gofmt clean, go vet pass, go test 179/179 with live
+PostgreSQL 16 — fresh migrate 26/26 twice, govulncheck clean, npm
+build pass, API smoke 57/57 incl. the custom-role allow/deny proof,
+OpenAPI v1.15.0-sandbox, 278 paths). Locale matrix re-run:
+**1,179/1,179, 131/131 in every locale**. Screenshots re-captured
+(1440×900), including every page changed/wired in V22. CI is still
+not live (V14 403 stands; `.github/workflows/ci.yml` not in this
+commit's scope). No custody, matching, launch-gate, or production
+change. One real bug found and fixed by the V22 smoke: duplicate role
+creation returned 500 on PostgreSQL (raw 23505 from the `roles`
+INSERT); the store now maps it to `ErrRoleExists` (409), covered by
+`TestPostgresRoleStore`.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

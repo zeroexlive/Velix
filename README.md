@@ -102,7 +102,16 @@ drilldown, served OpenAPI + explorer-URL config): spec fidelity went
 from match 93 / partial 28 / blocked 10 to match 110 / partial 11 /
 blocked 10; create-role was left out (needs an RBAC redesign, not
 faked). 37 new i18n keys per locale (574/locale, English fallback,
-unreviewed); OpenAPI v1.14.0-sandbox, 273 paths.
+unreviewed); OpenAPI v1.14.0-sandbox, 273 paths. V22 closed the RBAC
+redesign plus the remaining implementable detail gaps with real
+endpoints (custom-role definitions + enforcement, staff ledger views,
+webhook attempts, monitoring alerts + acknowledge, CS order fills, CS
+withdrawal Copy-TxID): spec fidelity went from match 110 / partial 11 /
+blocked 10 to match 117 / partial 4 / blocked 10; the 4 remaining
+partial pages (copy-trading/copy-trader performance, verification KYC)
+and the 10 blocked-external pages stay honest on external evidence.
+21 new i18n keys per locale (595/locale, English fallback, unreviewed);
+OpenAPI v1.15.0-sandbox, 278 paths.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

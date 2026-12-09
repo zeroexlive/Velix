@@ -905,6 +905,27 @@ func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, e
 		Bids: aggregate(Buy), Asks: aggregate(Sell)}, nil
 }
 
+// FillsForOrder returns every recorded fill involving the order, across
+// all markets, newest first. Fills are derived from the trade store (the
+// order's own fills); there is no separate fills table. An order with no
+// fills returns an empty list, not an error — the caller checks the
+// order exists first.
+func (s *Service) FillsForOrder(ctx context.Context, orderID string) ([]Trade, error) {
+	out := []Trade{}
+	for _, m := range s.Markets() {
+		trades, _, err := s.RecentTrades(ctx, m.Symbol, 10000)
+		if err != nil {
+			return nil, err
+		}
+		for _, tr := range trades {
+			if tr.MakerOrderID == orderID || tr.TakerOrderID == orderID {
+				out = append(out, tr)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) RecentTrades(ctx context.Context, symbol string, limit int) ([]Trade, int64, error) {
 	m, err := s.Market(symbol)
 	if err != nil {

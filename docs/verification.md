@@ -1522,3 +1522,151 @@ Shell 161.0.8207.0, 1440×900, in
   writes its checkpoint/results under
   `~/workspace/velix-v21-scratch/` with explicit `--out` /
   `--checkpoint` flags.
+
+## V22 — RBAC redesign + remaining detail gaps (2026-12-09, branch `v22-rbac-detail-gaps`, not pushed)
+
+Closes the RBAC redesign V21 left open plus the six implementable
+detail gaps, and wires the frontend to them. Full per-page table and
+closed/left gap lists: `docs/reference-fidelity.md`.
+
+Fidelity before → after V22 (spec fidelity, not route coverage):
+
+| Surface | Match after V21 | Partial after V21 | Blocked | Match after V22 | Partial after V22 | Blocked |
+|---|---|---|---|---|---|---|
+| Public | 32 | 2 | 6 | 32 | 2 | 6 |
+| Trader | 38 | 1 | 1 | 38 | 1 | 1 |
+| Admin | 27 | 5 | 3 | 31 | 1 | 3 |
+| CS | 13 | 3 | 0 | 16 | 0 | 0 |
+| **Total** | **110** | **11** | **10** | **117** | **4** | **10** |
+
+7 pages moved partial → match. New endpoints (all real stores, real
+validation, permissions/step-up/audit where the existing patterns
+require them; sandbox-safe only): `POST /staff/v1/admin/roles`
+(create, 201; migration 0026), `PATCH /staff/v1/admin/roles/{name}`,
+`DELETE /staff/v1/admin/roles/{name}` (blocked 409 while assigned),
+`GET /staff/v1/admin/users/{uid}/ledger`, `GET
+/staff/v1/cs/customers/{uid}/ledger` (redacted), `GET
+/staff/v1/cs/orders/{id}/fills`, `POST
+/staff/v1/admin/monitoring/alerts/{rule_id}/acknowledge`; attempts
+fields on custody events + inbox records (migration 0026); alert
+rules on the monitoring read. `Authorize()` is re-plumbed through a
+store-backed `Authorizer` (built-in behaviour identical). OpenAPI
+v1.15.0-sandbox, 278 paths (5 new path keys). 21 new i18n keys × 9
+locales (595/locale, English fallback, unreviewed).
+
+Verified (exact):
+- `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (172 PASS + 7 SKIP) and
+  with live PostgreSQL 16 (`VELIX_TEST_DATABASE_URL`, DB `velix_test`
+  recreated fresh) **179/179, 0 FAIL, 0 SKIP** (V21 was 166/166; +13:
+  rbac 4 + monitoring 2 + web 5 + PG 2).
+- Fresh migrate twice on fresh DB `velix_v22_fresh`: 26/26 applied,
+  then "no pending migrations"; `velix_test` recreated at 26/26.
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass (vue-tsc + Vite).
+- API smoke (built API, PG-backed `velix_test`, dummy Custodium
+  webhook secret against `https://example.invalid`): `/healthz` ok;
+  `/readyz` `trade_ready:false`, gates blocked, `no_go`, database ok;
+  live 57-check endpoint smoke
+  (`~/workspace/velix-v22-scratch/smoke.js`) **57/57 PASS** (custom-role
+  allow/deny proof: analyst denied monitoring before assignment,
+  allowed after assignment + re-login, denied audit until PATCH
+  widened the role, denied again after role delete; duplicate 409,
+  built-in PATCH/DELETE 409, delete-blocked-while-assigned 409; admin
+  + CS user ledgers 200/404/deny; webhook intake accepted, duplicate
+  delivery counted, worker pass → failed with attempts ≥ 2, manual
+  retry → failed with attempts ≥ 2, inbox attempts 2; monitoring 4
+  rules quiet when healthy, `failed_webhooks` firing after the failed
+  event, acknowledge 200 + surfaces on the alert; CS fills 404
+  unknown + customer denied; OpenAPI v1.15.0-sandbox with the 5 new
+  paths). One real bug found and fixed by the smoke: duplicate role
+  creation returned 500 on PostgreSQL (raw 23505 from the `roles`
+  INSERT); the store now maps it to `ErrRoleExists` (409), regression
+  covered in `TestPostgresRoleStore`.
+- Locale matrix re-run (same V17 script, Chrome path updated to the
+  persistent `~/workspace/tools/chrome-headless-shell-linux64/`):
+  **1,179/1,179, 131/131 every locale, 0 failures**; key parity
+  595/595 (the script's log line still prints the stale hardcoded
+  "452 keys" label — the assertion itself compares the real sets).
+  Note: the run was interrupted by a VM/runtime restart at 757/1,179
+  cells (API + Vite died with it); both servers were restarted
+  unchanged and the matrix resumed from its checkpoint
+  (`--resume`, 757 done, 422 to run) to the same 1,179/1,179 result.
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0 in
+  `~/workspace/your_files/velix-v22-screenshots/` (all 1440×900):
+  standard 4 views plus every page changed/wired in V22 (admin roles
+  create/edit/delete/assign, admin staff assignment, admin
+  user-detail ledger, coverage monitoring alerts, coverage webhooks
+  attempts, CS user ledger, CS order investigation, CS withdrawal
+  Copy-TxID). The first two pure-tab admin shots initially showed
+  the top of the long console page (content below the fold); they
+  were re-taken scrolled to the tab nav (`reshoot.js`).
+
+### Screenshots — V22
+
+Real app (Go API :8080 PG-backed + Vite :5173), Chrome Headless
+Shell 161.0.8207.0, 1440×900, in
+`~/workspace/your_files/velix-v22-screenshots/`:
+
+- Public (no session): home en + fa (RTL).
+- Trader (customer session): spot.
+- Admin (staff session): console, roles (create-role form + permission
+  vocabulary + built-in roles), staff accounts (assignment form),
+  users (user detail), user-detail ledger (View-ledger /
+  View-transfers, Ledger entries table), coverage monitoring (4 alert
+  rules, `failed_webhooks` firing + Acknowledge), coverage webhooks
+  (Attempts column, real attempt count 28 on the smoke event).
+- Support (analyst session): console, customer overview, user ledger
+  (View-ledger, redacted), order investigation (honest 404 state —
+  no filled orders exist in this sandbox DB), withdrawal
+  investigation (Copy TxID button, masked `chain_tx_hash`).
+
+### Failed / unrun (honest) — V22
+
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V21);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; the 21 new V22 keys are English
+  in all locales pending review; register/staff-provision body
+  `locale` still stored unvalidated; trader-shell header still shows
+  "Sign in" (static link, no authed state) — pre-existing.
+- `handleSecurity` still counts active API keys by `RevokedAt == nil`
+  only (expired keys are not counted as inactive there) — minor
+  inconsistency, not fixed.
+- A `copy_execution` 200-path HTTP test is not covered (needs a
+  settled leader-fill fixture).
+- CS fills has no populated live screenshot: no filled orders exist
+  in the sandbox DB (markets disabled, no funding path for real
+  accounts), and the trading engine loads its state from the command
+  log, so raw `orders`/`trades` rows would not surface — the
+  populated fills table is proven by `TestCSV22OrderFills` (Go, real
+  fills) and the live smoke covers the 404/deny paths. The CS
+  withdrawal Copy-TxID screenshot uses one direct-PG fixture row
+  (`wd_v22_demo`, demo DB only, not in the commit).
+- The admin/CS user-ledger screenshots show empty journals/transfers:
+  the demo customer has no ledger activity in this sandbox (no
+  funding path for real accounts); the endpoints and wiring are
+  proven by `TestAdminV22UserLedger` (Go, real ledger Transfer) and
+  the live smoke's 200/404/deny checks.
+- The matrix's invalid-locale probes show `/api/v1/public/home?locale=zh`
+  and `?locale=en-US` returning 500 `internal` instead of 400
+  `invalid_locale` (only `xx` gets the clean 400) — pre-existing
+  locale-validation wart in the public home handler, not touched by
+  V22, recorded here, not fixed.
+- The CS investigation tabs keep the previous tab's KV rows on a
+  failed lookup (e.g. the order 404 shot still shows the user tab's
+  rows below the error) — pre-existing stale-state wart in
+  `SupportPanel.investigate()`, not touched by V22, recorded here.
+- The smoke's webhook worker timing: the async custody worker ticks
+  every 30s and its first canonical-fetch pass is slow (DNS timeout
+  to the dummy Custodium base URL), so the smoke polls up to 120s
+  for the failed-event flip and asserts the retry result (attempts
+  floor) rather than an exact count — failed events are re-attempted
+  on every worker tick, so attempts only grows (the webhooks
+  screenshot shows attempts 28 on the single smoke event).
+- Staff login is rate-limited to 10 attempts per 15 min per
+  (IP+email); the smoke creates a fresh analyst account per run for
+  the allow/deny proof, and the ops/finance accounts are created
+  once per fresh DB.

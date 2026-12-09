@@ -53,6 +53,8 @@ type Store interface {
 	PendingCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)
 	UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error
 	CustodyEventByID(ctx context.Context, eventID string) (CustodyEvent, error)
+	// RecordCustodyEventAttempt counts one processing pass over the event.
+	RecordCustodyEventAttempt(ctx context.Context, eventID string) error
 }
 
 type CustodyEvent struct {
@@ -63,4 +65,8 @@ type CustodyEvent struct {
 	Body      []byte
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Attempts counts deliveries + processing passes, as in
+	// deposits.CustodyEvent (1 on receipt, +1 per processing pass).
+	Attempts      int
+	LastAttemptAt *time.Time
 }

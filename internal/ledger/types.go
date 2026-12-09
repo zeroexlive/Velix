@@ -271,4 +271,8 @@ type InboxRecord struct {
 	ReleasedBy    string     `json:"released_by,omitempty"`
 	ReleaseReason string     `json:"release_reason,omitempty"`
 	ReleasedAt    *time.Time `json:"released_at,omitempty"`
+	// Attempts counts ReceiveInbox deliveries for this event id: 1 on
+	// first acceptance, +1 per duplicate (identical or altered) delivery.
+	// Quarantine rows count altered deliveries for the same event id.
+	Attempts int `json:"attempts"`
 }

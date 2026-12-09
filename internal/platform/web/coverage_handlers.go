@@ -26,6 +26,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/ledger"
+	"github.com/zeroexlive/Velix/internal/monitoring"
 	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
@@ -112,6 +113,8 @@ func (s *Server) registerCoverageRoutes() {
 		anyOf([]rbac.Permission{rbac.PermFinanceRead, rbac.PermAuditRead}, s.handleAdminReport))
 	s.mux.HandleFunc("GET /staff/v1/admin/monitoring",
 		staff(rbac.PermMonitoringRead, s.handleAdminMonitoring))
+	s.mux.HandleFunc("POST /staff/v1/admin/monitoring/alerts/{rule_id}/acknowledge",
+		staff(rbac.PermMonitoringRead, s.requireStepUp(s.handleAcknowledgeAlert)))
 	s.mux.HandleFunc("GET /staff/v1/admin/webhooks",
 		staff(rbac.PermWebhooksRead, s.handleAdminWebhooks))
 	s.mux.HandleFunc("POST /staff/v1/admin/webhooks/{event_id}/retry",
@@ -1271,12 +1274,14 @@ func (s *Server) handleAdminMonitoring(w http.ResponseWriter, r *http.Request) {
 		requests[k] = v
 	}
 	latency := map[string]any{}
+	slow := []monitoring.SlowRoute{}
 	for route, h := range s.metrics.latency {
 		avg := 0.0
 		if h.count > 0 {
 			avg = h.sumMs / float64(h.count)
 		}
 		latency[route] = map[string]any{"count": h.count, "avg_ms": avg}
+		slow = append(slow, monitoring.SlowRoute{Route: route, AvgMs: avg, Count: int64(h.count)})
 	}
 	s.metrics.mu.Unlock()
 	db := s.storeKind
@@ -1373,13 +1378,75 @@ func (s *Server) handleAdminMonitoring(w http.ResponseWriter, r *http.Request) {
 	for _, wd := range wds {
 		bump(wd.CreatedAt, 4)
 	}
+	// V22: alert rules evaluated against the real data above (database
+	// ping, unresolved incidents, failed custody events, recorded mean
+	// latencies). No pager is wired; alerts are listed here and can be
+	// acknowledged (durable, audited).
+	failedWebhooks := 0
+	if evs, err := s.deposits.Store.ListCustodyEvents(ctx, 10000); err == nil {
+		for _, e := range evs {
+			if e.Status == "failed" {
+				failedWebhooks++
+			}
+		}
+	}
+	if evs, err := s.withdrawals.Store.PendingCustodyEvents(ctx, 10000); err == nil {
+		for _, e := range evs {
+			if e.Status == "failed" {
+				failedWebhooks++
+			}
+		}
+	}
+	alerts := monitoring.Evaluate(monitoring.Snapshot{
+		DatabaseOK: db == "ok" || db == "memory_dev_only",
+		// The memory_dev_only storeKind reports "memory_dev_only" above;
+		// a PostgreSQL ping failure reports "unreachable".
+		ActiveIncidents: active, FailedWebhookEvents: failedWebhooks, SlowRoutes: slow,
+	})
+	if acks, err := s.monitoring.ListAcks(ctx); err == nil {
+		for i := range alerts {
+			if alerts[i].Firing {
+				if ack, ok := acks[alerts[i].RuleID]; ok {
+					alerts[i].AcknowledgedBy = ack.By
+					at := ack.At
+					alerts[i].AcknowledgedAt = &at
+					alerts[i].AcknowledgeNote = ack.Note
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"environment": s.cfg.Env, "trade_ready": false, "database": db,
 		"requests": requests, "latency": latency, "markets": s.trading.Markets(),
 		"active_incidents": active, "launch_gates": "blocked", "pilot_decision": "no_go",
-		"activity_series": series,
-		"note":            "in-process metrics since start; activity from stored timestamps; no pager wired",
+		"activity_series": series, "alerts": alerts,
+		"note": "in-process metrics since start; activity from stored timestamps; no pager wired",
 	})
+}
+
+// handleAcknowledgeAlert records a durable acknowledgement for one alert
+// rule (firing or not — the ack is shown while the rule fires).
+func (s *Server) handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request) {
+	ruleID := r.PathValue("rule_id")
+	if !monitoring.ValidRuleID(ruleID) {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "unknown alert rule")
+		return
+	}
+	var req struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength > 0 {
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+	}
+	ac := authFrom(r)
+	if err := s.monitoring.Acknowledge(r.Context(), ruleID, ac.Account.UID, req.Note); err != nil {
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	s.auditStaff(r, "admin.monitoring.alert.acknowledge", ruleID)
+	writeJSON(w, http.StatusOK, map[string]any{"rule_id": ruleID, "acknowledged_by": ac.Account.UID})
 }
 
 func (s *Server) handleAdminWebhooks(w http.ResponseWriter, r *http.Request) {

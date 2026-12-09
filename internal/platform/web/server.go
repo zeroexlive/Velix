@@ -28,8 +28,11 @@ import (
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/i18n"
+	"github.com/zeroexlive/Velix/internal/identity"
 	"github.com/zeroexlive/Velix/internal/launchgate"
 	"github.com/zeroexlive/Velix/internal/ledger"
+	"github.com/zeroexlive/Velix/internal/monitoring"
+	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/referral"
 	"github.com/zeroexlive/Velix/internal/routes"
 	"github.com/zeroexlive/Velix/internal/strategy"
@@ -67,6 +70,12 @@ type Server struct {
 	withdrawalLimiter     *auth.Limiter
 	storeKind             string // "postgres" | "memory_dev_only"
 	metrics               *metrics
+	// V22: custom-role definitions + alert acknowledgements. Defaults
+	// are in-memory (NewWithTrading); cmd/api swaps in the PostgreSQL
+	// stores via SetV22Stores.
+	roleStore  rbac.RoleStore
+	authorizer *rbac.Authorizer
+	monitoring monitoring.Store
 }
 
 // New builds a server with an in-memory auth store (sandbox dev/tests).
@@ -199,7 +208,9 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 		wsClients:             map[*wsClient]bool{},
 		orderLimiter:          auth.NewLimiter(60, time.Minute, nil),
 		withdrawalLimiter:     auth.NewLimiter(10, time.Minute, nil),
-		storeKind:             storeKind, metrics: newMetrics()}
+		storeKind:             storeKind, metrics: newMetrics(),
+		roleStore:  rbac.NewMemoryRoleStore(),
+		monitoring: monitoring.NewMemoryStore()}
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPI)
@@ -225,7 +236,29 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.registerEmailRoutes()
 	s.registerWSRoutes()
 	s.mux.HandleFunc("/", s.notFound)
+	s.authorizer = rbac.NewAuthorizer(s.roleStore)
 	return s
+}
+
+// SetV22Stores swaps the in-memory V22 stores for the PostgreSQL ones
+// (cmd/api only, before the server starts serving).
+func (s *Server) SetV22Stores(roleStore rbac.RoleStore, monStore monitoring.Store) {
+	if roleStore != nil {
+		s.roleStore = roleStore
+		s.authorizer = rbac.NewAuthorizer(roleStore)
+	}
+	if monStore != nil {
+		s.monitoring = monStore
+	}
+}
+
+// authorize enforces a permission against built-in roles first and
+// custom-role definitions second (see internal/rbac.Authorizer).
+func (s *Server) authorize(p identity.Principal, perm rbac.Permission) bool {
+	if s.authorizer == nil {
+		return rbac.Authorize(p, perm)
+	}
+	return s.authorizer.Authorize(p, perm)
 }
 
 func (s *Server) Handler() http.Handler { return s.middleware(s.mux) }

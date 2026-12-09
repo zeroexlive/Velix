@@ -216,10 +216,24 @@ func (s *PostgresStore) ListWalletIDs(ctx context.Context) ([]string, error) {
 }
 
 func (s *PostgresStore) InsertCustodyEvent(ctx context.Context, e CustodyEvent) error {
+	if e.Attempts == 0 {
+		e.Attempts = 1 // the delivery itself
+	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO custody_events
-		(event_id, event_type, status, detail, body, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (event_id) DO NOTHING`,
-		e.EventID, e.EventType, e.Status, e.Detail, e.Body, e.CreatedAt, e.UpdatedAt)
+		(event_id, event_type, status, detail, body, created_at, updated_at, attempts)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (event_id) DO NOTHING`,
+		e.EventID, e.EventType, e.Status, e.Detail, e.Body, e.CreatedAt, e.UpdatedAt, e.Attempts)
+	return err
+}
+
+// RecordCustodyEventAttempt counts one processing pass over the event.
+func (s *PostgresStore) RecordCustodyEventAttempt(ctx context.Context, eventID string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE custody_events
+		SET attempts=attempts+1, last_attempt_at=now(), updated_at=now()
+		WHERE event_id=$1`, eventID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 
@@ -228,7 +242,7 @@ func (s *PostgresStore) PendingCustodyEvents(ctx context.Context, limit int) ([]
 		limit = 100
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT event_id, event_type, status, detail,
-		body, created_at, updated_at FROM custody_events
+		body, created_at, updated_at, attempts, last_attempt_at FROM custody_events
 		WHERE status IN ('pending','failed')
 		  AND event_type NOT LIKE 'withdrawal.%' AND event_type NOT LIKE 'sweep.%'
 		ORDER BY created_at LIMIT $1`, limit)
@@ -240,7 +254,7 @@ func (s *PostgresStore) PendingCustodyEvents(ctx context.Context, limit int) ([]
 	for rows.Next() {
 		var e CustodyEvent
 		if err := rows.Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail,
-			&e.Body, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Body, &e.CreatedAt, &e.UpdatedAt, &e.Attempts, &e.LastAttemptAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -253,7 +267,7 @@ func (s *PostgresStore) ListCustodyEvents(ctx context.Context, limit int) ([]Cus
 		limit = 100
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT event_id, event_type, status, detail,
-		created_at, updated_at FROM custody_events ORDER BY created_at DESC LIMIT $1`, limit)
+		created_at, updated_at, attempts, last_attempt_at FROM custody_events ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +275,7 @@ func (s *PostgresStore) ListCustodyEvents(ctx context.Context, limit int) ([]Cus
 	out := []CustodyEvent{}
 	for rows.Next() {
 		var e CustodyEvent
-		if err := rows.Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.CreatedAt, &e.UpdatedAt); err != nil {
+		if err := rows.Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.CreatedAt, &e.UpdatedAt, &e.Attempts, &e.LastAttemptAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -302,8 +316,8 @@ func (s *PostgresStore) ListAllDeposits(ctx context.Context, limit int) ([]Depos
 func (s *PostgresStore) CustodyEventByID(ctx context.Context, eventID string) (CustodyEvent, error) {
 	var e CustodyEvent
 	err := s.Pool.QueryRow(ctx, `SELECT event_id, event_type, status, detail,
-		body, created_at, updated_at FROM custody_events WHERE event_id=$1`, eventID).
-		Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.Body, &e.CreatedAt, &e.UpdatedAt)
+		body, created_at, updated_at, attempts, last_attempt_at FROM custody_events WHERE event_id=$1`, eventID).
+		Scan(&e.EventID, &e.EventType, &e.Status, &e.Detail, &e.Body, &e.CreatedAt, &e.UpdatedAt, &e.Attempts, &e.LastAttemptAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CustodyEvent{}, ErrNotFound
 	}

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Velix API (Isolated demo)
-  version: 1.14.0-sandbox
+  version: 1.15.0-sandbox
   description: >
     Foundation + auth + ledger + custody/deposits + Phase 4 spot matching
     (markets disabled by default, enabled_sandbox only by explicit sandbox
@@ -308,7 +308,13 @@ paths:
   /staff/v1/admin/staff:
     get: { summary: Staff accounts, responses: { '200': { description: Staff } } }
   /staff/v1/admin/roles:
-    get: { summary: Role/permission catalogue incl. never-granted, responses: { '200': { description: Roles } } }
+    get: { summary: Role/permission catalogue incl. custom roles + vocabulary + never-granted, responses: { '200': { description: Roles } } }
+    post: { summary: Create a custom staff role (staff.provision + step-up + audit; never-granted and staff.provision refused), responses: { '201': { description: Role }, '400': { description: Validation failed }, '409': { description: Duplicate role } } }
+  /staff/v1/admin/roles/{name}:
+    patch: { summary: Replace a custom role permission set (staff.provision + step-up + audit; built-in roles refused), responses: { '200': { description: Role }, '404': { description: Not found }, '409': { description: Built-in role } } }
+    delete: { summary: Delete a custom role (staff.provision + step-up + audit; blocked while assigned), responses: { '200': { description: Deleted }, '404': { description: Not found }, '409': { description: Built-in or still assigned } } }
+  /staff/v1/admin/users/{uid}/ledger:
+    get: { summary: Staff ledger view for one customer (journals + transfer journals, read-only), responses: { '200': { description: Ledger view }, '404': { description: Not found } } }
   /staff/v1/admin/staff/{uid}/roles:
     post: { summary: Assign staff roles (SoD, step-up, reason; revokes target sessions), responses: { '200': { description: Staff } } }
   /staff/v1/admin/audit:
@@ -352,6 +358,10 @@ paths:
     get: { summary: Redacted customer overview (read-only), responses: { '200': { description: Customer } } }
   /staff/v1/cs/orders/{id}:
     get: { summary: Redacted order investigation, responses: { '200': { description: Order } } }
+  /staff/v1/cs/orders/{id}/fills:
+    get: { summary: Per-order fills from the trade store (redacted counterparty UIDs), responses: { '200': { description: Fills }, '404': { description: Order not found } } }
+  /staff/v1/cs/customers/{uid}/ledger:
+    get: { summary: Redacted CS ledger view for one customer (journals + transfers, read-only), responses: { '200': { description: Ledger view }, '404': { description: Not found } } }
   /api/v1/public/status:
     get: { summary: Public component status (honest disabled defaults), responses: { '200': { description: Status } } }
   /api/v1/public/copy/leaders:
@@ -498,9 +508,11 @@ paths:
   /staff/v1/admin/reports:
     get: { summary: Report builder operations/trial_balance/reconciliation/journals JSON or CSV (finance.read), responses: { '200': { description: Report } } }
   /staff/v1/admin/monitoring:
-    get: { summary: Monitoring dashboard with 14-day activity series from stored timestamps, no pager (admin.monitoring.read), responses: { '200': { description: Monitoring } } }
+    get: { summary: Monitoring dashboard with 14-day activity series from stored timestamps + evaluated alert rules (admin.monitoring.read), responses: { '200': { description: Monitoring } } }
+  /staff/v1/admin/monitoring/alerts/{rule_id}/acknowledge:
+    post: { summary: Acknowledge one alert rule (admin.monitoring.read + step-up + audit), responses: { '200': { description: Acknowledged }, '400': { description: Unknown rule } } }
   /staff/v1/admin/webhooks:
-    get: { summary: Webhook inbox metadata, bodies never exposed (admin.webhooks.read), responses: { '200': { description: Events } } }
+    get: { summary: Webhook inbox metadata with delivery/processing attempt counts, bodies never exposed (admin.webhooks.read), responses: { '200': { description: Events } } }
   /staff/v1/admin/webhooks/{event_id}/retry:
     post: { summary: Retry one failed/pending custody event via canonical re-fetch, exactly-once (admin.webhooks.manage + step-up; CS denied), responses: { '200': { description: Event state }, '404': { description: Not found }, '409': { description: Processed/ignored never reprocessed } } }
   /staff/v1/admin/webhooks/quarantine/release:

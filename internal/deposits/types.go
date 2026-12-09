@@ -102,6 +102,12 @@ type CustodyEvent struct {
 	Body      []byte    `json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Attempts counts deliveries + processing passes: 1 when the webhook
+	// delivery is first recorded, +1 for every ProcessPendingEvents /
+	// RetryEvent pass over the event. LastAttemptAt stamps the latest
+	// processing pass (nil until the first pass runs).
+	Attempts      int        `json:"attempts"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
 }
 
 // NetworkStatus is the public read model. Unknown is never green:
