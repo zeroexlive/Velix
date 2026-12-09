@@ -118,6 +118,27 @@ func TestPublicLocaleValidation(t *testing.T) {
 	if code, body, _ := base.do("GET", "/api/v1/public/home?locale=en-US", nil, false); code != 200 || body["locale_fallback_en"] != false {
 		t.Fatalf("home?locale=en-US %d %v", code, body)
 	}
+	// V23: the V22 live matrix probes saw home?locale=zh and
+	// home?locale=en-US return 500 (transient — not reproducible on
+	// PG16/PG17 with seeded data; the registry-id cells passed the
+	// same handler with the same normalized locale). Lock the alias
+	// behaviour down on every locale-aware endpoint, not just home,
+	// so a future live 500 cannot hide behind a passing home cell.
+	for _, ep := range append(endpoints, "/api/v1/public/announcements/nope", "/api/v1/public/help/nope") {
+		for _, alias := range []string{"zh", "en-US"} {
+			code, body, _ := base.do("GET", ep+"?locale="+alias, nil, false)
+			if ep == "/api/v1/public/announcements/nope" || ep == "/api/v1/public/help/nope" {
+				// Detail endpoints validate locale first, then 404.
+				if code != 404 {
+					t.Fatalf("%s?locale=%s %d want 404 (%v)", ep, alias, code, body)
+				}
+				continue
+			}
+			if code != 200 {
+				t.Fatalf("%s?locale=%s %d want 200 (%v)", ep, alias, code, body)
+			}
+		}
+	}
 	// Valid locale + unknown id still 404s (locale check passes, lookup fails).
 	if code, _, _ := base.do("GET", "/api/v1/public/announcements/nope?locale=fa", nil, false); code != 404 {
 		t.Fatalf("announcement detail fa bogus id %d want 404", code)

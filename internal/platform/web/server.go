@@ -214,6 +214,7 @@ func NewWithTrading(cfg config.Config, log *slog.Logger, svc *auth.Service, stor
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPI)
+	s.mux.HandleFunc("GET /api/openapi.json", s.handleOpenAPIJSON)
 	s.mux.HandleFunc("GET /metrics", s.metricsHandler)
 	s.mux.HandleFunc("GET /api/v1/public/locales", s.locales)
 	s.mux.HandleFunc("GET /api/v1/public/routes", s.routeRegistry)
@@ -407,6 +408,20 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(api.Spec)
+}
+
+// handleOpenAPIJSON serves the same spec as JSON (mechanical conversion
+// of api/openapi.yaml at first use; see api.SpecJSONBytes). V23.
+func (s *Server) handleOpenAPIJSON(w http.ResponseWriter, r *http.Request) {
+	body, err := api.SpecJSONBytes()
+	if err != nil {
+		s.log.Error("openapi json", "request_id", idFrom(r), "error", err.Error())
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

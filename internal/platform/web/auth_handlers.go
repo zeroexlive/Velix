@@ -276,9 +276,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	locale := req.Locale
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	locale, ok := requireBodyLocale(w, r, req.Locale, s.cfg.DefaultLocale)
+	if !ok {
+		return
 	}
 	// Referral attribution is validated before account creation so an
 	// invalid/ineligible code can be corrected and retried; attribution
@@ -655,9 +655,9 @@ func (s *Server) handleProvisionStaff(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	locale := req.Locale
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	locale, ok := requireBodyLocale(w, r, req.Locale, s.cfg.DefaultLocale)
+	if !ok {
+		return
 	}
 	res, err := s.auth.ProvisionStaff(r.Context(), req.Email, req.Roles, locale)
 	if err != nil {

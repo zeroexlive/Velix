@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
 
@@ -96,8 +96,28 @@ async function investigate() {
     }
     invRows.value = flat
     if (tab.value === 'order') await loadFills()
-  } catch (e) { fail(e) }
+  } catch (e) {
+    // V23: a failed lookup must never leave another record's rows on
+    // screen — clear every investigation detail before showing the error.
+    invRows.value = []
+    orderFills.value = []
+    fillsLoaded.value = false
+    csLedger.value = null
+    fail(e)
+  }
 }
+
+// V23: switching investigation tabs clears the previous tab's detail
+// rows, so a stale record is never shown under a different tab.
+watch(tab, () => {
+  invRows.value = []
+  orderFills.value = []
+  fillsLoaded.value = false
+  csLedger.value = null
+  depositRows.value = []
+  lookupRows.value = []
+  lookupResult.value = ''
+})
 async function loadFills() {
   fillsLoaded.value = false
   try {
@@ -152,7 +172,10 @@ async function investigateDeposit() {
     const res = await api<Record<string, unknown>>(`/staff/v1/cs/deposits/${encodeURIComponent(depositId.value)}`)
     const flat = (res.deposit as Record<string, unknown> | undefined) ?? res
     depositRows.value = Object.entries(flat).map(([k, v]) => ({ k, v: typeof v === 'object' ? JSON.stringify(v) : String(v) }))
-  } catch (e) { fail(e) }
+  } catch (e) {
+    depositRows.value = []
+    fail(e)
+  }
 }
 
 function fail(e: unknown) {
@@ -301,6 +324,8 @@ async function lookup() {
       k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
     }))
   } catch (e) {
+    lookupResult.value = ''
+    lookupRows.value = []
     fail(e)
   }
 }
