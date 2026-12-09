@@ -478,8 +478,8 @@ func (s *Server) handleOwnTrades(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStaffMarketOrders(w http.ResponseWriter, r *http.Request) {
 	ac := authFrom(r)
 	principal := ac.Account.Principal()
-	if !rbac.Authorize(principal, rbac.PermFinanceRead) &&
-		!rbac.Authorize(principal, rbac.PermMarketList) {
+	if !s.authorize(principal, rbac.PermFinanceRead) &&
+		!s.authorize(principal, rbac.PermMarketList) {
 		writeError(w, idFrom(r), http.StatusForbidden, "forbidden", "permission denied")
 		return
 	}

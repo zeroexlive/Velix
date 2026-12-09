@@ -32,6 +32,9 @@ type Tx interface {
 
 	InboxByID(ctx context.Context, provider, eventID string) (bodyHash, status string, found bool, err error)
 	InsertInbox(ctx context.Context, provider, eventID, bodyHash, status string, body []byte) error
+	// RecordInboxDelivery counts one more ReceiveInbox delivery for an
+	// already-accepted event id (duplicate or altered).
+	RecordInboxDelivery(ctx context.Context, provider, eventID string) error
 	InsertQuarantine(ctx context.Context, provider, eventID, bodyHash string, body []byte) error
 }
 

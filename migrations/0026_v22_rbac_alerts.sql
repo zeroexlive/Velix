@@ -1,0 +1,218 @@
+-- Velix V22: RBAC custom-role definitions, webhook attempt
+-- counters, ledger inbox delivery counts, monitoring alert
+-- acknowledgements.
+--
+-- roles/role_permissions stop being a seeded-only mirror: custom
+-- (non-builtin) role rows are created by POST /staff/v1/admin/roles
+-- and enforced by rbac.Authorizer. The static map in internal/rbac
+-- stays authoritative for built-in roles; this migration only
+-- mirrors it completely (0001 seeded a subset — e.g. cs_supervisor
+-- lacked support.knowledge.read — and several newer permissions
+-- were never inserted) and adds the definition columns.
+-- custody_events.attempts counts deliveries + processing passes
+-- (1 on receipt, +1 per ProcessPendingEvents/RetryEvent pass);
+-- inbox_events.attempts counts ReceiveInbox deliveries for the
+-- event id. monitoring_alert_acks persists alert acknowledgements.
+BEGIN;
+
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS builtin boolean NOT NULL DEFAULT false;
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+UPDATE roles SET builtin = true WHERE name IN ('admin_operations', 'auditor', 'cs_agent', 'cs_lead', 'cs_supervisor', 'customer', 'finance_approver', 'finance_operator', 'listing_admin', 'platform_owner', 'security_admin');
+
+-- Full permission vocabulary (internal/rbac is authoritative).
+INSERT INTO permissions (name) VALUES
+  ('admin.blacklist.approve'),
+  ('admin.blacklist.propose'),
+  ('admin.custody.read'),
+  ('admin.email.read'),
+  ('admin.growth.affiliate.review'),
+  ('admin.growth.policy.approve'),
+  ('admin.growth.policy.propose'),
+  ('admin.growth.read'),
+  ('admin.incident.manage'),
+  ('admin.monitoring.read'),
+  ('admin.user.read'),
+  ('admin.user.restrict.approve'),
+  ('admin.user.restrict.propose'),
+  ('admin.verification.read'),
+  ('admin.verification.review'),
+  ('admin.webhooks.manage'),
+  ('admin.webhooks.read'),
+  ('audit.export'),
+  ('audit.read'),
+  ('balance.direct_update'),
+  ('content.manage'),
+  ('custody.sign'),
+  ('customer.demo.own'),
+  ('customer.profile.own'),
+  ('customer.ticket.own'),
+  ('customer.trade.own'),
+  ('customer.wallet.own'),
+  ('emergency.halt'),
+  ('emergency.resume.approve'),
+  ('finance.journal.approve'),
+  ('finance.journal.propose'),
+  ('finance.payout.approve'),
+  ('finance.payout.review'),
+  ('finance.read'),
+  ('launchgate.evidence.approve'),
+  ('launchgate.evidence.propose'),
+  ('launchgate.read'),
+  ('market.create'),
+  ('market.list'),
+  ('market.pause.emergency'),
+  ('marketmaker.manage'),
+  ('policy.approve'),
+  ('policy.propose'),
+  ('secrets.reveal'),
+  ('staff.provision'),
+  ('strategy.halt'),
+  ('strategy.manage'),
+  ('support.case.read'),
+  ('support.escalate'),
+  ('support.freeze.request'),
+  ('support.knowledge.manage'),
+  ('support.knowledge.read'),
+  ('support.macro.manage'),
+  ('support.referral.read'),
+  ('support.sla.manage'),
+  ('support.ticket.reply'),
+  ('treasury.read')
+ON CONFLICT (name) DO NOTHING;
+
+-- Full built-in role -> permission mirror (118 rows).
+INSERT INTO role_permissions (role, permission) VALUES
+  ('admin_operations','admin.blacklist.propose'),
+  ('admin_operations','admin.custody.read'),
+  ('admin_operations','admin.email.read'),
+  ('admin_operations','admin.growth.affiliate.review'),
+  ('admin_operations','admin.growth.policy.propose'),
+  ('admin_operations','admin.growth.read'),
+  ('admin_operations','admin.incident.manage'),
+  ('admin_operations','admin.monitoring.read'),
+  ('admin_operations','admin.user.read'),
+  ('admin_operations','admin.user.restrict.propose'),
+  ('admin_operations','admin.verification.read'),
+  ('admin_operations','admin.verification.review'),
+  ('admin_operations','admin.webhooks.read'),
+  ('admin_operations','content.manage'),
+  ('admin_operations','launchgate.evidence.propose'),
+  ('admin_operations','launchgate.read'),
+  ('admin_operations','policy.propose'),
+  ('admin_operations','strategy.manage'),
+  ('admin_operations','support.case.read'),
+  ('auditor','admin.custody.read'),
+  ('auditor','admin.email.read'),
+  ('auditor','admin.growth.read'),
+  ('auditor','admin.monitoring.read'),
+  ('auditor','admin.user.read'),
+  ('auditor','admin.verification.read'),
+  ('auditor','admin.webhooks.read'),
+  ('auditor','audit.export'),
+  ('auditor','audit.read'),
+  ('auditor','finance.read'),
+  ('auditor','launchgate.read'),
+  ('auditor','treasury.read'),
+  ('cs_agent','support.case.read'),
+  ('cs_agent','support.escalate'),
+  ('cs_agent','support.freeze.request'),
+  ('cs_agent','support.knowledge.read'),
+  ('cs_agent','support.referral.read'),
+  ('cs_agent','support.ticket.reply'),
+  ('cs_lead','support.case.read'),
+  ('cs_lead','support.escalate'),
+  ('cs_lead','support.freeze.request'),
+  ('cs_lead','support.knowledge.manage'),
+  ('cs_lead','support.knowledge.read'),
+  ('cs_lead','support.macro.manage'),
+  ('cs_lead','support.referral.read'),
+  ('cs_lead','support.sla.manage'),
+  ('cs_lead','support.ticket.reply'),
+  ('cs_supervisor','support.case.read'),
+  ('cs_supervisor','support.knowledge.read'),
+  ('cs_supervisor','support.referral.read'),
+  ('customer','customer.demo.own'),
+  ('customer','customer.profile.own'),
+  ('customer','customer.ticket.own'),
+  ('customer','customer.trade.own'),
+  ('customer','customer.wallet.own'),
+  ('finance_approver','admin.custody.read'),
+  ('finance_approver','admin.growth.policy.approve'),
+  ('finance_approver','admin.growth.read'),
+  ('finance_approver','admin.user.read'),
+  ('finance_approver','admin.webhooks.manage'),
+  ('finance_approver','admin.webhooks.read'),
+  ('finance_approver','audit.read'),
+  ('finance_approver','finance.journal.approve'),
+  ('finance_approver','finance.payout.approve'),
+  ('finance_approver','finance.read'),
+  ('finance_approver','treasury.read'),
+  ('finance_operator','admin.custody.read'),
+  ('finance_operator','admin.growth.policy.propose'),
+  ('finance_operator','admin.growth.read'),
+  ('finance_operator','admin.user.read'),
+  ('finance_operator','admin.webhooks.manage'),
+  ('finance_operator','admin.webhooks.read'),
+  ('finance_operator','finance.journal.propose'),
+  ('finance_operator','finance.payout.review'),
+  ('finance_operator','finance.read'),
+  ('finance_operator','policy.propose'),
+  ('finance_operator','treasury.read'),
+  ('listing_admin','admin.user.read'),
+  ('listing_admin','market.create'),
+  ('listing_admin','market.list'),
+  ('listing_admin','marketmaker.manage'),
+  ('platform_owner','admin.custody.read'),
+  ('platform_owner','admin.email.read'),
+  ('platform_owner','admin.growth.affiliate.review'),
+  ('platform_owner','admin.growth.policy.approve'),
+  ('platform_owner','admin.growth.policy.propose'),
+  ('platform_owner','admin.growth.read'),
+  ('platform_owner','admin.incident.manage'),
+  ('platform_owner','admin.monitoring.read'),
+  ('platform_owner','admin.user.read'),
+  ('platform_owner','admin.verification.read'),
+  ('platform_owner','audit.read'),
+  ('platform_owner','content.manage'),
+  ('platform_owner','launchgate.evidence.approve'),
+  ('platform_owner','launchgate.read'),
+  ('platform_owner','policy.propose'),
+  ('platform_owner','staff.provision'),
+  ('security_admin','admin.blacklist.approve'),
+  ('security_admin','admin.blacklist.propose'),
+  ('security_admin','admin.custody.read'),
+  ('security_admin','admin.email.read'),
+  ('security_admin','admin.growth.policy.approve'),
+  ('security_admin','admin.growth.read'),
+  ('security_admin','admin.incident.manage'),
+  ('security_admin','admin.monitoring.read'),
+  ('security_admin','admin.user.read'),
+  ('security_admin','admin.user.restrict.approve'),
+  ('security_admin','admin.verification.read'),
+  ('security_admin','admin.verification.review'),
+  ('security_admin','admin.webhooks.read'),
+  ('security_admin','audit.read'),
+  ('security_admin','emergency.halt'),
+  ('security_admin','emergency.resume.approve'),
+  ('security_admin','launchgate.evidence.approve'),
+  ('security_admin','launchgate.evidence.propose'),
+  ('security_admin','launchgate.read'),
+  ('security_admin','market.pause.emergency'),
+  ('security_admin','policy.approve'),
+  ('security_admin','strategy.halt')
+ON CONFLICT DO NOTHING;
+
+ALTER TABLE custody_events ADD COLUMN IF NOT EXISTS attempts int NOT NULL DEFAULT 1;
+ALTER TABLE custody_events ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
+ALTER TABLE inbox_events ADD COLUMN IF NOT EXISTS attempts int NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS monitoring_alert_acks (
+    rule_id         text PRIMARY KEY,
+    acknowledged_by text NOT NULL,
+    acknowledged_at timestamptz NOT NULL DEFAULT now(),
+    note            text NOT NULL DEFAULT ''
+);
+
+COMMIT;

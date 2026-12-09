@@ -27,4 +27,7 @@ type Store interface {
 	ListCustodyEvents(ctx context.Context, limit int) ([]CustodyEvent, error)
 	UpdateCustodyEvent(ctx context.Context, eventID, status, detail string) error
 	CustodyEventByID(ctx context.Context, eventID string) (CustodyEvent, error)
+	// RecordCustodyEventAttempt counts one processing pass over the event
+	// (ProcessPendingEvents / RetryEvent); see CustodyEvent.Attempts.
+	RecordCustodyEventAttempt(ctx context.Context, eventID string) error
 }

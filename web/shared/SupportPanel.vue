@@ -51,6 +51,10 @@ const overview = ref<Record<string, unknown>>({})
 const profileRows = ref<{ k: string; v: string }[]>([])
 const invId = ref('')
 const invRows = ref<{ k: string; v: string }[]>([])
+const orderFills = ref<Record<string, unknown>[]>([])
+const fillsLoaded = ref(false)
+const csLedger = ref<{ journals: Record<string, unknown>[]; transfers: Record<string, unknown>[] } | null>(null)
+const csLedgerView = ref<'journals' | 'transfers'>('journals')
 const newCase = ref({ owner_uid: '', subject: '', category: '', priority: 'normal', body: '' })
 const queuePriority = ref('')
 const queueStatus = ref('')
@@ -73,11 +77,43 @@ async function investigate() {
   const make = invEndpoints[tab.value]
   if (!make || !invId.value) return
   error.value = ''
+  orderFills.value = []
+  fillsLoaded.value = false
+  csLedger.value = null
   try {
     const res = await api<Record<string, unknown>>(make(invId.value))
-    invRows.value = Object.entries(res).map(([k, v]) => ({
-      k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
-    }))
+    // Flatten one nested record (order/withdrawal/customer) so its
+    // fields — including chain_tx_hash — are addressable rows.
+    const flat: { k: string; v: string }[] = []
+    for (const [k, v] of Object.entries(res)) {
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+        for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) {
+          flat.push({ k: k2, v: typeof v2 === 'object' ? JSON.stringify(v2) : String(v2) })
+        }
+      } else {
+        flat.push({ k, v: typeof v === 'object' ? JSON.stringify(v) : String(v) })
+      }
+    }
+    invRows.value = flat
+    if (tab.value === 'order') await loadFills()
+  } catch (e) { fail(e) }
+}
+async function loadFills() {
+  fillsLoaded.value = false
+  try {
+    const res = await api<{ fills: Record<string, unknown>[] }>(
+      `/staff/v1/cs/orders/${encodeURIComponent(invId.value)}/fills`)
+    orderFills.value = res.fills ?? []
+  } catch {
+    orderFills.value = []
+  }
+  fillsLoaded.value = true
+}
+async function openCsLedger(view: 'journals' | 'transfers') {
+  error.value = ''
+  try {
+    csLedgerView.value = view
+    csLedger.value = await api(`/staff/v1/cs/customers/${encodeURIComponent(invId.value)}/ledger`)
   } catch (e) { fail(e) }
 }
 async function createCase() {
@@ -374,10 +410,44 @@ onMounted(load)
           <button class="vx-btn vx-btn-accent" @click="investigate">{{ props.t.search }}</button>
         </div>
         <p class="vx-eyebrow" style="margin:12px 18px 0">{{ props.t.restrictedEvidence }}</p>
+        <p v-if="tab === 'withdrawal' && invRows.find((r) => r.k === 'chain_tx_hash')" class="flex gap-2" style="margin:12px 18px 0">
+          <button type="button" class="vx-btn" @click="copyText(invRows.find((r) => r.k === 'chain_tx_hash')?.v ?? '')">{{ props.t.copyTxId }}</button>
+        </p>
+        <p v-if="tab === 'user' && invRows.length" class="flex gap-2" style="margin:12px 18px 0">
+          <button type="button" class="vx-btn" @click="openCsLedger('journals')">{{ props.t.viewLedger }}</button>
+          <button type="button" class="vx-btn" @click="openCsLedger('transfers')">{{ props.t.viewTransfers }}</button>
+        </p>
         <table v-if="invRows.length"><tbody>
           <tr v-for="r in invRows" :key="r.k"><td>{{ r.k }}</td><td class="font-mono">{{ r.v }}</td></tr>
         </tbody></table>
         <p v-else class="vx-directory-empty">{{ props.t.noResults }}</p>
+        <template v-if="tab === 'order' && fillsLoaded">
+          <h3 class="mt-4 px-[18px]">{{ props.t.fills }}</h3>
+          <table><thead><tr><th>ID</th><th>{{ props.t.pair }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.status }}</th><th>{{ props.t.created }}</th></tr></thead>
+          <tbody>
+            <tr v-for="f in orderFills" :key="String(f.id)">
+              <td class="font-mono">{{ String(f.id ?? '—').slice(0, 12) }}</td>
+              <td>{{ f.symbol ?? '—' }}</td>
+              <td class="font-mono">{{ f.qty_lots ?? '—' }} @ {{ f.price_ticks ?? '—' }}</td>
+              <td>{{ f.journal_id ? 'settled' : '—' }}</td>
+              <td>{{ String(f.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+            </tr>
+            <tr v-if="orderFills.length === 0"><td colspan="5" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody></table>
+        </template>
+        <template v-if="tab === 'user' && csLedger">
+          <h3 class="mt-4 px-[18px]">{{ csLedgerView === 'journals' ? props.t.ledgerEntries : props.t.viewTransfers }}</h3>
+          <table><thead><tr><th>ID</th><th>{{ props.t.action }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.created }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(j, i) in (csLedgerView === 'journals' ? csLedger.journals : csLedger.transfers)" :key="String(j.id ?? i)">
+              <td class="font-mono">{{ String(j.id ?? '—').slice(0, 12) }}</td>
+              <td>{{ j.operation ?? '—' }}</td>
+              <td class="font-mono">{{ JSON.stringify(j.totals ?? j.lines ?? '—').slice(0, 80) }}</td>
+              <td>{{ String(j.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+            </tr>
+            <tr v-if="(csLedgerView === 'journals' ? csLedger.journals : csLedger.transfers).length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+          </tbody></table>
+        </template>
       </div>
     </div>
 

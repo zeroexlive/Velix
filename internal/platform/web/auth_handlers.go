@@ -127,7 +127,7 @@ func (s *Server) authed(realm identity.Realm, next http.HandlerFunc) http.Handle
 func (s *Server) requirePerm(perm rbac.Permission, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ac := authFrom(r)
-		if !rbac.Authorize(ac.Account.Principal(), perm) {
+		if !s.authorize(ac.Account.Principal(), perm) {
 			writeError(w, idFrom(r), http.StatusForbidden, "forbidden", "permission denied")
 			return
 		}

@@ -87,6 +87,27 @@ redesign), webhooks (no attempts field), monitoring (no alert wiring);
 CS cs-user, cs-order, cs-withdrawal (detail gaps recorded per row).
 The 10 blocked-external pages are unchanged. `dca-create` stays match
 (the generic create form was already the V20 verdict; a live-market
+
+## Totals (after V22)
+
+| Surface | Routes | Match after V22 | Partial after V22 | Blocked after V22 |
+|---|---|---|---|---|
+| Public | 40 | 32 | 2 | 6 |
+| Trader | 40 | 38 | 1 | 1 |
+| Admin | 35 | 31 | 1 | 3 |
+| CS | 16 | 16 | 0 | 0 |
+| **Total** | **131** | **117** | **4** | **10** |
+
+V22 closed 7 of the 11 V21 partial pages with real backend endpoints
+(no frontend-only workarounds, no invented data): admin 4 (roles — the
+RBAC redesign V21 left open; user-detail ledger/transfer links;
+webhooks attempts; monitoring alerts + acknowledge) and CS 3 (cs-user
+ledger links, cs-order per-order fills, cs-withdrawal Copy-TxID).
+Remaining partials (4): public copy-trading + copy-trader (performance
+values need a verified track record); trader verification + admin
+verification-queue (KYC decision undecided — the record read exists
+since V21, the decision itself is blocked). The 10 blocked-external
+pages are unchanged.
 picker was not built in V21 and is not a backend gap).
 
 ## Public (40) — spec: PAGE-SPEC.md + PUBLIC-SITE-V10.md
@@ -186,7 +207,7 @@ picker was not built in V21 and is not a backend gap).
 | `/staff/admin/admin-login` | PAGE-SPEC-V8.md §Staff login | match | — |
 | `/staff/admin/admin-overview` | PAGE-SPEC-V8.md §Admin overview | partial | Open-incident + View-reconciliation nav buttons |
 | `/staff/admin/users` | PAGE-SPEC-V8.md §Users | partial | Status filter (backend accepts `status` query param) |
-| `/staff/admin/user-detail` | PAGE-SPEC-V8.md §User detail | partial | No view-ledger / transfer links — no staff ledger-view route exists (recorded backend gap); detail card unchanged |
+| `/staff/admin/user-detail` | PAGE-SPEC-V8.md §User detail | partial | **V22:** `GET /staff/v1/admin/users/{uid}/ledger` (journals + transfer journals, read-only, permission-gated, audit-logged); View-ledger / View-transfers buttons wired on the detail card |
 | `/staff/admin/verification-queue` | PAGE-SPEC-V8.md §Verification queue | partial | Open-case button (row shown in the detail card; no single-record GET endpoint — recorded gap). **KYC decision itself blocked (undecided)**. **V21:** `GET /staff/v1/admin/verification-cases/{id}` exists (real record or 404, records-only); stays partial — the KYC decision is undecided |
 | `/staff/admin/admin-markets` | PAGE-SPEC-V8.md §Markets | partial | No market-create action — `POST /staff/v1/admin/markets` does not exist (recorded backend gap); halt/resume unchanged. **V21 (match):** create-market form (`POST /staff/v1/admin/markets`, `market.create` permission — listing_admin only, step-up, audit; symbol must be base+quote over canonical assets, exact lot-tick notional, duplicate 409; created markets are DISABLED and never added to `EnabledSandbox`; migration 0023 mirrors the permission) |
 | `/staff/admin/assets` | PAGE-SPEC-V8.md §Assets | partial | Per-variant detail card (network / contract / decimals / identity status) |
@@ -207,12 +228,12 @@ picker was not built in V21 and is not a backend gap).
 | `/staff/admin/policies` | PAGE-SPEC-V8.md §Policies | partial | Propose/approve remain in ActionPanel (no in-tab form — recorded as the panel's wiring, not a missing endpoint) |
 | `/staff/admin/blacklist` | PAGE-SPEC-V8.md §Blacklist | partial | No network field in the propose body — backend `coverageBody` has no network (recorded backend gap). **V21 (match):** network select on the propose form (ethereum/bsc/tron/solana/ton, validated against `assets.Variants()`); matching semantics unchanged |
 | `/staff/admin/staff` | PAGE-SPEC-V8.md §Staff | partial | UID column |
-| `/staff/admin/roles` | PAGE-SPEC-V8.md §Roles | partial | No create-role action — no endpoint (recorded backend gap); assignment unchanged. **V21: left, not faked.** RBAC is a fully static `map[string]roleDef`; `Authorize()` is a pure function with no store access and the PG `roles`/`permissions` tables are a seeded static mirror. A real endpoint needs a custom-role definition store + migration and re-plumbing of the auth core — a redesign of the auth core, out of one-phase scope |
+| `/staff/admin/roles` | PAGE-SPEC-V8.md §Roles | partial | **V22:** RBAC redesign — custom-role definition store (memory + PostgreSQL, migration 0026 extends the roles mirror), `POST /staff/v1/admin/roles` (validated against the 57-permission vocabulary, `staff.provision` + never-granted refused, step-up + audit), PATCH permission set, DELETE blocked while assigned, assignment via the staff-roles endpoint, and `Authorize()` re-plumbed through a store-backed `Authorizer` (built-in behaviour identical, proven by `TestAuthorizerBuiltinIdentical` + live allow/deny smoke). Roles page wires create form, edit, delete, assignment |
 | `/staff/admin/audit` | PAGE-SPEC-V8.md §Audit trail | partial | Actor / action / date client-side filters; no Event ID — audit events carry no ID (recorded backend gap). **V21 (match):** audit events carry unique IDs (Postgres already had `id uuid PK`; the memory store emitted colliding `"aud_mem_"+resource` IDs and now generates unique `aud_<24 hex>`); the list already surfaced `id` |
 | `/staff/admin/custody-health` | PAGE-SPEC-V8.md §Custody health | partial | Summary block (provider / health / configured / events-by-status) — previously only networks were shown |
-| `/staff/admin/webhooks` | PAGE-SPEC-V8.md §Webhooks | partial | No Attempts column — custody events and ledger inbox records carry no attempts field (recorded backend gap) |
+| `/staff/admin/webhooks` | PAGE-SPEC-V8.md §Webhooks | partial | **V22:** attempts recorded for real — custody events count delivery (1) + every processing pass / retry (`attempts`, `last_attempt_at`, migration 0026), inbox records count duplicate deliveries; Attempts column on the webhooks page (custody + inbox/quarantine rows) |
 | `/staff/admin/incidents` | PAGE-SPEC-V8.md §Incidents | partial | Severity column (`row.data.severity`) |
-| `/staff/admin/monitoring` | PAGE-SPEC-V8.md §Monitoring | partial | KV dump unchanged; no alert/dashboard wiring exists (recorded gap — monitoring is a read view, not a control surface) |
+| `/staff/admin/monitoring` | PAGE-SPEC-V8.md §Monitoring | partial | **V22:** 4 alert rules evaluated against real metrics/health data (`db_unreachable`, `active_incidents`, `failed_webhooks`, `slow_route` > 1000 ms mean latency), returned on every monitoring read with `firing` flags, plus durable acknowledge (`POST /staff/v1/admin/monitoring/alerts/{rule_id}/acknowledge`, step-up + audit); alerts table + Acknowledge wired on the monitoring page |
 | `/staff/admin/content` | PAGE-SPEC-V8.md §Content | partial | Publish workflow remains in ActionPanel; in-tab create form for KB exists (see CS knowledge) |
 | `/staff/admin/admin-copy` | PAGE-SPEC-V8.md §Copy ops | partial | Counts-only in the AdminPanel strategies tab — no per-record copy endpoint exists (backend gap). **V21 (match):** `GET /staff/v1/admin/copy/subscriptions/{id}` (read-only, `strategy.manage`, real record or 404) |
 | `/staff/admin/admin-dca` | PAGE-SPEC-V8.md §DCA ops | partial | Counts-only in the AdminPanel strategies tab — no per-record DCA endpoint exists (backend gap). **V21 (match):** `GET /staff/v1/admin/dca/plans/{id}` (read-only, `strategy.manage`, real record or 404) |
@@ -226,10 +247,10 @@ picker was not built in V21 and is not a backend gap).
 | `/staff/cs/cs-login` | PAGE-SPEC-V8.md §CS login | match | — |
 | `/staff/cs/cs-overview` | PAGE-SPEC-V8.md §CS overview | partial | Assignee column + Open-queue / New-ticket buttons |
 | `/staff/cs/lookup` | PAGE-SPEC-V8.md §Lookup | partial | No type/reference/network params — `GET /staff/v1/cs/lookup?q=` only (recorded backend gap). **V21 (match):** type/reference/network inputs (`type` in customer/ticket/deposit/withdrawal/order, `reference` else `q`, `network` filters deposit/withdrawal matches; 400 on bad type or network-with-wrong-type) |
-| `/staff/cs/cs-user` | PAGE-SPEC-V8.md §CS user | partial | Same detail gaps as admin user-detail (no ledger/transfer links — backend gap) |
+| `/staff/cs/cs-user` | PAGE-SPEC-V8.md §CS user | partial | **V22:** `GET /staff/v1/cs/customers/{uid}/ledger` (same journals/transfers as admin, owner IDs masked to `***`); View-ledger / View-transfers buttons wired on the CS user investigation |
 | `/staff/cs/cs-deposit` | PAGE-SPEC-V8.md §CS deposit | partial | Investigation detail gains a Copy-TxID button (shown when the record carries `chain_tx_hash`) |
-| `/staff/cs/cs-withdrawal` | PAGE-SPEC-V8.md §CS withdrawal | partial | Investigation detail shows the full withdrawal record KV (includes fee policy + chain tx hash where present); no separate copy button — the KV is the read surface |
-| `/staff/cs/cs-order` | PAGE-SPEC-V8.md §CS order | partial | Investigation detail shows the full order record KV; no fills list (no per-order fills endpoint — fills derivable from own trades only for the owner, not for CS) |
+| `/staff/cs/cs-withdrawal` | PAGE-SPEC-V8.md §CS withdrawal | partial | **V22:** Copy-TxID button on the withdrawal investigation (same pattern as the deposit tab), shown when the record carries `chain_tx_hash` |
+| `/staff/cs/cs-order` | PAGE-SPEC-V8.md §CS order | partial | **V22:** `GET /staff/v1/cs/orders/{id}/fills` (per-order fills from the trade store, counterparty UIDs masked to `***`, 404 for unknown orders); Fills table wired on the CS order investigation |
 | `/staff/cs/cs-queue` | PAGE-SPEC-V8.md §CS queue | partial | Priority / Status filters + Assign-to-me button (`POST /staff/v1/cs/tickets/{id}/assign`, `assignee:"me"`) |
 | `/staff/cs/cs-ticket` | PAGE-SPEC-V8.md §CS case | partial | Escalate (target select: admin/finance/security) + Resolve buttons (`POST /staff/v1/cs/tickets/{id}/status`, `resolved`) |
 | `/staff/cs/cs-new` | PAGE-SPEC-V8.md §CS new case | partial | No link-ticket action — no endpoint (recorded backend gap). **V21 (match):** link-ticket card after case creation (`POST /staff/v1/cs/tickets/{id}/link`, target must exist, self-link 400, audit `cs.ticket.link`; linking a closed ticket is allowed — link is metadata, confirm if it should 409 instead) |
@@ -284,14 +305,16 @@ Left open after V21 (not faked):
   `roles`/`permissions` tables are a seeded static mirror. A real endpoint
   needs a custom-role definition store + migration and re-plumbing of
   `Authorize`/`RoleRealm`/`AllRoles`/`RolePermissions`/`SetStaffRoles` —
-  a redesign of the auth core, out of one-phase scope.
+  a redesign of the auth core, out of one-phase scope. **V22: closed —
+  see "Backend gaps — V22 status" below.**
 - No staff-revoke endpoint (role assignment revokes sessions); no
   ticket-attachment download except the quarantined upload (malware
   scanning unavailable).
 - `PATCH /staff/v1/cs/profile` accepts `locale` only.
 - Custody events / inbox records carry no attempts field; sweeps carry
   no destination-version field (by design — destinations come from the
-  Custodium resolver).
+  Custodium resolver). **V22: attempts closed — see below; sweeps
+  destination-version still by design.**
 - No single-record GET for announcements by ID beyond the public
   endpoints.
 - No QR rendering dependency in the web app (deposit QR stays
@@ -322,3 +345,87 @@ Open questions / flags from V21 (need a decision, not a code change):
   track record exists.
 - Withdrawal cancel is only pre-dispatch (service rule); the UI shows the
   button only while the withdrawal is in a cancellable state.
+
+## Backend gaps — V22 status
+
+V22 closed the RBAC redesign V21 left open plus the six detail gaps
+(all real stores, real validation, permissions/step-up/audit where the
+existing patterns require them; sandbox-safe only):
+
+- RBAC redesign (migration 0026): custom-role definition store
+  (memory + PostgreSQL over the extended `roles`/`role_permissions`
+  mirror; the 11 built-in rows are backfilled `builtin=true` and the
+  full 57-permission vocabulary + 118 mirror rows are seeded).
+  `POST /staff/v1/admin/roles` (201; `staff.provision` + step-up +
+  audit; name `^[a-z][a-z0-9_]{2,63}$`, not a built-in name, staff
+  realm only, non-empty duplicate-free permission set; never-granted
+  `balance.direct_update` / `secrets.reveal` / `custody.sign` and
+  `staff.provision` refused — the last because a custom role holding
+  it could grant `platform_owner`), `PATCH /staff/v1/admin/roles/{name}`
+  (replace the set; built-ins 409), `DELETE /staff/v1/admin/roles/{name}`
+  (blocked 409 while any staff account holds the role). Assignment via
+  the existing staff-roles endpoint (still built-in-only for the
+  assignment itself). `Authorize()` is re-plumbed through a store-backed
+  `Authorizer` (lazy snapshot + refresh after every mutation; store
+  failure loads as "no custom roles" and retries next call — never fails
+  open, never wedges); every built-in role's behaviour is identical
+  (`TestAuthorizerBuiltinIdentical` over all 11 roles × 57 permissions).
+  One real bug found and fixed by the V22 live smoke: duplicate role
+  creation returned 500 on PostgreSQL (the `roles` INSERT raised raw
+  23505; the `RowsAffected() == 0` check never fired). Fix:
+  `internal/rbac/custom_postgres.go` maps 23505 to `ErrRoleExists`
+  (409); regression covered in `TestPostgresRoleStore`.
+- Staff ledger views: `GET /staff/v1/admin/users/{uid}/ledger` (journals
+  + transfer journals, read-only) and the redacted CS twin
+  `GET /staff/v1/cs/customers/{uid}/ledger` (owner IDs masked to `***`).
+- Webhook attempts: `CustodyEvent.Attempts` = 1 on receipt (the delivery
+  itself), +1 per worker pass / manual retry, with `LastAttemptAt`;
+  `InboxRecord.Attempts` counts duplicate deliveries (identical or
+  altered; altered duplicates quarantine and still count). Attempts
+  column on the admin webhooks page (custody + inbox/quarantine rows).
+- Monitoring alerts: 4 rules evaluated against real data on every
+  monitoring read (`db_unreachable`, `active_incidents`,
+  `failed_webhooks`, `slow_route` — any route mean latency > 1000 ms,
+  a stated rule constant, latencies are real in-process metrics),
+  always returned in full with `firing` flags; durable acknowledge
+  (memory + PG `monitoring_alert_acks`, `admin.monitoring.read` +
+  step-up + audit).
+- CS order fills: `GET /staff/v1/cs/orders/{id}/fills` (fills from the
+  trade store for the order's owner, counterparty UIDs masked, 404 for
+  unknown orders; empty list for unfilled orders).
+- CS withdrawal Copy-TxID button (same pattern as the CS deposit tab;
+  shown when the record carries `chain_tx_hash`; copies the masked
+  value, exactly like the deposit one).
+- OpenAPI v1.15.0-sandbox, 278 paths (5 new path keys). 21 new i18n keys
+  × 9 locales (595/locale, English fallback, unreviewed,
+  `V22_FALLBACK_EN_KEYS`).
+
+Left open after V22 (not faked):
+
+- Copy-trader performance (verified track record) and the KYC decision
+  (trader verification + admin verification-queue) — external evidence
+  / undecided, unchanged from V21.
+- The 10 blocked-external pages (reserves, legal drafts, signed builds,
+  custody, market-maker capital) — unchanged.
+- No staff-revoke endpoint (role assignment revokes sessions); no
+  ticket-attachment download except the quarantined upload (malware
+  scanning unavailable).
+- `PATCH /staff/v1/cs/profile` accepts `locale` only.
+- No single-record GET for announcements by ID beyond the public
+  endpoints.
+- No QR rendering dependency in the web app (deposit QR stays
+  unavailable); `/api/openapi.json` was not implemented.
+- Sweeps carry no destination-version field (by design — destinations
+  come from the Custodium resolver).
+- Withdrawal cancel is only pre-dispatch (service rule).
+
+Smoke notes (V22, local `velix_test` only, not in the commit): the live
+smoke signs webhooks with a dummy Custodium secret against
+`https://example.invalid` (all four Custodium vars are all-or-nothing in
+config); the async custody worker ticks every 30s and its first
+canonical-fetch pass is slow (DNS timeout to the dummy base URL), so the
+smoke polls up to 120s for the failed-event flip and asserts the retry
+result (attempts floor) rather than an exact count — failed events are
+re-attempted on every worker tick, so attempts only grows. Staff login
+is rate-limited to 10 attempts per 15 min per (IP+email); the smoke
+creates a fresh analyst account per run for the allow/deny proof.

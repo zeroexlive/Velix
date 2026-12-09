@@ -245,6 +245,9 @@ func (s *Service) ProcessPendingEvents(ctx context.Context, limit int) (int, err
 	}
 	done := 0
 	for _, e := range events {
+		// V22: every processing pass counts as an attempt (delivery
+		// itself was attempt 1 at receipt).
+		_ = s.Store.RecordCustodyEventAttempt(ctx, e.EventID)
 		status, detail := "processed", ""
 		if e.EventType != "deposit.credited" {
 			status, detail = "ignored", "event type not handled by deposits (withdrawal/sweep routed separately)"
@@ -272,6 +275,8 @@ func (s *Service) RetryEvent(ctx context.Context, eventID string) (CustodyEvent,
 	if e.Status != "failed" && e.Status != "pending" {
 		return CustodyEvent{}, ErrState
 	}
+	// V22: a manual retry counts as an attempt.
+	_ = s.Store.RecordCustodyEventAttempt(ctx, eventID)
 	status, detail := "processed", ""
 	if e.EventType != "deposit.credited" {
 		status, detail = "ignored", "event type not handled by deposits (withdrawal/sweep routed separately)"
@@ -282,6 +287,11 @@ func (s *Service) RetryEvent(ctx context.Context, eventID string) (CustodyEvent,
 		return CustodyEvent{}, err
 	}
 	e.Status, e.Detail, e.Body = status, detail, nil
+	// Re-read so the returned event carries the counted attempt.
+	if fresh, err := s.Store.CustodyEventByID(ctx, eventID); err == nil {
+		fresh.Body = nil
+		return fresh, nil
+	}
 	return e, nil
 }
 

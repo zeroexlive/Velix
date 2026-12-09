@@ -182,14 +182,18 @@ func (s *PostgresStore) ListInbox(ctx context.Context, limit int) ([]InboxRecord
 		limit = 100
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT provider, event_id, body_hash, status, created_at,
-		released_by, release_reason, released_at FROM (
+		released_by, release_reason, released_at, attempts FROM (
 		SELECT provider, event_id, body_hash, status, created_at,
-			'' AS released_by, '' AS release_reason, NULL::timestamptz AS released_at
+			'' AS released_by, '' AS release_reason, NULL::timestamptz AS released_at,
+			attempts
 			FROM inbox_events
 		UNION ALL
 		SELECT provider, event_id, body_hash,
 			CASE WHEN released_at IS NULL THEN 'quarantined' ELSE 'quarantine_released' END,
-			created_at, COALESCE(released_by,''), COALESCE(release_reason,''), released_at
+			created_at, COALESCE(released_by,''), COALESCE(release_reason,''), released_at,
+			(SELECT COUNT(*) FROM inbox_quarantine q2
+				WHERE q2.provider = inbox_quarantine.provider
+				AND q2.event_id = inbox_quarantine.event_id)
 			FROM inbox_quarantine
 	) inbox ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
@@ -200,7 +204,7 @@ func (s *PostgresStore) ListInbox(ctx context.Context, limit int) ([]InboxRecord
 	for rows.Next() {
 		var rec InboxRecord
 		if err := rows.Scan(&rec.Provider, &rec.EventID, &rec.BodyHash, &rec.Status, &rec.CreatedAt,
-			&rec.ReleasedBy, &rec.ReleaseReason, &rec.ReleasedAt); err != nil {
+			&rec.ReleasedBy, &rec.ReleaseReason, &rec.ReleasedAt, &rec.Attempts); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
@@ -478,6 +482,15 @@ func (t *pgTx) InsertInbox(ctx context.Context, provider, eventID, hash, status 
 		VALUES ($1,$2,$3,$4,$5)`, provider, eventID, hash, status, body)
 	return err
 }
+func (t *pgTx) RecordInboxDelivery(ctx context.Context, provider, eventID string) error {
+	tag, err := t.tx.Exec(ctx, `UPDATE inbox_events SET attempts=attempts+1
+		WHERE provider=$1 AND event_id=$2`, provider, eventID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (t *pgTx) InsertQuarantine(ctx context.Context, provider, eventID, hash string, body []byte) error {
 	_, err := t.tx.Exec(ctx, `INSERT INTO inbox_quarantine (provider, event_id, body_hash, body)
 		VALUES ($1,$2,$3,$4)`, provider, eventID, hash, body)

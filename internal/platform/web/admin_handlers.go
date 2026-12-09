@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/deposits"
 	"github.com/zeroexlive/Velix/internal/identity"
+	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
@@ -72,6 +74,14 @@ func (s *Server) registerAdminRoutes() {
 		anyOf([]rbac.Permission{rbac.PermStaffProvision, rbac.PermAdminUserRead}, s.handleAdminStaffList))
 	s.mux.HandleFunc("GET /staff/v1/admin/roles",
 		staff(rbac.PermAdminUserRead, s.handleAdminRoles))
+	s.mux.HandleFunc("POST /staff/v1/admin/roles",
+		staff(rbac.PermStaffProvision, s.requireStepUp(s.handleAdminCreateRole)))
+	s.mux.HandleFunc("PATCH /staff/v1/admin/roles/{name}",
+		staff(rbac.PermStaffProvision, s.requireStepUp(s.handleAdminUpdateRole)))
+	s.mux.HandleFunc("DELETE /staff/v1/admin/roles/{name}",
+		staff(rbac.PermStaffProvision, s.requireStepUp(s.handleAdminDeleteRole)))
+	s.mux.HandleFunc("GET /staff/v1/admin/users/{uid}/ledger",
+		staff(rbac.PermAdminUserRead, s.handleAdminUserLedger))
 	s.mux.HandleFunc("POST /staff/v1/admin/staff/{uid}/roles",
 		staff(rbac.PermStaffProvision, s.requireStepUp(s.handleAdminSetStaffRoles)))
 	s.mux.HandleFunc("GET /staff/v1/admin/audit",
@@ -93,7 +103,7 @@ func (s *Server) requireAnyPerm(perms []rbac.Permission, next http.HandlerFunc) 
 	return func(w http.ResponseWriter, r *http.Request) {
 		ac := authFrom(r)
 		for _, perm := range perms {
-			if rbac.Authorize(ac.Account.Principal(), perm) {
+			if s.authorize(ac.Account.Principal(), perm) {
 				next(w, r)
 				return
 			}
@@ -284,6 +294,40 @@ func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request) {
 		"withdrawals":     len(wds),
 		"tickets":         len(tickets),
 		"note":            "balances change only via maker-checker adjustments",
+	})
+}
+
+// handleAdminUserLedger is the staff ledger view for one customer:
+// read-only journals touching the user plus the transfer journals
+// (operation "transfer") split out, so the View-ledger / View-transfers
+// links on the user-detail page have a real destination. Balances are
+// never edited here; adjustments stay maker-checker.
+func (s *Server) handleAdminUserLedger(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	journals, err := s.ledger.Store.ListJournals(r.Context(), acc.UID, limitParam(r, 200))
+	if err != nil {
+		s.ledgerError(w, r, err)
+		return
+	}
+	if journals == nil {
+		journals = []ledger.Journal{}
+	}
+	views := journalViews(journals)
+	transfers := []journalViewT{}
+	for _, v := range views {
+		if v.Operation == "transfer" {
+			transfers = append(transfers, v)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"customer":  accountView(acc),
+		"journals":  views,
+		"transfers": transfers,
 	})
 }
 
@@ -680,24 +724,173 @@ func (s *Server) handleAdminRoles(w http.ResponseWriter, r *http.Request) {
 	type roleRow struct {
 		Role        string   `json:"role"`
 		Realm       string   `json:"realm"`
+		Builtin     bool     `json:"builtin"`
 		Permissions []string `json:"permissions"`
+		CreatedBy   string   `json:"created_by,omitempty"`
+		CreatedAt   string   `json:"created_at,omitempty"`
+		UpdatedAt   string   `json:"updated_at,omitempty"`
 	}
-	var rows []roleRow
+	rows := []roleRow{}
+	// Built-ins from the static map (authoritative); custom roles from
+	// the store (authorizer snapshot covers enforcement).
 	for role, realm := range rbac.AllRoles() {
 		perms := []string{}
 		for _, p := range rbac.RolePermissions(role) {
 			perms = append(perms, string(p))
 		}
-		rows = append(rows, roleRow{role, string(realm), perms})
+		rows = append(rows, roleRow{role, string(realm), true, perms, "", "", ""})
+	}
+	if defs, err := s.roleStore.ListRoles(r.Context()); err == nil {
+		for _, d := range defs {
+			if d.Builtin {
+				continue
+			}
+			perms := []string{}
+			for _, p := range d.Permissions {
+				perms = append(perms, string(p))
+			}
+			rows = append(rows, roleRow{d.Name, string(d.Realm), false, perms,
+				d.CreatedBy, d.CreatedAt.Format(time.RFC3339), d.UpdatedAt.Format(time.RFC3339)})
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Role < rows[j].Role })
+	vocab := []string{}
+	for _, p := range rbac.AllPermissions() {
+		vocab = append(vocab, string(p))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"roles": rows,
+		"roles":       rows,
+		"permissions": vocab,
 		"never_granted": []string{
 			string(rbac.PermBalanceDirectUpdate), string(rbac.PermSecretsReveal),
 			string(rbac.PermCustodySign),
 		},
+		"staff_provision_excluded": true,
 	})
+}
+
+// roleBody is the create/update body for a custom role.
+type roleBody struct {
+	Name        string   `json:"name"`
+	Permissions []string `json:"permissions"`
+	Reason      string   `json:"reason"`
+}
+
+// handleAdminCreateRole creates a custom staff role. staff.provision +
+// step-up + audit; the permission set is validated against the vocabulary
+// (never-granted and staff.provision are refused by rbac validation).
+func (s *Server) handleAdminCreateRole(w http.ResponseWriter, r *http.Request) {
+	ac := authFrom(r)
+	var req roleBody
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "reason required")
+		return
+	}
+	perms := make([]rbac.Permission, 0, len(req.Permissions))
+	for _, p := range req.Permissions {
+		perms = append(perms, rbac.Permission(p))
+	}
+	role := rbac.CustomRole{Name: strings.TrimSpace(req.Name), Realm: identity.RealmStaff,
+		Permissions: perms, CreatedBy: ac.Account.UID}
+	if err := s.roleStore.CreateRole(r.Context(), role); err != nil {
+		s.roleError(w, r, err)
+		return
+	}
+	_ = s.authorizer.Refresh(r.Context())
+	s.auditStaff(r, "admin.roles.create", role.Name)
+	created, _ := s.roleStore.GetRole(r.Context(), role.Name)
+	writeJSON(w, http.StatusCreated, map[string]any{"role": roleView(created)})
+}
+
+// handleAdminUpdateRole replaces a custom role's permission set.
+// Built-in roles are refused (409); the set is validated like create.
+func (s *Server) handleAdminUpdateRole(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req roleBody
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", "reason required")
+		return
+	}
+	perms := make([]rbac.Permission, 0, len(req.Permissions))
+	for _, p := range req.Permissions {
+		perms = append(perms, rbac.Permission(p))
+	}
+	updated, err := s.roleStore.UpdateRolePermissions(r.Context(), name, perms)
+	if err != nil {
+		s.roleError(w, r, err)
+		return
+	}
+	_ = s.authorizer.Refresh(r.Context())
+	s.auditStaff(r, "admin.roles.update", name)
+	writeJSON(w, http.StatusOK, map[string]any{"role": roleView(updated)})
+}
+
+// handleAdminDeleteRole deletes a custom role. Blocked (409) while any
+// staff account still holds the role — the assignment must be removed
+// first via POST /staff/v1/admin/staff/{uid}/roles. Sessions of affected
+// staff are unaffected: the role is gone, so it grants nothing.
+func (s *Server) handleAdminDeleteRole(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if rbac.IsBuiltinRole(name) {
+		writeError(w, idFrom(r), http.StatusConflict, "state_conflict", "built-in roles cannot be deleted")
+		return
+	}
+	staffAccs, err := s.auth.Store.ListAccounts(r.Context(), identity.RealmStaff, 10000)
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	for _, a := range staffAccs {
+		for _, role := range a.Roles {
+			if role == name {
+				writeError(w, idFrom(r), http.StatusConflict, "state_conflict",
+					"role is still assigned to staff; remove the assignment first")
+				return
+			}
+		}
+	}
+	if err := s.roleStore.DeleteRole(r.Context(), name); err != nil {
+		s.roleError(w, r, err)
+		return
+	}
+	_ = s.authorizer.Refresh(r.Context())
+	s.auditStaff(r, "admin.roles.delete", name)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": name})
+}
+
+func roleView(r rbac.CustomRole) map[string]any {
+	perms := []string{}
+	for _, p := range r.Permissions {
+		perms = append(perms, string(p))
+	}
+	return map[string]any{
+		"role": r.Name, "realm": string(r.Realm), "builtin": r.Builtin,
+		"permissions": perms, "created_by": r.CreatedBy,
+		"created_at": r.CreatedAt.Format(time.RFC3339),
+		"updated_at": r.UpdatedAt.Format(time.RFC3339),
+	}
+}
+
+func (s *Server) roleError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, rbac.ErrRoleValidation):
+		writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed", err.Error())
+	case errors.Is(err, rbac.ErrRoleExists):
+		writeError(w, idFrom(r), http.StatusConflict, "state_conflict", err.Error())
+	case errors.Is(err, rbac.ErrRoleNotFound):
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "role not found")
+	case errors.Is(err, rbac.ErrRoleBuiltin):
+		writeError(w, idFrom(r), http.StatusConflict, "state_conflict", err.Error())
+	default:
+		s.log.Error("role handler", "request_id", idFrom(r), "error", err.Error())
+		writeError(w, idFrom(r), http.StatusInternalServerError, "internal", "internal error")
+	}
 }
 
 // handleAdminSetStaffRoles assigns/revokes staff roles with SoD: nobody
@@ -730,7 +923,7 @@ func (s *Server) handleAdminSetStaffRoles(w http.ResponseWriter, r *http.Request
 		}
 	}
 	for _, role := range req.Roles {
-		realm, ok := rbac.RoleRealm(role)
+		realm, ok := s.authorizer.RoleRealm(role)
 		if !ok || realm != identity.RealmStaff {
 			writeError(w, idFrom(r), http.StatusBadRequest, "validation_failed",
 				"roles must be staff roles")

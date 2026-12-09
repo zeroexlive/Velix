@@ -55,7 +55,7 @@ func (s *Server) customerAuth(scope string, perm rbac.Permission, next http.Hand
 			writeError(w, idFrom(r), http.StatusForbidden, "api_key_forbidden", "account not active")
 			return
 		}
-		if !rbac.Authorize(acc.Principal(), perm) {
+		if !s.authorize(acc.Principal(), perm) {
 			writeError(w, idFrom(r), http.StatusForbidden, "forbidden", "permission denied")
 			return
 		}

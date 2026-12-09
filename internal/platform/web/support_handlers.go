@@ -9,6 +9,7 @@ import (
 	"github.com/zeroexlive/Velix/internal/auth"
 	"github.com/zeroexlive/Velix/internal/email"
 	"github.com/zeroexlive/Velix/internal/identity"
+	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/rbac"
 	"github.com/zeroexlive/Velix/internal/support"
 	"github.com/zeroexlive/Velix/internal/trading"
@@ -68,6 +69,10 @@ func (s *Server) registerSupportRoutes() {
 		staff(rbac.PermSupportCaseRead, s.handleCSCustomer))
 	s.mux.HandleFunc("GET /staff/v1/cs/orders/{id}",
 		staff(rbac.PermSupportCaseRead, s.handleCSOrder))
+	s.mux.HandleFunc("GET /staff/v1/cs/orders/{id}/fills",
+		staff(rbac.PermSupportCaseRead, s.handleCSOrderFills))
+	s.mux.HandleFunc("GET /staff/v1/cs/customers/{uid}/ledger",
+		staff(rbac.PermSupportCaseRead, s.handleCSUserLedger))
 }
 
 func (s *Server) supportError(w http.ResponseWriter, r *http.Request, err error) {
@@ -584,4 +589,83 @@ func (s *Server) handleCSOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeError(w, idFrom(r), http.StatusNotFound, "not_found", "order not found")
+}
+
+// handleCSOrderFills returns the order's fills, derived from the trade
+// store (maker/taker order id match). Redacted like the order read:
+// buyer/seller UIDs are masked — CS investigates the fill, never the
+// counterparty identity. 404 when the order itself does not exist.
+func (s *Server) handleCSOrderFills(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	found := false
+	for _, m := range s.trading.Markets() {
+		if _, err := s.trading.OrderByID(r.Context(), m.Symbol, "", id); err == nil {
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "order not found")
+		return
+	}
+	fills, err := s.trading.FillsForOrder(r.Context(), id)
+	if err != nil {
+		s.tradingError(w, r, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, f := range fills {
+		out = append(out, map[string]any{
+			"id": f.ID, "symbol": f.Symbol, "seq": f.Seq,
+			"price_ticks": f.PriceTicks, "qty_lots": f.QtyLots,
+			"base_amount_atomic": f.BaseAmount.String(), "quote_amount_atomic": f.QuoteAmount.String(),
+			"maker_order_id": f.MakerOrderID, "taker_order_id": f.TakerOrderID,
+			"buyer_uid_masked": "***", "seller_uid_masked": "***",
+			"buyer_fee_base_atomic":   f.BuyerFeeBase.String(),
+			"seller_fee_quote_atomic": f.SellerFeeQuote.String(),
+			"journal_id":              f.JournalID, "created_at": f.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"order_id": id, "fills": out})
+}
+
+// handleCSUserLedger is the CS ledger view for one customer: the same
+// journals/transfers as the admin view, redacted like the CS customer
+// read — journal line owner UIDs are masked, amounts are shown (CS
+// already sees deposit/withdrawal amounts in investigation). CS cannot
+// edit balances; this is read-only.
+func (s *Server) handleCSUserLedger(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	acc, err := s.resolveCustomerUID(r.Context(), uid)
+	if err != nil {
+		writeError(w, idFrom(r), http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	journals, err := s.ledger.Store.ListJournals(r.Context(), acc.UID, limitParam(r, 200))
+	if err != nil {
+		s.ledgerError(w, r, err)
+		return
+	}
+	if journals == nil {
+		journals = []ledger.Journal{}
+	}
+	views := journalViews(journals)
+	for i := range views {
+		views[i].ActorID = "***"
+		for j := range views[i].Lines {
+			views[i].Lines[j].Account.OwnerID = "***"
+		}
+	}
+	transfers := []journalViewT{}
+	for _, v := range views {
+		if v.Operation == "transfer" {
+			transfers = append(transfers, v)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"customer":  redactedCustomer(acc),
+		"journals":  views,
+		"transfers": transfers,
+		"note":      "redacted read-only; CS cannot edit balances",
+	})
 }

@@ -182,6 +182,21 @@ const breaches = computed<Record<string, unknown>[]>(() =>
   Array.isArray(data.value?.breaches) ? (data.value.breaches as Record<string, unknown>[]) : [])
 
 // V21: SLA breach drilldown — breaching tickets with full ticket + SLA fields.
+const alerts = computed<Record<string, unknown>[]>(() =>
+  Array.isArray(data.value?.alerts) ? (data.value.alerts as Record<string, unknown>[]) : [])
+async function acknowledgeAlert(ruleId: string) {
+  error.value = ''
+  try {
+    await api(`/staff/v1/admin/monitoring/alerts/${encodeURIComponent(String(ruleId))}/acknowledge`, {
+      method: 'POST',
+      body: JSON.stringify({ note: 'acknowledged from monitoring' }),
+    })
+    notice.value = props.t.saved ?? ''
+    await load()
+  } catch (e) {
+    fail(e)
+  }
+}
 const breachDetails = ref<Record<string, unknown>[]>([])
 const breachDetailsLoaded = ref(false)
 const loadBreaches = async () => {
@@ -218,7 +233,7 @@ function goPublicEvents() {
 }
 const kvRows = computed(() =>
   Object.entries(data.value ?? {})
-    .filter(([k]) => k !== 'activity_series')
+    .filter(([k]) => k !== 'activity_series' && k !== 'alerts')
     .map(([k, v]) => ({
       k, v: typeof v === 'object' ? JSON.stringify(v) : String(v),
     })))
@@ -604,31 +619,46 @@ onMounted(load)
           <button type="button" class="vx-pillbtn" @click="load">{{ props.t.filter }}</button>
         </div>
         <table>
-          <thead><tr><th>{{ props.t.eventId }}</th><th>{{ props.t.eventType }}</th><th>{{ props.t.received }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.eventId }}</th><th>{{ props.t.eventType }}</th><th>{{ props.t.received }}</th><th>{{ props.t.status }}</th><th>{{ props.t.attempts }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
             <tr v-for="(row, i) in webhookRows" :key="String(row.event_id ?? i)">
               <td class="font-mono">{{ row.event_id ?? '—' }}</td>
               <td>{{ row.event_type ?? '—' }}</td>
               <td>{{ String(row.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
               <td><span :class="row.status === 'processed' ? 'vx-status ok' : 'vx-status warn'">{{ row.status ?? '—' }}</span></td>
+              <td>{{ row.attempts ?? '—' }}</td>
               <td><button type="button" class="vx-pillbtn" @click="detail = row">{{ props.t.viewDetail }}</button>
                 <button v-if="row.status === 'failed' || row.status === 'pending'" type="button" class="vx-pillbtn" @click="retryWebhook(row)">{{ props.t.retry }}</button></td>
             </tr>
-            <tr v-if="webhookRows.length === 0"><td colspan="5" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
+            <tr v-if="webhookRows.length === 0"><td colspan="6" class="text-subdued">{{ data ? props.t.noResults : props.t.signInRequired }}</td></tr>
           </tbody>
         </table>
         <table v-if="quarantineRows.length">
-          <thead><tr><th>{{ props.t.eventId }}</th><th>{{ props.t.status }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.eventId }}</th><th>{{ props.t.status }}</th><th>{{ props.t.attempts }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
             <tr v-for="(row, i) in quarantineRows" :key="String(row.event_id ?? i)">
               <td class="font-mono">{{ row.provider }} · {{ row.event_id }}</td>
               <td><span class="vx-status warn">{{ row.status }}</span></td>
+              <td>{{ row.attempts ?? '—' }}</td>
               <td><button type="button" class="vx-pillbtn" @click="releaseQuarantine(row)">{{ props.t.quarantineRelease }}</button></td>
             </tr>
           </tbody>
         </table>
       </template>
       <template v-else-if="tab === 'monitoring'">
+        <table v-if="alerts.length">
+          <thead><tr><th>{{ props.t.alerts }}</th><th>{{ props.t.severity }}</th><th>{{ props.t.status }}</th><th>{{ props.t.acknowledgedBy }}</th><th>{{ props.t.action }}</th></tr></thead>
+          <tbody>
+            <tr v-for="a in alerts" :key="String(a.rule_id)">
+              <td><b>{{ a.rule_id }}</b><br /><small>{{ a.detail }}</small></td>
+              <td><span :class="a.severity === 'critical' ? 'vx-status warn' : 'vx-status'">{{ a.severity }}</span></td>
+              <td><span :class="a.firing ? 'vx-status warn' : 'vx-status ok'">{{ a.firing ? 'firing' : 'quiet' }}</span></td>
+              <td>{{ a.acknowledged_by ?? '—' }}</td>
+              <td><button v-if="a.firing && !a.acknowledged_by" type="button" class="vx-pillbtn" @click="acknowledgeAlert(String(a.rule_id))">{{ props.t.acknowledge }}</button>
+                <span v-else class="text-subdued">—</span></td>
+            </tr>
+          </tbody>
+        </table>
         <svg v-if="monitoringChart" class="vx-series" viewBox="0 0 720 220" role="img" :aria-label="props.t.activityTrend">
           <g class="vx-axis">
             <line x1="0" :x2="monitoringChart.plotW" :y1="monitoringChart.plotH" :y2="monitoringChart.plotH" />

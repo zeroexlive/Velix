@@ -1961,3 +1961,153 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V22 — RBAC redesign + remaining detail gaps (2026-12-09, branch `v22-rbac-detail-gaps`, not pushed)
+
+Closes the RBAC redesign V21 left open plus the six implementable
+detail gaps, and wires the frontend to them. Spec fidelity: match 110 /
+partial 11 / blocked 10 → match 117 / partial 4 / blocked 10 — 7 pages
+moved partial to match; the per-page table and the closed/left gap lists
+are in `docs/reference-fidelity.md`.
+
+Delivered (all real stores, real validation, permissions/step-up/audit
+where the existing patterns require them; sandbox-safe only):
+
+- RBAC redesign: custom-role definition store + migration 0026 (roles
+  columns `builtin`, `created_by`, `created_at`, `updated_at`, backfill
+  builtin=true for the 11 names; full 57-permission vocabulary +
+  118-role-permission mirror rows; `monitoring_alert_acks` table;
+  `custody_events.attempts`/`last_attempt_at`,
+  `inbox_events.attempts`). `POST /staff/v1/admin/roles` (201,
+  staff.provision + step-up + audit; name `^[a-z][a-z0-9_]{2,63}$`,
+  not a built-in name, staff realm only, non-empty duplicate-free set;
+  never-granted `balance.direct_update` / `secrets.reveal` /
+  `custody.sign` and `staff.provision` refused — a custom role holding
+  staff.provision could grant platform_owner), PATCH permission set
+  (built-ins 409), DELETE (blocked 409 while assigned; assignment
+  stays built-in-only). `Authorize()` re-plumbed: the static pure
+  function is unchanged; a new store-backed `Authorizer` (lazy snapshot,
+  refresh after every mutation, store failure loads as "no custom
+  roles" and retries next call — never fails open, never wedges) is
+  what the 8 web-layer call sites use; service-level calls stay
+  static. Built-in behaviour identical, proven by
+  `TestAuthorizerBuiltinIdentical` (11 roles × 57 permissions) plus the
+  live allow/deny smoke. Admin roles page wires create form (name +
+  permission checkboxes from the vocabulary), edit, delete, assignment.
+- Staff ledger views: `GET /staff/v1/admin/users/{uid}/ledger`
+  (journals + transfer journals, read-only) and redacted CS twin
+  `GET /staff/v1/cs/customers/{uid}/ledger` (owner IDs masked `***`);
+  View-ledger / View-transfers buttons on both user pages.
+- Webhook attempts: `CustodyEvent.Attempts` = 1 on receipt (the
+  delivery itself), +1 per worker pass / manual retry, with
+  `LastAttemptAt`; `InboxRecord.Attempts` counts duplicate deliveries
+  (identical or altered; altered duplicates quarantine and still
+  count). Attempts column on the admin webhooks page (custody +
+  inbox/quarantine rows).
+- Monitoring alerts: 4 rules evaluated against real data on every
+  monitoring read (`db_unreachable`, `active_incidents`,
+  `failed_webhooks`, `slow_route` — any route mean latency > 1000 ms,
+  a stated rule constant, latencies are real in-process metrics),
+  always returned in full with `firing` flags; durable acknowledge
+  (memory + PG, `admin.monitoring.read` + step-up + audit). Alerts
+  table + Acknowledge wired on the monitoring page.
+- CS order fills: `GET /staff/v1/cs/orders/{id}/fills` (fills from the
+  trade store, counterparty UIDs masked, 404 unknown, empty list for
+  unfilled orders); Fills table on the CS order investigation.
+- CS withdrawal Copy-TxID button (same pattern as the deposit tab,
+  shown when the record carries `chain_tx_hash`; copies the masked
+  value, exactly like the deposit one).
+- Migrations 0026 only. OpenAPI v1.15.0-sandbox, 278 paths (5 new path
+  keys). 21 new i18n keys × 9 locales (595/locale, English fallback,
+  unreviewed, `V22_FALLBACK_EN_KEYS`).
+- One real bug found and fixed by the V22 live smoke: duplicate role
+  creation returned 500 on PostgreSQL (the `roles` INSERT raised raw
+  23505; the `RowsAffected() == 0` check never fired). Fix:
+  `internal/rbac/custom_postgres.go` maps 23505 to `ErrRoleExists`
+  (409); regression covered in `TestPostgresRoleStore`.
+
+Verified (exact):
+- `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass.
+- `go test -count=1 ./...` pass without PG (172 PASS + 7 SKIP) and
+  with live PostgreSQL 16 (`VELIX_TEST_DATABASE_URL`, DB `velix_test`
+  recreated fresh) **179/179, 0 FAIL, 0 SKIP** (V21 was 166/166; +13:
+  rbac 4 + monitoring 2 + web 5 + PG 2).
+- Fresh migrate twice on fresh DB `velix_v22_fresh`: 26/26 applied,
+  then "no pending migrations"; `velix_test` recreated at 26/26.
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass (vue-tsc + Vite).
+- API smoke (built API, PG-backed `velix_test`, dummy Custodium
+  webhook secret against `https://example.invalid` — all four
+  Custodium vars are all-or-nothing in config):
+  `/healthz` ok; `/readyz` `trade_ready:false`, gates blocked,
+  `no_go`, database ok; live 57-check endpoint smoke
+  (`~/workspace/velix-v22-scratch/smoke.js`) **57/57 PASS**
+  (custom-role allow/deny proof: analyst denied monitoring before
+  assignment, allowed after assignment + re-login, denied audit until
+  PATCH widened the role, denied again after delete; duplicate 409,
+  built-in PATCH/DELETE 409, delete-blocked-while-assigned 409;
+  admin + CS user ledgers 200/404/deny; webhook intake accepted,
+  duplicate delivery counted, worker pass → failed with attempts ≥ 2,
+  manual retry → failed with attempts ≥ 2, inbox attempts 2;
+  monitoring 4 rules quiet when healthy, `failed_webhooks` firing
+  after the failed event, acknowledge 200 + surfaces on the alert;
+  CS fills 404 unknown + customer denied; OpenAPI v1.15.0-sandbox
+  with the 5 new paths). Seed/demo via real HTTP flows + `cmd/admin
+  create-staff` (staff `ops@velix.local` platform_owner +
+  admin_operations + auditor, `finance@velix.local`
+  finance_operator for the webhook retry, demo customer
+  `demo@velix.local` verified; analyst account is created fresh per
+  smoke run because staff login is rate-limited to 10 attempts per
+  15 min per (IP+email)).
+- Locale matrix re-run (same V17 script, Chrome path updated to the
+  persistent `~/workspace/tools/chrome-headless-shell-linux64/`):
+  **1,179/1,179, 131/131 every locale, 0 failures**; key parity
+  595/595 (the script's log line still prints the stale hardcoded
+  "452 keys" label — the assertion itself compares the real sets).
+- Screenshots via vanilla Chrome Headless Shell 161.0.8207.0 in
+  `~/workspace/your_files/velix-v22-screenshots/` (all 1440×900):
+  standard 4 views plus every page changed/wired in V22 (admin roles
+  create/edit/delete/assign, admin staff assignment, admin
+  user-detail ledger, coverage monitoring alerts, coverage webhooks
+  attempts, CS user ledger, CS order investigation, CS withdrawal
+  Copy-TxID).
+
+Failed / unrun (honest):
+- Live PostgreSQL 17 NOT run locally (16 only, as in V12–V21);
+  GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No custody, matching, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+- Native-speaker review not done; the 21 new V22 keys are English
+  in all locales pending review; register/staff-provision body
+  `locale` still stored unvalidated; trader-shell header still shows
+  "Sign in" (static link, no authed state) — pre-existing.
+- `handleSecurity` still counts active API keys by `RevokedAt == nil`
+  only (expired keys are not counted as inactive there) — minor
+  inconsistency, not fixed.
+- A `copy_execution` 200-path HTTP test is not covered (needs a
+  settled leader-fill fixture).
+- CS fills has no populated live screenshot: no filled orders exist
+  in the sandbox DB (markets disabled, no funding path for real
+  accounts), and the trading engine loads its state from the command
+  log, so raw `orders`/`trades` rows would not surface — the
+  populated fills table is proven by `TestCSV22OrderFills` (Go, real
+  fills) and the live smoke covers the 404/deny paths; the screenshot
+  shows the honest 404 investigation state. The CS withdrawal
+  Copy-TxID screenshot uses one direct-PG fixture row
+  (`wd_v22_demo`, demo DB only, not in the commit).
+- The admin/CS user-ledger screenshots show empty journals/transfers:
+  the demo customer has no ledger activity in this sandbox (no
+  funding path for real accounts); the endpoints and wiring are
+  proven by `TestAdminV22UserLedger` (Go, real ledger Transfer) and
+  the live smoke's 200/404/deny checks.
+- The smoke's webhook worker timing: the async custody worker ticks
+  every 30s and its first canonical-fetch pass is slow (DNS timeout
+  to the dummy Custodium base URL), so the smoke polls up to 120s
+  for the failed-event flip and asserts the retry result (attempts
+  floor) rather than an exact count — failed events are re-attempted
+  on every worker tick, so attempts only grows.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. Not
+pushed; push/merge awaits user approval (one commit, push, merge).

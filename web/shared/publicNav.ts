@@ -277,6 +277,31 @@ export const V21_FALLBACK_EN_KEYS = [
   'marketCreated',
 ]
 
+// V22 fallback keys: English in all 9 locales, unreviewed.
+export const V22_FALLBACK_EN_KEYS = [
+  'viewLedger',
+  'viewTransfers',
+  'createRole',
+  'roleName',
+  'roleReason',
+  'editRole',
+  'deleteRole',
+  'assignRoles',
+  'acknowledge',
+  'acknowledgedBy',
+  'alerts',
+  'attempts',
+  'fills',
+  'ledgerEntries',
+  'roleCreated',
+  'roleUpdated',
+  'roleDeleted',
+  'roleAssigned',
+  'customRole',
+  'builtInRole',
+  'customRoleNote',
+]
+
 export const V18_FALLBACK_EN_KEYS = [
   'copyTraderDetail',
   'leaderNotFound',

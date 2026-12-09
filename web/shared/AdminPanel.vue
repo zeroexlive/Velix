@@ -74,7 +74,88 @@ const announcements = ref<{ id: string; slug: string; status: string; category?:
 const emailHealth = ref<Record<string, unknown> | null>(null)
 const surveillance = ref<Record<string, Record<string, unknown>[]>>({ orders: [], trades: [], deposits: [], assets: [] })
 const gates = ref<{ decision: string; blocked_count: number; gates: { gate: { id: string; title: string }; status: string }[] } | null>(null)
-const roles = ref<{ role: string; realm: string; permissions: string[] }[]>([])
+const roles = ref<{ role: string; realm: string; builtin?: boolean; permissions: string[]; created_by?: string }[]>([])
+const roleVocab = ref<string[]>([])
+const newRoleName = ref('')
+const newRolePerms = ref<string[]>([])
+const newRoleReason = ref('')
+const roleNotice = ref('')
+const editingRole = ref('')
+const editRolePerms = ref<string[]>([])
+const assignUid = ref('')
+const assignRolesText = ref('')
+const assignReason = ref('')
+const assignNotice = ref('')
+const userLedger = ref<{ journals: Record<string, unknown>[]; transfers: Record<string, unknown>[] } | null>(null)
+const ledgerView = ref<'journals' | 'transfers'>('journals')
+
+async function createRole() {
+  roleNotice.value = ''
+  try {
+    await api('/staff/v1/admin/roles', {
+      method: 'POST',
+      body: JSON.stringify({ name: newRoleName.value, permissions: newRolePerms.value, reason: newRoleReason.value }),
+    })
+    roleNotice.value = 'roleCreated'
+    newRoleName.value = ''
+    newRolePerms.value = []
+    newRoleReason.value = ''
+    await load()
+  } catch (e) {
+    roleNotice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
+  }
+}
+async function updateRole(name: string) {
+  roleNotice.value = ''
+  try {
+    await api(`/staff/v1/admin/roles/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ permissions: editRolePerms.value, reason: newRoleReason.value || 'role permission update' }),
+    })
+    roleNotice.value = 'roleUpdated'
+    editingRole.value = ''
+    await load()
+  } catch (e) {
+    roleNotice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
+  }
+}
+async function deleteRole(name: string) {
+  roleNotice.value = ''
+  try {
+    await api(`/staff/v1/admin/roles/${encodeURIComponent(name)}`, { method: 'DELETE' })
+    roleNotice.value = 'roleDeleted'
+    await load()
+  } catch (e) {
+    roleNotice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
+  }
+}
+function startEditRole(r: { role: string; permissions: string[] }) {
+  editingRole.value = r.role
+  editRolePerms.value = [...r.permissions]
+}
+async function assignRoles(uid: string) {
+  assignNotice.value = ''
+  try {
+    await api(`/staff/v1/admin/staff/${encodeURIComponent(uid)}/roles`, {
+      method: 'POST',
+      body: JSON.stringify({
+        roles: assignRolesText.value.split(',').map((x) => x.trim()).filter(Boolean),
+        reason: assignReason.value,
+      }),
+    })
+    assignNotice.value = 'roleAssigned'
+    assignUid.value = ''
+    await load()
+  } catch (e) {
+    assignNotice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
+  }
+}
+async function openUserLedger(uid: string, view: 'journals' | 'transfers') {
+  try {
+    ledgerView.value = view
+    userLedger.value = await api(`/staff/v1/admin/users/${encodeURIComponent(uid)}/ledger`)
+  } catch (e) { fail(e) }
+}
 const mmProgrammes = ref<Record<string, unknown>[]>([])
 const userDetail = ref<Record<string, unknown> | null>(null)
 const adjustments = ref<Record<string, unknown>[]>([])
@@ -105,6 +186,7 @@ const visibleSurv = computed(() => {
 })
 const userStatuses = computed(() => [...new Set(customers.value.map((u) => u.status))])
 async function openUser(uid: string) {
+  userLedger.value = null
   try { userDetail.value = await api(`/staff/v1/admin/users/${uid}`) } catch (e) { fail(e) }
 }
 
@@ -214,8 +296,9 @@ async function load() {
       gates.value = null
     }
     try {
-      const r = await api<{ roles: typeof roles.value }>('/staff/v1/admin/roles')
+      const r = await api<{ roles: typeof roles.value; permissions?: string[] }>('/staff/v1/admin/roles')
       roles.value = r.roles
+      roleVocab.value = r.permissions ?? []
     } catch { roles.value = [] }
     try {
       const mm = await api<{ programmes: Record<string, unknown>[] }>('/staff/v1/admin/market-maker/programmes')
@@ -366,21 +449,72 @@ onMounted(load)
               <small>{{ k }}</small><b class="font-mono">{{ typeof v === 'object' ? JSON.stringify(v).slice(0, 120) : String(v) }}</b>
             </div>
           </div>
+          <p class="mt-3 flex flex-wrap gap-2">
+            <button type="button" class="vx-btn" @click="openUserLedger((userDetail.customer as Record<string, unknown>)?.uid as string ?? (userDetail as Record<string, unknown>).uid as string, 'journals')">{{ props.t.viewLedger }}</button>
+            <button type="button" class="vx-btn" @click="openUserLedger((userDetail.customer as Record<string, unknown>)?.uid as string ?? (userDetail as Record<string, unknown>).uid as string, 'transfers')">{{ props.t.viewTransfers }}</button>
+          </p>
         </div>
         <div class="vx-formcard"><h3>{{ props.t.operationalGuardrails }}</h3>
           <p class="text-subdued">{{ props.t.restrictedEvidence }} · {{ props.t.foundationNotice }}</p></div>
+      </div>
+      <div v-if="userLedger" class="vx-tablecard">
+        <h3>{{ ledgerView === 'journals' ? props.t.ledgerEntries : props.t.viewTransfers }}</h3>
+        <table><thead><tr><th>ID</th><th>{{ props.t.action }}</th><th>{{ props.t.amount }}</th><th>{{ props.t.created }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(j, i) in (ledgerView === 'journals' ? userLedger.journals : userLedger.transfers)" :key="String(j.id ?? i)">
+            <td class="font-mono">{{ String(j.id ?? '—').slice(0, 12) }}</td>
+            <td>{{ j.operation ?? '—' }}</td>
+            <td class="font-mono">{{ JSON.stringify(j.totals ?? j.lines ?? '—').slice(0, 80) }}</td>
+            <td>{{ String(j.created_at ?? '—').slice(0, 16).replace('T', ' ') }}</td>
+          </tr>
+          <tr v-if="(ledgerView === 'journals' ? userLedger.journals : userLedger.transfers).length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
+        </tbody></table>
       </div>
     </div>
 
     <div v-else-if="tab === 'roles'" class="mt-4 text-sm">
       <div class="vx-tablecard">
         <h3>{{ props.t.rolesPermissions }}</h3>
+        <div class="vx-filters">
+          <label>{{ props.t.roleName }}<input v-model="newRoleName" placeholder="risk_analyst" /></label>
+          <label>{{ props.t.roleReason }}<input v-model="newRoleReason" :placeholder="props.t.roleReason" /></label>
+          <button type="button" class="vx-btn vx-btn-dark" @click="createRole">{{ props.t.createRole }}</button>
+        </div>
+        <p class="text-subdued" style="margin:0 18px 8px">{{ props.t.customRoleNote }}</p>
+        <div class="flex flex-wrap gap-2 px-[18px] pb-3">
+          <label v-for="p in roleVocab" :key="p" class="flex items-center gap-1 text-xs">
+            <input type="checkbox" :value="p" v-model="newRolePerms" /> <span class="font-mono">{{ p }}</span>
+          </label>
+        </div>
+        <p v-if="roleNotice" class="vx-noticebox">{{ ['roleCreated', 'roleUpdated', 'roleDeleted'].includes(roleNotice) ? props.t[roleNotice] : roleNotice }}</p>
         <table>
-          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.category }}</th><th>{{ props.t.scopes }}</th></tr></thead>
+          <thead><tr><th>{{ props.t.subject }}</th><th>{{ props.t.category }}</th><th>{{ props.t.scopes }}</th><th>{{ props.t.action }}</th></tr></thead>
           <tbody>
-            <tr v-for="r in roles" :key="r.role"><td><b>{{ r.role }}</b></td><td>{{ r.realm }}</td>
-              <td>{{ r.permissions.join(', ') || '—' }}</td></tr>
-            <tr v-if="roles.length === 0"><td colspan="3" class="text-subdued">{{ props.t.noResults }}</td></tr>
+            <template v-for="r in roles" :key="r.role">
+              <tr><td><b>{{ r.role }}</b><br /><small>{{ r.builtin ? props.t.builtInRole : props.t.customRole }}</small></td><td>{{ r.realm }}</td>
+                <td>{{ r.permissions.join(', ') || '—' }}</td>
+                <td>
+                  <template v-if="!r.builtin">
+                    <button type="button" class="vx-pillbtn" @click="startEditRole(r)">{{ props.t.editRole }}</button>
+                    <button type="button" class="vx-pillbtn" @click="deleteRole(r.role)">{{ props.t.deleteRole }}</button>
+                  </template>
+                  <span v-else class="text-subdued">—</span>
+                </td></tr>
+              <tr v-if="editingRole === r.role">
+                <td colspan="4">
+                  <div class="flex flex-wrap gap-2">
+                    <label v-for="p in roleVocab" :key="p" class="flex items-center gap-1 text-xs">
+                      <input type="checkbox" :value="p" v-model="editRolePerms" /> <span class="font-mono">{{ p }}</span>
+                    </label>
+                  </div>
+                  <p class="mt-2 flex gap-2">
+                    <button type="button" class="vx-btn vx-btn-accent" @click="updateRole(r.role)">{{ props.t.saveProfile }}</button>
+                    <button type="button" class="vx-btn" @click="editingRole = ''">{{ props.t.cancel ?? 'Cancel' }}</button>
+                  </p>
+                </td>
+              </tr>
+            </template>
+            <tr v-if="roles.length === 0"><td colspan="4" class="text-subdued">{{ props.t.noResults }}</td></tr>
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ roles.length }}</span><span>1 / 1</span></p>
@@ -452,6 +586,13 @@ onMounted(load)
           </tbody>
         </table>
         <p class="vx-rowcount"><span>{{ staffList.length }}</span><span>1 / 1</span></p>
+        <div class="vx-filters">
+          <label>UID<input v-model="assignUid" placeholder="vx_…" /></label>
+          <label>{{ props.t.assignRoles }}<input v-model="assignRolesText" placeholder="risk_analyst, auditor" /></label>
+          <label>{{ props.t.roleReason }}<input v-model="assignReason" :placeholder="props.t.roleReason" /></label>
+          <button type="button" class="vx-btn vx-btn-dark" @click="assignRoles(assignUid)">{{ props.t.assignRoles }}</button>
+        </div>
+        <p v-if="assignNotice" class="vx-noticebox">{{ assignNotice === 'roleAssigned' ? props.t.roleAssigned : assignNotice }}</p>
       </div>
     </div>
 

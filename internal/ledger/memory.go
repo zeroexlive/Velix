@@ -24,8 +24,11 @@ type memState struct {
 	adjustments map[string]Adjustment
 	outbox      []OutboxEvent
 	sequence    int64
-	inbox       map[string]struct{ hash, status string }
-	quarantine  []InboxRecord
+	inbox       map[string]struct {
+		hash, status string
+		attempts     int
+	}
+	quarantine []InboxRecord
 }
 
 func newMemState() *memState {
@@ -34,7 +37,10 @@ func newMemState() *memState {
 		journals:    map[string]Journal{},
 		idempotency: map[string]struct{ hash, journalID string }{},
 		holds:       map[string]Hold{}, adjustments: map[string]Adjustment{},
-		inbox: map[string]struct{ hash, status string }{},
+		inbox: map[string]struct {
+			hash, status string
+			attempts     int
+		}{},
 	}
 }
 
@@ -169,9 +175,19 @@ func (s *MemoryStore) ListInbox(_ context.Context, limit int) ([]InboxRecord, er
 				break
 			}
 		}
-		out = append(out, InboxRecord{Provider: provider, EventID: eventID, BodyHash: rec.hash, Status: rec.status})
+		out = append(out, InboxRecord{Provider: provider, EventID: eventID, BodyHash: rec.hash, Status: rec.status, Attempts: rec.attempts})
+	}
+	// Quarantine rows count altered deliveries for the same event id.
+	qcount := map[string]int{}
+	for _, q := range s.state.quarantine {
+		qcount[q.Provider+"\x00"+q.EventID]++
 	}
 	out = append(out, s.state.quarantine...)
+	for i := range out {
+		if out[i].Status == "quarantined" || out[i].Status == "quarantine_released" {
+			out[i].Attempts = qcount[out[i].Provider+"\x00"+out[i].EventID]
+		}
+	}
 	sort.Slice(out, func(i, k int) bool { return out[i].Provider+out[i].EventID < out[k].Provider+out[k].EventID })
 	if len(out) > limit {
 		out = out[:limit]
@@ -366,7 +382,21 @@ func (t *memTx) InboxByID(_ context.Context, provider, eventID string) (string, 
 	return rec.hash, rec.status, ok, nil
 }
 func (t *memTx) InsertInbox(_ context.Context, provider, eventID, hash, status string, _ []byte) error {
-	t.st.inbox[provider+"\x00"+eventID] = struct{ hash, status string }{hash, status}
+	t.st.inbox[provider+"\x00"+eventID] = struct {
+		hash, status string
+		attempts     int
+	}{hash, status, 1}
+	return nil
+}
+
+func (t *memTx) RecordInboxDelivery(_ context.Context, provider, eventID string) error {
+	key := provider + "\x00" + eventID
+	rec, ok := t.st.inbox[key]
+	if !ok {
+		return ErrNotFound
+	}
+	rec.attempts++
+	t.st.inbox[key] = rec
 	return nil
 }
 func (t *memTx) InsertQuarantine(_ context.Context, provider, eventID, hash string, _ []byte) error {
