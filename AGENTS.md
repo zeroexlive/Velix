@@ -2631,3 +2631,25 @@ production change; gates BLOCKED, pilot NO-GO.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V30 — One atomic commit per command + ledger archival (2026-12-17, branch `v30-pg-txn-batching`, not pushed)
+
+Delivered: PostgreSQL command path collapsed from 3.00 commits
+(resting) / 3.50 (crossing) / 5.00 (cancel) to **one atomic
+commit per command** — ambient unit of work in context
+(`internal/platform/uow`, pool-keyed); ledger `WithTx`, journal
+append and checkpoint join it; statement round trips pipelined
+(ledger write batching with flush-before-read, multi-row
+accounts/balances/journal-lines, one-statement append fencing,
+batched checkpoint upserts). Durability unchanged
+(`fsync=on`, `synchronous_commit=on`); atomicity strictly
+stronger. Command error evicts cached engine state (reload
+snapshot+journal). Fault-injection test proves all-or-nothing +
+idempotent retry + byte-identical recovery. Ledger memory store
+archives history (32,768 hot windows for journals/holds/outbox,
+JSON-lines file + offset indexes, eviction of committed records
+only at transaction start, active holds never evict, queries
+merge archive+hot identical): live heap slope
+2.26 -> 0.40 KB/command. Measurements + tradeoffs in
+`docs/engine-persistence.md` (V30). No migration, no OpenAPI
+change, i18n 601/locale, fidelity unchanged 117/4/10.

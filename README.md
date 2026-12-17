@@ -208,6 +208,20 @@ marshal now O(window)), recovery 6.69 -> 6.26 s, invariants pass
 incl. merged-history completeness. Design and consumer inventory
 in `docs/engine-persistence.md`. No OpenAPI change; fidelity
 unchanged 117/4/10.
+V30 (branch `v30-pg-txn-batching`, not pushed yet) collapses the
+PostgreSQL command path to one atomic commit per command
+(measured before: 3.00 commits per resting place, 5.00 per
+cancel; after: 1.00, resting 171 -> 538/s, p50 2.58 -> 1.57 ms,
+durability settings unchanged) via an ambient unit of work that
+ledger, journal append and checkpoint join, plus pipelined
+statement batching; fault injection proves all-or-nothing with
+idempotent retry. The ledger memory store — measured as the
+remaining heap slope, 2.26 KB/command live — now archives
+journals/holds/idempotency/outbox beyond 32,768 hot windows to
+an append-only file with offset indexes and identical queries
+(slope 0.40 KB/command, indexes only). Design and measurements
+in `docs/engine-persistence.md`. No migration, no OpenAPI
+change; fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

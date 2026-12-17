@@ -167,13 +167,31 @@ func (s *Service) post(ctx context.Context, req postRequest) (Journal, bool, err
 		if err := tx.EnsureAccounts(ctx, accounts); err != nil {
 			return err
 		}
+		// V30: batched balance lock/read when the store supports
+		// it (PostgreSQL: one statement, sorted lock order);
+		// per-row fallback otherwise (memory store).
 		balances := map[string]Amount{}
-		for _, id := range ids {
-			b, err := tx.BalanceForUpdate(ctx, id)
+		if bt, ok := tx.(interface {
+			BalancesForUpdate(ctx context.Context, accountIDs []string) (map[string]Amount, error)
+		}); ok {
+			var err error
+			balances, err = bt.BalancesForUpdate(ctx, ids)
 			if err != nil {
 				return err
 			}
-			balances[id] = b
+			for _, id := range ids {
+				if _, ok := balances[id]; !ok {
+					return ErrNotFound
+				}
+			}
+		} else {
+			for _, id := range ids {
+				b, err := tx.BalanceForUpdate(ctx, id)
+				if err != nil {
+					return err
+				}
+				balances[id] = b
+			}
 		}
 		for _, l := range req.lines {
 			delta := l.Amount
@@ -194,9 +212,17 @@ func (s *Service) post(ctx context.Context, req postRequest) (Journal, bool, err
 		if err := tx.InsertJournal(ctx, journal); err != nil {
 			return err
 		}
-		for _, id := range ids {
-			if err := tx.SetBalance(ctx, id, balances[id]); err != nil {
+		if bt, ok := tx.(interface {
+			SetBalances(ctx context.Context, balances map[string]Amount) error
+		}); ok {
+			if err := bt.SetBalances(ctx, balances); err != nil {
 				return err
+			}
+		} else {
+			for _, id := range ids {
+				if err := tx.SetBalance(ctx, id, balances[id]); err != nil {
+					return err
+				}
 			}
 		}
 		payload, _ := json.Marshal(map[string]any{
@@ -217,6 +243,13 @@ func (s *Service) post(ctx context.Context, req postRequest) (Journal, bool, err
 		return tx.PutIdempotency(ctx, req.key, req.hash, journal.ID)
 	})
 	if err != nil {
+		if s.Store.InUnitOfWork(ctx) {
+			// V30: inside an ambient unit of work the transaction
+			// may be aborted and the whole command rolls back;
+			// there is no winner to replay against. Surface the
+			// error; the caller aborts the unit of work.
+			return Journal{}, false, err
+		}
 		// Concurrent duplicate submission: the winner may have committed
 		// after our idempotency check (unique-key violation on insert).
 		// Re-check once and replay/conflict instead of surfacing raw DB error.

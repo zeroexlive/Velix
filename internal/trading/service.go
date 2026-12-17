@@ -198,15 +198,17 @@ func (s *Service) SetHalted(ctx context.Context, symbol string, halted bool) (Ma
 		return Market{}, err
 	}
 	if st.Halted != halted {
-		now := s.Now()
-		cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "halt", Halted: &halted, CreatedAt: now}
-		cmd.Hash = commandHash(cmd)
-		if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
-			return Market{}, err
-		}
-		st.Seq = cmd.Seq
-		st.Halted = halted
-		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+		if err := s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+			now := s.Now()
+			cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "halt", Halted: &halted, CreatedAt: now}
+			cmd.Hash = commandHash(cmd)
+			if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+				return err
+			}
+			st.Seq = cmd.Seq
+			st.Halted = halted
+			return s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now)
+		}); err != nil {
 			return Market{}, err
 		}
 	}
@@ -304,6 +306,37 @@ func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, err
 	st.Halted = st.Halted || s.Halted[m.Symbol]
 	s.Halted[m.Symbol] = st.Halted
 	return st, nil
+}
+
+// unitOfWorkStore is implemented by stores that can run a command
+// in one ambient transaction (PostgreSQL, V30). The memory store
+// does not: its records are process-lifetime and each store
+// operation is already atomic under its lock.
+type unitOfWorkStore interface {
+	UnitOfWork(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// runCommand executes one durable command (place/cancel/cancel-all/
+// halt) in a single unit of work when the store supports it: journal
+// append, ledger holds/settlements and the checkpoint/read-model
+// save commit exactly once, atomically, instead of 3-7 separate
+// commits. On any error the cached engine state is dropped: it may
+// have mutated ahead of a rolled-back transaction, and the next
+// command must reload from snapshot + journal tail (replay is
+// idempotent) rather than continue on diverged state. Caller holds
+// s.mu and has already ensureLoaded (writer-epoch claims commit
+// independently, outside the unit of work).
+func (s *Service) runCommand(ctx context.Context, symbol string, fn func(ctx context.Context) error) error {
+	var err error
+	if u, ok := s.store.(unitOfWorkStore); ok {
+		err = u.UnitOfWork(ctx, fn)
+	} else {
+		err = fn(ctx)
+	}
+	if err != nil {
+		delete(s.states, symbol)
+	}
+	return err
 }
 
 func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, cmd Command) error {
@@ -569,6 +602,19 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	if err != nil {
 		return nil, false, err
 	}
+	var order *Order
+	var replayed bool
+	err = s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+		var err error
+		order, replayed, err = s.placeOrder(ctx, principal, m, st, req)
+		return err
+	})
+	return order, replayed, err
+}
+
+// placeOrder is PlaceOrder's body inside the command unit of work
+// (s.mu held, state loaded).
+func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, m Market, st *engineState, req PlaceRequest) (*Order, bool, error) {
 	now := s.Now()
 	if err := s.processExpiries(ctx, st, now); err != nil {
 		return nil, false, err
@@ -752,6 +798,18 @@ func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal,
 	if err != nil {
 		return nil, err
 	}
+	var canceled *Order
+	err = s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+		var err error
+		canceled, err = s.cancelOrder(ctx, principal, m, st, orderID)
+		return err
+	})
+	return canceled, err
+}
+
+// cancelOrder is CancelOrder's body inside the command unit of
+// work (s.mu held, state loaded).
+func (s *Service) cancelOrder(ctx context.Context, principal identity.Principal, m Market, st *engineState, orderID string) (*Order, error) {
 	now := s.Now()
 	if err := s.processExpiries(ctx, st, now); err != nil {
 		return nil, err

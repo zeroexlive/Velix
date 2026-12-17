@@ -16,6 +16,12 @@ import (
 type MemoryStore struct {
 	mu    sync.Mutex
 	state *memState
+	// History archival (V30): bounded hot windows + file archive
+	// of evicted committed records. Tests shrink the windows.
+	archive       *ledgerArchive
+	journalWindow int
+	holdWindow    int
+	outboxWindow  int
 }
 
 type memState struct {
@@ -31,7 +37,14 @@ type memState struct {
 	adjByKey      map[string]string
 	outbox        []OutboxEvent
 	sequence      int64
-	inbox         map[string]struct {
+	// Insertion-order queues for archival eviction (V30); head
+	// indexes advance as records evict, slices compact when the
+	// evicted prefix dominates.
+	journalOrder []string
+	journalHead  int
+	holdOrder    []string
+	holdHead     int
+	inbox        map[string]struct {
 		hash, status string
 		attempts     int
 	}
@@ -52,14 +65,132 @@ func newMemState() *memState {
 	}
 }
 
-func NewMemoryStore() *MemoryStore { return &MemoryStore{state: newMemState()} }
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		state:         newMemState(),
+		archive:       newLedgerArchive(),
+		journalWindow: defaultLedgerJournalWindow,
+		holdWindow:    defaultLedgerHoldWindow,
+		outboxWindow:  defaultLedgerOutboxWindow,
+	}
+}
+
+// evictLocked archives committed history beyond the hot windows
+// (V30). Caller holds s.mu at WithTx start, so only records from
+// earlier committed transactions can evict; a rolled-back
+// transaction never reaches the archive. Active holds never
+// evict (a long-lived active hold at the queue head delays
+// archival of newer terminal holds behind it). On archive failure
+// records stay hot and eviction stops (archive.failed).
+func (s *MemoryStore) evictLocked() {
+	if s.archive.failed && s.archive.file == nil && len(s.archive.records) == 0 {
+		// Temp-dir failure before any archival: fallback slices
+		// still bound nothing; keep trying is pointless.
+		// (appendRecords handles the fallback; this guard only
+		// skips repeated temp-dir attempts via ensureFile.)
+	}
+	st := s.state
+	// Batch evictions so archive fsyncs amortise: only run when
+	// the excess is worth a batch, then evict down to the window.
+	batch := s.journalWindow / 8
+	if batch > 1024 {
+		batch = 1024
+	}
+	if batch < 1 {
+		batch = 1
+	}
+	if len(st.journals) <= s.journalWindow+batch &&
+		len(st.holds) <= s.holdWindow+batch &&
+		len(st.outbox) <= s.outboxWindow+batch {
+		return
+	}
+	var recs []ledgerArchiveRecord
+	var evictJournals []string
+	for len(st.journals)-len(evictJournals) > s.journalWindow &&
+		st.journalHead+len(evictJournals) < len(st.journalOrder) {
+		id := st.journalOrder[st.journalHead+len(evictJournals)]
+		j, ok := st.journals[id]
+		if !ok {
+			break
+		}
+		jc := j
+		recs = append(recs, ledgerArchiveRecord{Kind: "journal", Journal: &jc})
+		if rec, ok := st.idempotency[j.IdempotencyKey]; ok && rec.journalID == id {
+			recs = append(recs, ledgerArchiveRecord{
+				Kind: "idem", Key: j.IdempotencyKey,
+				Hash: rec.hash, JournalID: rec.journalID})
+		}
+		evictJournals = append(evictJournals, id)
+	}
+	var evictHolds []string
+	for len(st.holds)-len(evictHolds) > s.holdWindow &&
+		st.holdHead+len(evictHolds) < len(st.holdOrder) {
+		id := st.holdOrder[st.holdHead+len(evictHolds)]
+		h, ok := st.holds[id]
+		if !ok || (h.Status != HoldReleased && h.Status != HoldConsumed) {
+			break
+		}
+		hc := h
+		recs = append(recs, ledgerArchiveRecord{Kind: "hold", Hold: &hc})
+		evictHolds = append(evictHolds, id)
+	}
+	evictOutbox := 0
+	if excess := len(st.outbox) - s.outboxWindow; excess > 0 {
+		evictOutbox = excess
+		for i := 0; i < excess; i++ {
+			e := st.outbox[i]
+			recs = append(recs, ledgerArchiveRecord{Kind: "outbox", Outbox: &e})
+		}
+	}
+	if len(recs) == 0 {
+		return
+	}
+	if err := s.archive.appendRecords(recs); err != nil {
+		s.archive.failed = true
+		return // records stay hot; heap grows, recorded in docs
+	}
+	for _, id := range evictJournals {
+		j := st.journals[id]
+		delete(st.journals, id)
+		if rec, ok := st.idempotency[j.IdempotencyKey]; ok && rec.journalID == id {
+			delete(st.idempotency, j.IdempotencyKey)
+		}
+	}
+	st.journalHead += len(evictJournals)
+	for _, id := range evictHolds {
+		h := st.holds[id]
+		delete(st.holds, id)
+		if st.holdByJournal[h.JournalID] == id {
+			delete(st.holdByJournal, h.JournalID)
+		}
+	}
+	st.holdHead += len(evictHolds)
+	if evictOutbox > 0 {
+		st.outbox = append([]OutboxEvent(nil), st.outbox[evictOutbox:]...)
+	}
+	// Compact queues when the evicted prefix dominates.
+	if st.journalHead > 4096 && st.journalHead*2 > len(st.journalOrder) {
+		st.journalOrder = append([]string(nil), st.journalOrder[st.journalHead:]...)
+		st.journalHead = 0
+	}
+	if st.holdHead > 4096 && st.holdHead*2 > len(st.holdOrder) {
+		st.holdOrder = append([]string(nil), st.holdOrder[st.holdHead:]...)
+		st.holdHead = 0
+	}
+}
 
 func (s *MemoryStore) Ping(context.Context) error { return nil }
+
+// InUnitOfWork: the memory store has no ambient transaction; each
+// WithTx is its own undo-log transaction (process-lifetime store,
+// crash atomicity across stores does not arise).
+func (s *MemoryStore) InUnitOfWork(context.Context) bool { return false }
 
 func (s *MemoryStore) WithTx(_ context.Context, fn func(Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx := &memTx{st: s.state}
+	s.evictLocked()
+	tx := &memTx{st: s.state, archive: s.archive}
 	defer func() {
 		if r := recover(); r != nil {
 			tx.rollback()
@@ -87,11 +218,29 @@ func (s *MemoryStore) ListAccountBalances(context.Context) ([]AccountBalance, er
 func (s *MemoryStore) JournalByID(_ context.Context, id string) (Journal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, ok := s.state.journals[id]
-	if !ok {
+	if j, ok := s.state.journals[id]; ok {
+		return j, nil
+	}
+	j, found, err := s.archive.journal(id)
+	if err != nil {
+		return Journal{}, err
+	}
+	if !found {
 		return Journal{}, ErrNotFound
 	}
 	return j, nil
+}
+
+// archivedJournals scans the archive for journals matching keep.
+// Caller holds s.mu.
+func (s *MemoryStore) archivedJournals(keep func(Journal) bool) ([]Journal, error) {
+	var out []Journal
+	err := s.archive.scan(func(rec ledgerArchiveRecord) {
+		if rec.Kind == "journal" && keep(*rec.Journal) {
+			out = append(out, *rec.Journal)
+		}
+	})
+	return out, err
 }
 
 func (s *MemoryStore) ListJournals(_ context.Context, ownerUID string, limit int) ([]Journal, error) {
@@ -100,13 +249,21 @@ func (s *MemoryStore) ListJournals(_ context.Context, ownerUID string, limit int
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	var out []Journal
-	for _, j := range s.state.journals {
+	owns := func(j Journal) bool {
 		for _, l := range j.Lines {
 			if l.Account.OwnerType == "user" && l.Account.OwnerID == ownerUID {
-				out = append(out, j)
-				break
+				return true
 			}
+		}
+		return false
+	}
+	out, err := s.archivedJournals(owns)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range s.state.journals {
+		if owns(j) {
+			out = append(out, j)
 		}
 	}
 	sort.Slice(out, func(i, k int) bool {
@@ -127,7 +284,15 @@ func (s *MemoryStore) ListAllJournals(_ context.Context, operation string, limit
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	out := []Journal{}
+	out, err := s.archivedJournals(func(j Journal) bool {
+		return operation == "" || j.Operation == operation
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []Journal{}
+	}
 	for _, j := range s.state.journals {
 		if operation == "" || j.Operation == operation {
 			out = append(out, j)
@@ -229,13 +394,27 @@ func (s *MemoryStore) OutboxPending(_ context.Context, limit int) ([]OutboxEvent
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	// Archived events are the oldest; scan them first (skipping
+	// published), then hot. Sequence order is preserved.
 	var out []OutboxEvent
+	err := s.archive.scan(func(rec ledgerArchiveRecord) {
+		if len(out) >= limit || rec.Kind != "outbox" {
+			return
+		}
+		e := *rec.Outbox
+		if e.PublishedAt == nil && !s.archive.archivedPublished[e.ID] {
+			out = append(out, e)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range s.state.outbox {
+		if len(out) >= limit {
+			break
+		}
 		if e.PublishedAt == nil {
 			out = append(out, e)
-			if len(out) >= limit {
-				break
-			}
 		}
 	}
 	return out, nil
@@ -246,11 +425,31 @@ func (s *MemoryStore) MarkOutboxPublished(_ context.Context, id string, now time
 	defer s.mu.Unlock()
 	for i := range s.state.outbox {
 		if s.state.outbox[i].ID == id {
+			if s.state.outbox[i].PublishedAt != nil {
+				return ErrNotFound // matches PostgreSQL re-mark
+			}
 			s.state.outbox[i].PublishedAt = &now
 			return nil
 		}
 	}
-	return ErrNotFound
+	// Archived event: record the mark in the published set.
+	// Unknown ids are refused (scan is O(archive); marks of
+	// archived events happen only when drain lag exceeds the
+	// hot window).
+	found := false
+	err := s.archive.scan(func(rec ledgerArchiveRecord) {
+		if rec.Kind == "outbox" && rec.Outbox.ID == id {
+			found = true
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if !found || s.archive.archivedPublished[id] {
+		return ErrNotFound
+	}
+	s.archive.archivedPublished[id] = true
+	return nil
 }
 
 // memTx applies writes in place and records an undo closure per
@@ -259,8 +458,9 @@ func (s *MemoryStore) MarkOutboxPublished(_ context.Context, id string, now time
 // the same serializable semantics the old clone-per-transaction had,
 // at O(writes) instead of O(total history).
 type memTx struct {
-	st   *memState
-	undo []func()
+	st      *memState
+	archive *ledgerArchive
+	undo    []func()
 }
 
 func (t *memTx) rollback() {
@@ -294,8 +494,10 @@ func del[V any](t *memTx, m map[string]V, k string) {
 }
 
 func (t *memTx) Idempotency(_ context.Context, key string) (string, string, bool, error) {
-	rec, ok := t.st.idempotency[key]
-	return rec.hash, rec.journalID, ok, nil
+	if rec, ok := t.st.idempotency[key]; ok {
+		return rec.hash, rec.journalID, true, nil
+	}
+	return t.archive.idempotency(key)
 }
 func (t *memTx) PutIdempotency(_ context.Context, key, hash, journalID string) error {
 	set(t, t.st.idempotency, key, struct{ hash, journalID string }{hash, journalID})
@@ -332,12 +534,24 @@ func (t *memTx) InsertJournal(_ context.Context, j Journal) error {
 	if _, ok := t.st.journals[j.ID]; ok {
 		return ErrValidation
 	}
+	if _, ok := t.archive.journals[j.ID]; ok {
+		return ErrValidation
+	}
 	set(t, t.st.journals, j.ID, j)
+	prevLen := len(t.st.journalOrder)
+	t.undo = append(t.undo, func() { t.st.journalOrder = t.st.journalOrder[:prevLen] })
+	t.st.journalOrder = append(t.st.journalOrder, j.ID)
 	return nil
 }
 func (t *memTx) JournalByID(_ context.Context, id string) (Journal, error) {
-	j, ok := t.st.journals[id]
-	if !ok {
+	if j, ok := t.st.journals[id]; ok {
+		return j, nil
+	}
+	j, found, err := t.archive.journal(id)
+	if err != nil {
+		return Journal{}, err
+	}
+	if !found {
 		return Journal{}, ErrNotFound
 	}
 	return j, nil
@@ -363,26 +577,59 @@ func (t *memTx) putHold(h Hold) {
 	set(t, t.st.holdByJournal, h.JournalID, h.ID)
 }
 func (t *memTx) CreateHold(_ context.Context, h Hold) error {
+	_, existed := t.st.holds[h.ID]
 	t.putHold(h)
+	if !existed {
+		prevLen := len(t.st.holdOrder)
+		t.undo = append(t.undo, func() { t.st.holdOrder = t.st.holdOrder[:prevLen] })
+		t.st.holdOrder = append(t.st.holdOrder, h.ID)
+	}
 	return nil
 }
 func (t *memTx) HoldByID(_ context.Context, id string) (Hold, error) {
-	h, ok := t.st.holds[id]
-	if !ok {
+	if h, ok := t.st.holds[id]; ok {
+		return h, nil
+	}
+	h, found, err := t.archive.hold(id)
+	if err != nil {
+		return Hold{}, err
+	}
+	if !found {
 		return Hold{}, ErrNotFound
 	}
 	return h, nil
 }
 func (t *memTx) HoldByJournal(_ context.Context, journalID string) (Hold, error) {
-	id, ok := t.st.holdByJournal[journalID]
-	if !ok {
+	if id, ok := t.st.holdByJournal[journalID]; ok {
+		return t.HoldByID(context.Background(), id)
+	}
+	h, found, err := t.archive.holdByJournal(journalID)
+	if err != nil {
+		return Hold{}, err
+	}
+	if !found {
 		return Hold{}, ErrNotFound
 	}
-	return t.HoldByID(context.Background(), id)
+	// A materialised (updated-after-archival) hold lives hot and
+	// wins over the archived copy.
+	if hot, ok := t.st.holds[h.ID]; ok {
+		return hot, nil
+	}
+	return h, nil
 }
 func (t *memTx) UpdateHold(_ context.Context, h Hold) error {
 	if _, ok := t.st.holds[h.ID]; !ok {
-		return ErrNotFound
+		// Archived hold updated again (should be terminal, but
+		// never lose the write): materialise it hot; hot wins
+		// over the archived copy on every read path.
+		if _, found, err := t.archive.hold(h.ID); err != nil {
+			return err
+		} else if !found {
+			return ErrNotFound
+		}
+		prevLen := len(t.st.holdOrder)
+		t.undo = append(t.undo, func() { t.st.holdOrder = t.st.holdOrder[:prevLen] })
+		t.st.holdOrder = append(t.st.holdOrder, h.ID)
 	}
 	t.putHold(h)
 	return nil

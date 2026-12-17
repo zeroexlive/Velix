@@ -2726,3 +2726,121 @@ production claim.
 Snapshot push must carry the delta only; verify the PR file list
 matches the intended delta exactly. Not pushed; push/merge awaits
 user approval (one commit, push, merge).
+
+## V30 — One atomic commit per command + ledger archival (2026-12-17, branch `v30-pg-txn-batching`, not pushed)
+
+Base main `ca39a14` (PR #20 merge), verified fresh via connector
+before basing. Goal: the two V29-recorded levers — PostgreSQL
+per-command transaction count and the remaining in-memory heap
+slope. Measurements, design and tradeoffs:
+`docs/engine-persistence.md` (V30 section). Sandbox numbers
+only; cell under concurrent load from other projects; a cell
+restart mid-phase wiped PostgreSQL (reinstalled 16.16, same
+config: `fsync=on`, `synchronous_commit=on`,
+`shared_buffers=128MB`).
+
+### Design (as implemented)
+
+- Ambient unit of work (`internal/platform/uow`, pool-keyed):
+  each trading command (place/cancel/cancel-all/halt) runs
+  ledger + journal append + checkpoint/read-models/archive
+  eviction in **one atomic commit**. `ReplaceOrder` remains
+  cancel+place (two commands, unchanged). Epoch claims and
+  archive reads stay outside. Command error evicts cached
+  engine state (reload snapshot+journal; replay idempotent).
+- Statement batching: ledger writes pipeline in a `pgx.Batch`
+  flushed before reads/at tx end (read-your-writes, lock order
+  and `RowsAffected` checks preserved); multi-row
+  accounts/balances/journal-lines; one-statement append
+  fencing; batched checkpoint upserts. Durability settings
+  unchanged; atomicity strictly stronger.
+- Ledger memory store archives journals/holds/idempotency/
+  outbox beyond 32,768 hot windows to a JSON-lines file +
+  offset indexes; eviction at transaction start touches only
+  committed records; active holds never evict; queries merge
+  archive+hot identical (incl. archived idempotent replay,
+  archived terminal-hold re-release rejection, outbox sequence
+  order; outbox re-mark now not-found, matching PostgreSQL).
+- New tests: `TestUnitOfWorkOneTransactionPerCommand`,
+  `TestUnitOfWorkAtomicityFaultInjection` (armed SaveState
+  failure: seq/trades/journals/balances unchanged, retry fills
+  once, recovery hash identical),
+  `TestCommandErrorEvictsStateMemory`,
+  `TestMemoryArchiveBoundedWindowsIdenticalQueries`,
+  `TestMemoryArchiveHoldsAndRollback`. V25-V29 tests green
+  unweakened.
+
+### Measurements (before -> after, same harness)
+
+Commits/command (`pg_stat_database.xact_commit`, 1,000/type):
+resting 3.00 -> **1.00**, 171 -> 538/s, p50 2.58 -> 1.57 ms;
+crossing pair 7 -> **2**, 60 -> 145 pairs/s, p50 10.13 ->
+5.41 ms/pair; cancel 5.00 -> **1.00**, 390 -> 420/s, p50
+2.16 -> 1.81 ms. Latency split before: ledger dominated
+(3.15 ms resting mean), then save 1.42, append 1.20.
+
+Heap slope (GC-forced): live heap 408 -> 634 MB between 100k
+and 200k in-memory commands (**2.26 KB/command**, ledger
+journals/outbox/holds/idempotency = essentially all of it;
+trading delta chain/bases/journal window bounded). After
+archival: 274 -> 314 MB (**0.40 KB/command**, archive indexes
+only).
+
+### Soak re-run (same harness, before -> after)
+
+PostgreSQL 100,000 commands: **141 -> 195 cmd/s** overall,
+window p50 ~3.5 -> ~2.4-3.6 ms, heap ~38 -> ~45 MB, RSS
+90 -> ~76-92 MB, recovery 8.26 -> 5.89 s, invariants PASS
+incl. merged completeness; storage bounded as V29
+(engine_commands 32,926 rows, deltas 390 / 35.2 MB,
+archived events 113,410 / 30.9 MB).
+
+In-memory 200,000 commands: heap sample 676->1,035 MB ->
+**336->356 MB**, RSS 804->1,328 -> **565->634 MB**, recovery
+8.65 -> **3.98 s**, invariants PASS; rate 4,727 -> 3,312
+cmd/s this run (archive marshal+fsync batches + cell
+contention; p50 ~35 us unchanged).
+
+### Benchmark vs V29 (2000x, 3 runs, medians, sandbox only)
+
+Resting 0.064 ms/op, 15,712/sec, p50 22.1 us (V29 0.108,
+9,246/sec, p50 22.0 us); crossing 0.277 ms/op, 3,611/sec,
+p50 62.6 us (V29 0.402, 2,490/sec, p50 70.5 us). No
+regression; means load-variance bound. No production claim.
+
+### Verified (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass (Go 1.27.5).
+- `go test ./...` without PG: **201 PASS + 13 SKIP, 0 FAIL**.
+  With live PostgreSQL 16: **213 PASS + 1 SKIP** (soak), 0 FAIL.
+- Fresh migrate: **29/29 applied** (no new migration in V30),
+  second run "no pending migrations".
+- `govulncheck ./...`: **No vulnerabilities found.**
+- `npm run build` pass; `npm test` **25/25**.
+- API smoke PG-backed (strategies on, ETHUSDT sandbox,
+  explorer template): phase 1 **14/14**, API restarted,
+  phase 2 **6/6** (open order survives identical, canceled
+  stays canceled, history partial+canceled, depth correct;
+  coverage unchanged 38/1/1, 34/1/0, 35/5/0;
+  `trade_ready:false`).
+- Locale matrix: **1,179/1,179, 131/131 every locale, 0 failures**; key parity 601/601; invalid-locale 400, aliases normalise.
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v30-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in,
+  visually verified). No pack preview images used.
+
+### Failed / unrun (honest) — V30
+
+- Archive offset indexes still grow (~0.40 KB/command);
+  delta-chain payloads (~87 MB, bounded by rebase cap) not
+  compressed; history merge queries remain O(history) per
+  call; `market_data_events` duplicate write retained.
+- Balance-row locks now held for the whole command (documented
+  in `docs/engine-persistence.md`); no deadlock retry added.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No LICENSE added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V30 (PG16 verified; V23 verified
+  PG17). Native-speaker review not done; 601 keys/locale.
