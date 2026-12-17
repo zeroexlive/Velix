@@ -32,15 +32,20 @@ type PostgresStore struct {
 	tradeHashes map[string]map[string]string // unprimed fallback diff only
 	caches      map[string]snapshotCache
 	epochs      map[string]int64 // last claimed epoch per symbol
+	// journalRetention is the retained command-journal window
+	// behind the snapshot tip (V28; tests shrink it). The floor
+	// itself is durable in engine_writers.journal_floor.
+	journalRetention int64
 }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{
-		Pool:        pool,
-		orderHashes: map[string]map[string]string{},
-		tradeHashes: map[string]map[string]string{},
-		caches:      map[string]snapshotCache{},
-		epochs:      map[string]int64{},
+		Pool:             pool,
+		orderHashes:      map[string]map[string]string{},
+		tradeHashes:      map[string]map[string]string{},
+		caches:           map[string]snapshotCache{},
+		epochs:           map[string]int64{},
+		journalRetention: defaultJournalRetention,
 	}
 }
 
@@ -61,13 +66,16 @@ func (s *PostgresStore) ClaimWriter(ctx context.Context, symbol, token string) (
 	return epoch, err
 }
 
-func (s *PostgresStore) checkEpoch(ctx context.Context, tx pgx.Tx, symbol string, epoch int64) error {
-	var current int64
-	err := tx.QueryRow(ctx, `SELECT epoch FROM engine_writers WHERE symbol=$1 FOR UPDATE`, symbol).Scan(&current)
+// checkEpoch locks the writer row (serialising appends/saves per
+// symbol), verifies the fencing epoch, and returns the durable
+// journal floor (highest pruned command seq, V28).
+func (s *PostgresStore) checkEpoch(ctx context.Context, tx pgx.Tx, symbol string, epoch int64) (int64, error) {
+	var current, floor int64
+	err := tx.QueryRow(ctx, `SELECT epoch, journal_floor FROM engine_writers WHERE symbol=$1 FOR UPDATE`, symbol).Scan(&current, &floor)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && current != epoch) {
-		return ErrFenced
+		return 0, ErrFenced
 	}
-	return err
+	return floor, err
 }
 
 func (s *PostgresStore) AppendCommand(ctx context.Context, cmd Command, epoch int64) error {
@@ -76,13 +84,17 @@ func (s *PostgresStore) AppendCommand(ctx context.Context, cmd Command, epoch in
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := s.checkEpoch(ctx, tx, cmd.Symbol, epoch); err != nil {
+	floor, err := s.checkEpoch(ctx, tx, cmd.Symbol, epoch)
+	if err != nil {
 		return err
 	}
 	var last int64
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(seq),0) FROM engine_commands WHERE symbol=$1`,
 		cmd.Symbol).Scan(&last); err != nil {
 		return err
+	}
+	if floor > last {
+		last = floor
 	}
 	if cmd.Seq != last+1 {
 		return fmt.Errorf("%w: want seq %d got %d", ErrSequenceGap, last+1, cmd.Seq)
@@ -193,7 +205,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
+	if _, err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
 		return err
 	}
 	cache := s.caches[symbol]
@@ -343,6 +355,22 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			rebased = true
 			chain = 0
 		}
+		// Journal pruning (V28): this transaction just durably
+		// covered everything up to st.Seq, so entries at/below
+		// tip-retention can go in the same transaction — a crash
+		// either commits snapshot+prune+floor together or none of
+		// them. Recovery replays only commands after the tip.
+		if through := st.Seq - s.journalRetention; through > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM engine_commands
+				WHERE symbol=$1 AND seq<=$2`, symbol, through); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE engine_writers
+				SET journal_floor=GREATEST(journal_floor,$2) WHERE symbol=$1`,
+				symbol, through); err != nil {
+				return err
+			}
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -388,14 +416,13 @@ func sortOrdersBySeq(orders []*Order) {
 	})
 }
 
-// LoadSnapshot reconstructs the snapshot tip: base (checksum
-// verified over the canonical re-marshal, since jsonb normalizes
-// whitespace/key order) plus every delta segment in chain order
-// (each checksum and prev_seq verified). A V26 base with no deltas
-// loads unchanged. Primes the snapshot cache for this writer.
-func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// loadState reconstructs the snapshot tip as engine state: base
+// (checksum verified over the canonical re-marshal, since jsonb
+// normalizes whitespace/key order) plus every delta segment in
+// chain order (each checksum and prev_seq verified). A V26 base
+// with no deltas loads unchanged. Primes the snapshot cache for
+// this writer. Caller holds s.mu.
+func (s *PostgresStore) loadState(ctx context.Context, symbol string) (*engineState, time.Time, bool, error) {
 	var snap Snapshot
 	var state []byte
 	err := s.Pool.QueryRow(ctx, `SELECT symbol, seq, state, checksum, updated_at
@@ -405,35 +432,35 @@ func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapsh
 		var n int
 		if err := s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM engine_snapshot_deltas WHERE symbol=$1`,
 			symbol).Scan(&n); err != nil {
-			return Snapshot{}, false, err
+			return nil, time.Time{}, false, err
 		}
 		if n > 0 {
-			return Snapshot{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
+			return nil, time.Time{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
 		}
-		return Snapshot{}, false, nil
+		return nil, time.Time{}, false, nil
 	}
 	if err != nil {
-		return Snapshot{}, false, err
+		return nil, time.Time{}, false, err
 	}
 	snap.State = string(state)
 	st, err := unmarshalState(symbol, snap.State)
 	if err != nil {
-		return Snapshot{}, false, err
+		return nil, time.Time{}, false, err
 	}
 	canonical, err := st.marshal()
 	if err != nil {
-		return Snapshot{}, false, err
+		return nil, time.Time{}, false, err
 	}
 	if checksum(canonical) != snap.Checksum && checksum(snap.State) != snap.Checksum {
-		return Snapshot{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
+		return nil, time.Time{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
 	}
 	if st.Seq != snap.Seq {
-		return Snapshot{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
+		return nil, time.Time{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT seq, prev_seq, payload, checksum, updated_at
 		FROM engine_snapshot_deltas WHERE symbol=$1 ORDER BY seq`, symbol)
 	if err != nil {
-		return Snapshot{}, false, err
+		return nil, time.Time{}, false, err
 	}
 	defer rows.Close()
 	var deltas []storedDelta
@@ -441,29 +468,50 @@ func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapsh
 		var sd storedDelta
 		var payload []byte
 		if err := rows.Scan(&sd.Seq, &sd.PrevSeq, &payload, &sd.Checksum, &sd.UpdatedAt); err != nil {
-			return Snapshot{}, false, err
+			return nil, time.Time{}, false, err
 		}
 		sd.Payload = string(payload)
 		deltas = append(deltas, sd)
 	}
 	if err := rows.Err(); err != nil {
-		return Snapshot{}, false, err
+		return nil, time.Time{}, false, err
 	}
 	for _, sd := range deltas {
 		d, err := parseDelta(symbol, st.Seq, sd)
 		if err != nil {
-			return Snapshot{}, false, err
+			return nil, time.Time{}, false, err
 		}
 		applyDelta(st, d)
-	}
-	raw, err := st.marshal()
-	if err != nil {
-		return Snapshot{}, false, err
 	}
 	s.caches[symbol] = primeCache(s.epochs[symbol], snap.Seq, len(deltas), st)
 	updated := snap.UpdatedAt
 	if len(deltas) > 0 {
 		updated = deltas[len(deltas)-1].UpdatedAt
+	}
+	return st, updated, true, nil
+}
+
+// LoadState is the recovery fast path (V28): the reconstructed
+// snapshot tip without LoadSnapshot's canonical-JSON round trip.
+func (s *PostgresStore) LoadState(ctx context.Context, symbol string) (*engineState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, _, ok, err := s.loadState(ctx, symbol)
+	return st, ok, err
+}
+
+// LoadSnapshot reconstructs the snapshot tip and returns it as
+// canonical full-state JSON (see loadState for verification).
+func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, updated, ok, err := s.loadState(ctx, symbol)
+	if err != nil || !ok {
+		return Snapshot{}, ok, err
+	}
+	raw, err := st.marshal()
+	if err != nil {
+		return Snapshot{}, false, err
 	}
 	return Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
 		Checksum: checksum(raw), UpdatedAt: updated}, true, nil

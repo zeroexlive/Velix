@@ -473,7 +473,7 @@ change, no new i18n keys (601/locale); fidelity unchanged
 117/4/10. CI is still not live (V14 403 stands). No custody,
 launch-gate, or production change.
 
-### V27 — Snapshot compaction cost (this branch, not pushed)
+### V27 — Snapshot compaction cost (merged, PR #18)
 
 Measure first (`docs/engine-persistence.md`): at 20,000 crossing
 iterations the full snapshot is 67.3 MB, marshal ~744 ms +
@@ -492,6 +492,30 @@ ms/op, crossing 0.988 → 0.257 ms/op same-day; 20000x resting
 history. No OpenAPI change, no new i18n keys (601/locale);
 fidelity unchanged 117/4/10. CI is still not live (V14 403
 stands). No custody, launch-gate, or production change.
+
+### V28 — Sustained-load soak + operational growth fixes (this branch, not pushed)
+
+Env-gated soak harness (`internal/trading/soak_test.go`):
+deterministic resting/crossing/cancel mix, 16 accounts, both
+markets, sampling throughput/latency drift, heap/RSS/goroutines,
+journal/snapshot/read-model growth and restart recovery, with
+asserted invariants (trial balance, non-negative balances,
+uncrossed book, identical recovered state). Baseline: in-memory
+200k commands p50 flat but rebase windows collapsed throughput
+(11k -> 2.3k cmd/s, max 4.40 s), journal retained all 200k,
+heap 2,216 MB, recovery 7.67 s; PostgreSQL 100k commands at
+72 cmd/s (transaction-count bound), journal 105.7 MB, recovery
+29.13 s. Fixes: journal pruning behind a 16,384-seq retention
+window in the compaction transaction (durable floor, migration
+0028 incl. demo twin), delta chain cap 64 -> 256 with O(delta)
+apply, `LoadState` recovery fast path; halt-kind PostgreSQL bug
+found by the pruning test and fixed in 0028. After: in-memory
+journal 33,086 retained, heap 1,192 MB, recovery 6.69 s,
+invariants pass on both stores. Hot-state history archival and
+segmented base rewrite recorded as next levers. No OpenAPI
+change, no new i18n keys (601/locale); fidelity unchanged
+117/4/10. CI is still not live (V14 403 stands). No custody,
+launch-gate, or production change.
 
 ## Remaining product gaps
 

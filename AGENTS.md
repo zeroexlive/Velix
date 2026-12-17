@@ -2503,3 +2503,77 @@ NO-GO.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V28 — Sustained-load soak + operational growth fixes (2026-12-17, branch `v28-soak-growth`, not pushed)
+
+Base main `7ad5f1e` (PR #18), verified fresh via connector.
+Soak harness `internal/trading/soak_test.go` (env-gated
+`VELIX_SOAK=1`, not in default suite): deterministic
+resting/crossing/cancel mix, 16 accounts, ETHUSDT+SOLUSDT,
+window throughput/latency, heap/RSS/goroutines, journal/snapshot/
+read-model growth, restart recovery, asserted invariants (trial
+balance, non-negative balances, uncrossed book, identical
+recovered state hash). Measurements/design:
+`docs/engine-persistence.md` V28; tables in
+`docs/verification.md` V28.
+
+Baseline: in-memory 200k commands p50 flat 34-45 µs but rebase
+windows collapsed rate 11k -> 2.3k cmd/s (max 4.40 s), journal
+retained all 200k, heap 2,216 MB/RSS 3,014 MB, recovery 7.67 s
+(500k extrapolates ~5.5 GB heap — beyond this 8 GiB cell with
+other projects; volume stated honestly). PostgreSQL 100k
+commands 72 cmd/s (transaction-count bound), p50 ~6.5 ms, rebase
+max 7.41 s, journal 100k rows/105.7 MB, recovery 29.13 s.
+Goroutines flat both stores; invariants passed baseline.
+
+Delivered: journal pruning behind 16,384-seq retention window at
+compaction, same tx/locked swap as covering snapshot, durable
+`journal_floor` (migration 0028 + demo twin), append continuity
+exact even at retention 0, stale writer cannot prune,
+`Service.Commands` now the retained window (documented);
+`maxDeltaChain` 64 -> 256 (rebase once/65,536 seqs) with O(delta)
+apply via maintained `orderIDSet`; `Store.LoadState` recovery
+fast path (same verification, no canonical-JSON round trip);
+memory `CommandsAfter` binary search. Bug found by PG pruning
+test: halt commands could never persist on PostgreSQL (kind
+check omitted `halt`, memory-tested only) — fixed in 0028
+public+demo. No OpenAPI change, no new i18n keys (601/locale),
+fidelity 117/4/10. Migrations now 28.
+
+After: in-memory 200k journal 33,086 retained, heap 1,192 MB/
+RSS 1,899 MB, recovery 6.69 s, single rebase window max 4.50 s
+(spike 4x rarer, not smaller); PostgreSQL 100k 76 cmd/s, max
+201 ms (no rebase in volume), journal 32,926 rows bounded,
+recovery 11.37 s. Invariants PASS both stores. Benchmark 2000x
+medians resting 0.079 ms/op / 12,678/sec, crossing 0.271 /
+3,687 (V27 0.067/14,927 and 0.257/3,891; cell load ~3, no
+regression beyond variance). Sandbox only, no production claim.
+
+Verified (exact): gofmt clean; go vet pass; go test **194 PASS +
+10 SKIP** without PG (soak + PG tests skip), **203 PASS + 1 SKIP**
+(soak) with live PostgreSQL 16; fresh migrate **28/28** then "no
+pending migrations"; govulncheck **no vulnerabilities found**;
+npm build pass, npm test 25/25; API smoke PG-backed 14/14 +
+restart phase 5/5; locale matrix **1,179/1,179, 131/131 every
+locale, 0 failures** (cell restart at 1,053/1,179 killed
+PG/API/Vite; resumed from checkpoint against in-memory API —
+PG verification completed before restart). Screenshots
+(1440x900) in `~/workspace/your_files/velix-v28-screenshots/`:
+standard 4 + trader spot + Orders & history post-restart
+(partially_filled 40% + canceled, signed in, visually verified).
+
+Failed / unrun (honest): in-memory soak 200k not 500k (heap
+linear in total history ~11 KB/command; hot-state archival is
+the next lever, recorded not half-done); rebase marshal spike
+smoothed in frequency only, segmented base rewrite remains;
+PostgreSQL per-command transaction-count cost recorded, not
+batched; CI not live (V14 403, no `ci.yml` in this commit); no
+LICENSE (owner decision); PG17 not re-run (PG16 verified; V23
+verified PG17); native-speaker review not done. No
+custody/launch-gate/production change; gates BLOCKED, pilot
+NO-GO.
+
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

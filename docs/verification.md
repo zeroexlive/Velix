@@ -2436,3 +2436,164 @@ rebase full marshal once per 16,384 seqs. No production claim.
 Snapshot push must carry the delta only; verify the PR file list
 matches the intended delta exactly. Not pushed; push/merge awaits
 user approval (one commit, push, merge).
+
+## V28 — Sustained-load soak + operational growth fixes (2026-12-17, branch `v28-soak-growth`, not pushed)
+
+Base main `7ad5f1e` (PR #18 merge), verified fresh via connector
+before basing. Goal: measure sustained-load operational growth
+(journal/snapshot/read-model storage, memory, latency drift,
+recovery time) and fix the top measured issues. Harness, mix,
+measurements, design and non-goals: `docs/engine-persistence.md`
+(V28 section). Sandbox numbers only; cell under concurrent load
+from other projects (load average ~1-4.5 during soaks).
+
+### Soak measurements (baseline -> after fixes)
+
+In-memory, 200,000 commands (500k would extrapolate to ~5.5 GB
+heap plus a second state copy at recovery, beyond this 8 GiB cell
+alongside other projects; volume stated honestly):
+
+| Measure | Baseline | V28 |
+|---|---|---|
+| Window rate, no-rebase windows | 9,500-11,700 cmd/s | 4,126-6,782 cmd/s (higher cell load; p50 similar) |
+| Window rate, rebase windows | 2,149-3,471 cmd/s, rebase every ~32.8k commands | 1,676 cmd/s in the single rebase window (~131k commands; 4x rarer) |
+| p50 / p95 latency | 34-45 µs / 128-224 µs, flat | 37-58 µs / 162-232 µs, flat |
+| Max single-command latency | 4.40 s at 180k (rebase) | 4.50 s at the one rebase (spike smoothed in frequency, not size) |
+| Journal retained | 200,000 commands (all) | 33,086 commands (16,543/symbol, bounded by retention+tail) |
+| Snapshot base+deltas | ~246 MB bases at 200k | ~162 MB bases + ~82 MB delta chains (133/symbol) |
+| Heap alloc / RSS at end | 2,216 MB / 3,014 MB | 1,192 MB / 1,899 MB |
+| Goroutines | 2, flat | 2, flat |
+| Restart recovery (2 symbols) | 7.67 s | 6.69 s (with a 133-segment chain vs baseline's just-rebased base) |
+| Invariants | PASS | PASS |
+
+PostgreSQL (trading + ledger stores), 100,000 commands:
+
+| Measure | Baseline | V28 |
+|---|---|---|
+| Rate / p50 / p95 / max | 72 cmd/s overall, windows 57-108/s, p50 ~6.5 ms, p95 50-69 ms, max 7.41 s (rebase) | 76 cmd/s overall, windows 71-91/s, p50 ~6.4 ms, p95 49-51 ms, max 201 ms (no rebase in volume) |
+| engine_commands | 100,000 rows / 105.7 MB | 32,926 rows retained (bounded ~33k) / 45.2 MB table incl. dead tuples |
+| snapshots + deltas | 59.1 MB bases + 10.9 MB delta table | ~0 MB bases + 390 delta rows / 32.5 MB chain |
+| orders/trades/events rows | 80,000 / 30,000 / 130,000 (136.9 / 41.2 / 41.6 MB) | same counts (135.1 / 41.2 / 41.6 MB) — read models retain full record by design |
+| journals/holds rows | 130,048 / 80,000 (41.4 / 25.4 MB) | same counts (41.6 / 25.6 MB) |
+| Heap / RSS / goroutines | 505 MB / 672 MB at end (rebase spike), 3 flat | 198 MB / 264 MB, 3 flat |
+| Restart recovery | 29.13 s | 11.37 s (195-segment chain vs just-rebased base) |
+| Invariants | PASS | PASS |
+
+### Fixes (as implemented)
+
+- Journal pruning with 16,384-seq retention window at compaction,
+  same transaction/locked swap as the covering snapshot write;
+  durable `journal_floor` (migration 0028, demo twin) keeps append
+  seq-continuity exact; stale writer cannot prune.
+  `Service.Commands` is now the retained window (documented).
+- `maxDeltaChain` 64 -> 256 (rebase at most once per 65,536 seqs);
+  delta apply O(delta) via maintained `orderIDSet` instead of
+  rebuilding a membership map per segment.
+- `Store.LoadState` recovery fast path (identical verification, no
+  canonical-JSON marshal/unmarshal round trip); memory
+  `CommandsAfter` binary-searches the retained tail.
+- Bug found by the PG pruning test: halt commands could never
+  persist on PostgreSQL (kind check omitted `halt`); migration
+  0028 extends the check on public + demo schemas.
+- Soak harness `internal/trading/soak_test.go` (env-gated, not in
+  the default suite) with asserted end-of-soak invariants.
+- No OpenAPI change (v1.16.0-sandbox, 279 paths), no new i18n keys
+  (601/locale), fidelity unchanged 117/4/10. Migrations now 28.
+
+### Correctness proof (new tests)
+
+- `TestV28JournalPruningRecovery`: small retention, several
+  compactions, journal bounded, floor/min-seq exact, restart
+  recovery byte-identical, trading continues after recovery.
+- `TestV28JournalFloorContinuity`: retention 0 prune-all, append
+  continuity from floor alone, gap still refused, stale-epoch
+  save does not prune.
+- `TestPostgresJournalPruning` (live PG): rows pruned and floor
+  advanced in the compaction transaction (floor 413 / min 414 /
+  count exact at 600 seqs, retention 100), continuity, gap
+  refusal, LoadState, stale writer cannot prune. This test found
+  the halt-kind bug above.
+- V25/V26/V27 persistence/hot-path/delta tests green unweakened;
+  soak invariants asserted at 200k in-memory / 100k PostgreSQL.
+
+### Benchmark (same harness/parameters, sandbox only)
+
+`-benchtime 2000x`, 3 runs, medians, AMD EPYC 9D25, Go 1.27.5,
+cell load average ~3 during runs (V27 recorded medians in
+parentheses; absolutes move with cell load, p50/p95 show no
+regression beyond that variance):
+
+| Path | V28 median | V27 median |
+|---|---|---|
+| Resting | 0.079 ms/op, 12,678/sec, p50 34.7 µs, p95 107.4 µs, p99 491.6 µs | 0.067 ms/op, 14,927/sec, p50 21.4 µs |
+| Crossing | 0.271 ms/op, 3,687/sec, p50 102.9 µs, p95 271.5 µs, p99 472.6 µs | 0.257 ms/op, 3,891/sec, p50 64.7 µs |
+
+Raw V28 runs: resting ms/op 0.145/0.079/0.064; crossing
+0.492/0.271/0.187. No production claim.
+
+### Verification (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass (Go 1.27.5).
+- `go test ./...` without PG: **194 PASS + 10 SKIP, 0 FAIL**
+  (V27: 192+8; +2 journal-pruning tests, +1 gated PG pruning
+  test, +1 gated soak harness). With live PostgreSQL 16:
+  **203 PASS + 1 SKIP (soak), 0 FAIL**.
+- Fresh migrate twice on `velix_v28_fresh` (PG16): **28/28
+  applied** (incl. 0028), then "no pending migrations".
+- `govulncheck ./...` (Go 1.27.5): **No vulnerabilities found**.
+- `npm run build` pass (chunk-size warning pre-existing);
+  `npm test` **25/25**.
+- Soaks: in-memory 200,000 commands baseline + fixed, invariants
+  PASS both; PostgreSQL 100,000 commands baseline (23m02s) +
+  fixed (21m49s), invariants PASS both. Tables above.
+- API smoke (PG-backed `velix_v28_smoke`, strategies on,
+  `VELIX_SANDBOX_MARKETS=ETHUSDT`, explorer template form): phase 1
+  **14/14** (healthz, readyz `trade_ready:false`, coverage
+  unchanged trader 38/1/1 admin 34/1/0 public 35/5/0,
+  register/login, maker-checker funding, resting/crossing/cancel);
+  API restarted; phase 2 **5/5** (open order survives identical,
+  canceled stays canceled, depth correct).
+- Locale matrix: **1,179/1,179, 131/131 in every locale, 0
+  failures** (6 browsers; a cell restart at 1,053/1,179 cells
+  killed PostgreSQL/API/Vite, resumed from checkpoint against the
+  in-memory API; PG verification above completed before the
+  restart); key parity 601/601 (script log still prints the stale
+  hardcoded "452 keys" label — the assertion compares the real
+  sets); invalid-locale probes 400, aliases normalise (`zh` 200
+  fallback true, `en-US` 200 fallback false).
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v28-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in,
+  visually verified). No pack preview images used.
+
+### Failed / unrun (honest) — V28
+
+- In-memory soak volume 200k, not 500k: heap growth is linear in
+  total commands (~11 KB/command incl. journal/ledger/snapshot
+  bytes) because hot state retains all order/trade/event history;
+  500k extrapolates beyond this cell. Archiving terminal history
+  out of hot state is the next operational lever, recorded in
+  `docs/engine-persistence.md`, not half-done here.
+- Rebase full marshal still exists (4x rarer); segmented/
+  incremental base rewrite remains the fuller fix.
+- PostgreSQL per-command cost is transaction-count bound
+  (append + ledger + checkpoint commits); batching recorded, not
+  attempted.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No LICENSE added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V28 (PG16 verified; V23 verified
+  PG17). A cell restart during the locale matrix killed the PG
+  cluster/API/Vite; matrix resumed on the in-memory API (see
+  matrix note above). Native-speaker review not done; 601
+  keys/locale.
+- No custody, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front.
+Snapshot push must carry the delta only; verify the PR file list
+matches the intended delta exactly. Not pushed; push/merge awaits
+user approval (one commit, push, merge).

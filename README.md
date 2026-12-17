@@ -162,7 +162,7 @@ touch active orders only, and bumps the toolchain to Go 1.27.5
 numbers only, no production claim). Profile, fixes and remaining
 compaction-marshal cost in `docs/engine-hotpath.md`. No new
 migration, no OpenAPI change; fidelity unchanged 117/4/10.
-V27 (branch `v27-snapshot-compaction`, not pushed yet) removes
+V27 (merged, PR #18) removes
 that remaining compaction cost: compaction writes a delta snapshot
 segment (changed records only, dirty-tracked) instead of
 marshalling total history every 256 seqs, with the same 255-command
@@ -174,6 +174,22 @@ resting 0.847 → 0.071 ms/op, crossing 5.506 → 0.437 ms/op, mean
 no longer growing with history. Design and measurements in
 `docs/engine-persistence.md`. No OpenAPI change; fidelity
 unchanged 117/4/10.
+V28 (branch `v28-soak-growth`, not pushed yet) adds a sustained-load
+soak harness (`internal/trading/soak_test.go`, env-gated) and fixes
+the top measured operational growth issues: the command journal is
+pruned behind a 16,384-seq retention window at snapshot compaction
+(same transaction as the covering snapshot; durable journal floor,
+migration 0028), the delta chain cap rises 64 -> 256 so the rebase
+full-marshal spike lands 4x less often (delta apply is O(delta)
+now), and restart recovery loads state directly without a
+canonical-JSON round trip. Soak (sandbox only): in-memory 200k
+commands journal retained 200,000 -> 33,086, heap 2,216 -> 1,192 MB,
+recovery 7.67 -> 6.69 s; PostgreSQL 100k commands with invariants
+asserted. The soak also found halt commands could never persist on
+PostgreSQL (kind check omitted `halt`; fixed in migration 0028).
+Hot-state history retention remains the next operational lever,
+recorded with numbers. No OpenAPI change; fidelity unchanged
+117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

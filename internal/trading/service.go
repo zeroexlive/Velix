@@ -274,13 +274,9 @@ func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, err
 	}
 	s.epochs[m.Symbol] = epoch
 	st := newEngineState(m.Symbol)
-	if snap, ok, err := s.store.LoadSnapshot(ctx, m.Symbol); err != nil {
+	if loaded, ok, err := s.store.LoadState(ctx, m.Symbol); err != nil {
 		return nil, err
 	} else if ok {
-		loaded, err := unmarshalState(m.Symbol, snap.State)
-		if err != nil {
-			return nil, err
-		}
 		st = loaded
 	}
 	cmds, err := s.store.CommandsAfter(ctx, m.Symbol, st.Seq)
@@ -1115,7 +1111,11 @@ func (s *Service) EventsAfter(ctx context.Context, symbol string, afterSeq int64
 	return out, st.Seq, nil
 }
 
-// Commands exports the durable log (replay/audit; staff or tests).
+// Commands exports the retained durable log tail (replay/audit;
+// staff or tests). Entries at/below snapshot tip minus the journal
+// retention window are pruned at compaction (V28), so this is a
+// bounded recent window, not genesis-to-now history; order/trade
+// read models and ledger journals retain the full record.
 func (s *Service) Commands(ctx context.Context, symbol string) ([]Command, error) {
 	m, err := s.Market(symbol)
 	if err != nil {
