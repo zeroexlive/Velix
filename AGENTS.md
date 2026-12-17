@@ -2327,3 +2327,61 @@ It does contain `.github/ISSUE_TEMPLATE/` +
 `pull_request_template.md` — verify the PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V25 — Matching-engine persistence (2026-12-17, branch `v25-engine-persistence`, not pushed)
+
+Base main `8571f19` (PR #15 merge), verified fresh via connector.
+Kills the V24-measured full-state snapshot bottleneck; design +
+crash-recovery semantics in `docs/engine-persistence.md`. The
+command journal was already appended durably before apply and
+recovery already replayed it, so `SaveState` is now a checkpoint:
+full snapshot only every 256 seqs (compaction; epoch fencing and
+seq-regression checks still run on every call), PostgreSQL
+read-model rows upserted incrementally (payload-hash diff, events
+by append index; first save after restart re-upserts all rows
+once). No schema change/migration (26), no OpenAPI change
+(v1.16.0-sandbox, 279 paths), no new i18n keys (601/locale),
+fidelity unchanged 117/4/10. Explorer URL template: 
+`VELIX_EXPLORER_URL` accepts `{tx}` form, validated at load, base
+form unchanged, frontend helper `web/shared/explorer.ts`.
+
+Correctness (new tests): restart recovery byte-identical across two
+restarts (resting + partial fill + cancel + halt/resume);
+compaction lag bounded by 256 with identical recovery; crash after
+journal append (no apply/save) replays exactly once; seq-gap
+append refused, tampered snapshot checksum-rejected; stale-epoch
+checkpoint refused.
+
+Benchmark (same harness/params/machine class as V24, medians,
+sandbox only, background cell load ~2.3 during V25 runs): resting
+21.01 ms/op / 47.6 orders/sec → **1.21 ms/op / 826/sec** (p50
+0.83 ms, p95 3.00 ms, p99 9.13 ms); crossing 127.08 ms/op /
+7.87/sec → **10.96 ms/op / 91/sec** (p50 5.21 ms, p95 14.67 ms,
+p99 47.66 ms). Remaining costs recorded honestly: ledger memory
+store clone-per-transaction, book scan/sort per match step,
+expiry/trigger full scans. No production claim.
+
+Verified (exact): gofmt clean; go vet pass; go test 183 PASS +
+7 SKIP without PG, **190/190** with live PostgreSQL 16 (fresh
+migrated `velix_v25_fresh`, 26/26 then "no pending migrations");
+npm build pass, npm test 25/25; API smoke 14/14 + restart phase
+5/5 (open order survives identical, canceled stays canceled,
+depth correct; explorer template URL accepted at load); locale
+matrix re-run (V24 script copy in `~/workspace/velix-v25-scratch/locale-matrix.py`, 6 browsers, ~21 min under background cell load): **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601 (script log still prints the stale hardcoded "452 keys" label — the assertion compares the real sets); invalid-locale probes 400, aliases normalise. Screenshots (1440x900) in
+`~/workspace/your_files/velix-v25-screenshots/`: standard 4 +
+trader spot + Orders & history post-restart (partially_filled
+40% + canceled, signed in).
+
+Failed / unrun (honest): CI not live (V14 403 stands, no
+`ci.yml` in this commit); govulncheck reports 6 stdlib vulns
+fixed in Go 1.27.5 (toolchain 1.27.4, none in imported modules,
+pre-existing); no LICENSE (owner decision); PG17 not re-run
+(PG16 verified; V23 verified PG17 184/184); native-speaker review
+not done; benchmark sandbox-only under background load. No
+custody/launch-gate/production change; gates BLOCKED, pilot
+NO-GO.
+
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

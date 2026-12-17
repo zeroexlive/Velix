@@ -127,7 +127,7 @@ to PostgreSQL 16. The V22 invalid-locale 500s were investigated and
 could not be reproduced on PG16/PG17 with seeded data (likely a
 transient restart-window pool failure), and are locked in by an
 extended regression test. OpenAPI v1.16.0-sandbox, 279 paths.
-V24 (branch `v24-devx-hygiene`, not pushed yet) closes the
+V24 (merged, PR #15) closes the
 remaining implementable non-external items: DCA create form with a
 live-market picker (only `enabled_sandbox` markets selectable,
 disabled/halted shown disabled; backend rejects disabled-market
@@ -139,6 +139,18 @@ quickstart, and a repeatable sandbox matching benchmark
 crossing 127.08 ms/op on AMD EPYC 9D25 — sandbox numbers only,
 no production claim). 601 i18n keys/locale; fidelity unchanged
 117/4/10.
+V25 (branch `v25-engine-persistence`, not pushed yet) kills the
+full-state snapshot bottleneck V24 measured: the command journal was
+already durable before apply, so `SaveState` is now a checkpoint —
+full snapshot only every 256 seqs (compaction), PostgreSQL read
+models upserted incrementally (changed rows only). Design and
+crash-recovery semantics in `docs/engine-persistence.md`; restart
+recovery, replay idempotence and corruption rejection are tested.
+Same benchmark harness: resting median 1.21 ms/op / 826 orders/sec,
+crossing median 10.96 ms/op / 91 bids/sec (was 21.01 / 47.6 and
+127.08 / 7.87 — sandbox numbers only, no production claim).
+`VELIX_EXPLORER_URL` also accepts a `{tx}` template form. No new
+migration, no OpenAPI change; fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email
