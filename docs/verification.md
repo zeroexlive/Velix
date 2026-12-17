@@ -2174,3 +2174,122 @@ production performance claim.
 Snapshot push must carry the delta only; verify the PR file list
 matches the intended delta exactly. Not pushed; push/merge awaits
 user approval (one commit, push, merge).
+
+## V26 — Engine hot-path round 2 + toolchain bump (2026-12-17, branch `v26-engine-hotpath`, not pushed)
+
+Base main `5afa8e4` (PR #16 merge), verified fresh via connector
+before basing. Goal: fix the remaining V25-recorded hot-path costs
+in measured order and move the toolchain to Go 1.27.5+. Profile,
+fixes and benchmark: `docs/engine-hotpath.md`.
+
+### Profile (before changes)
+
+Crossing benchmark with CPU profile (`-benchtime 2000x`, Go 1.27.4,
+AMD EPYC 9D25, 4 vCPU visible, 8 GiB): 9.29 ms/op, 107.6
+orders/sec, p50 5.06 ms, p95 13.68 ms, p99 21.52 ms (single run,
+profiler attached). Cumulative CPU: `ledger.(*memState).clone`
+54.4%, SaveState compaction marshal 3.5%, `engineState.resting`
+scan+sort 2.4%, `processTriggers` full scan 2.1%,
+`processExpiries` full scan 1.8%; most of the remainder was GC /
+allocation fallout of the clone. Same-toolchain (Go 1.27.5)
+pre-change baseline, 3 runs medians: resting 1.98 ms/op /
+504.8 orders/sec, crossing 9.27 ms/op / 107.9 orders/sec.
+
+### Fixes (as implemented)
+
+- Ledger memory store: undo-log transactions (in-place apply under
+  the store mutex, reverse-order rollback on error/panic) replace
+  clone-per-transaction; `holdByJournal`/`adjByKey` indexes replace
+  scans. PostgreSQL path unchanged.
+- Engine derived indexes (never serialised, rebuilt after snapshot
+  load): resting book per side in price-time order, pending-trigger
+  list, expiry heap. Matching best-maker O(1); expiry pops only due
+  entries (processed in placement order, as before); triggers scan
+  pending only; sibling/cancel-all/OCO scans touch active orders
+  only; settlement journal-id assigned by recorded trade index.
+- Toolchain Go 1.27.5 in `go.mod` + CONTRIBUTING (installed from
+  go.dev, SHA-256 verified against the release index).
+- No migration (26), no OpenAPI change (v1.16.0-sandbox, 279
+  paths), no new i18n keys (601/locale), fidelity unchanged
+  117/4/10. Public API and order semantics unchanged.
+
+### Correctness proof (new tests)
+
+- `TestMemoryTxRollback`: failed and panicking transactions leave
+  balances, journals, idempotency, holds, adjustments, outbox,
+  inbox, sequence and both derived indexes exactly as before.
+- `TestPriceTimePriorityAcrossLevels`: best price first, same-price
+  FIFO, partial fill across levels, depth after.
+- `TestIcebergRefreshRequeuesBehindSamePrice`: refreshed iceberg
+  slice queues behind the same-price normal order.
+- `TestExpiryDueQueueOnlyDueOrders`: only due resting+pending
+  orders expire; filled order with expiry stays filled (stale heap
+  entry skipped); later expiry expires on a later command.
+- `TestTriggerPendingIndexOrder`: stop orders trigger in order as
+  the local last trade crosses each trigger; untriggered stays
+  pending.
+- Existing V25 persistence/recovery tests stay green unweakened.
+  One real bug was caught by `TestCrashAfterCommandAppendRecovery`
+  during implementation (`unmarshalState` inherited
+  `indexed=true`, snapshot orders unindexed) and fixed.
+
+### Benchmark (same harness/parameters, medians, sandbox only)
+
+| Path | V25 median | V26 median | Change |
+|---|---|---|---|
+| Resting | 1.21 ms/op, 826/sec, p50 0.83, p95 3.00, p99 9.13 ms | **0.076 ms/op, 13,233/sec, p50 0.021, p95 0.043, p99 0.148 ms** | ~16x |
+| Crossing | 10.96 ms/op, 91/sec, p50 5.21, p95 14.67, p99 47.66 ms | **0.41 ms/op, 2,438/sec, p50 0.059, p95 0.132, p99 0.298 ms** | ~27x |
+
+Raw V26 runs: resting ms/op 0.080/0.076/0.070; crossing
+0.394/0.410/0.463. After-profile at `-benchtime 20000x`:
+snapshot compaction marshal dominates mean latency at large
+history (SaveState 67% cumulative, marshal 58%; p50 stays
+~0.07 ms, mean is compaction spikes) — next lever, not addressed
+here. No production performance claim.
+
+### Verification (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass (Go 1.27.5).
+- `go test ./...` without PG: **188 PASS + 7 SKIP** (V25: 183+7;
+  +5 new tests). With live PostgreSQL 16.16 (migrated
+  `velix_test`): **195/195 PASS, 0 FAIL, 0 SKIP**.
+- Fresh migrate twice on `velix_v26_fresh` (PG16): **26/26
+  applied**, then "no pending migrations".
+- `govulncheck ./...` (Go 1.27.5): **No vulnerabilities found**
+  (V25's 6 stdlib findings fixed by the toolchain bump; none were
+  in imported modules).
+- `npm run build` pass (chunk-size warning pre-existing);
+  `npm test` **25/25**.
+- API smoke (PG-backed `velix_v26_smoke`, strategies on,
+  `VELIX_SANDBOX_MARKETS=ETHUSDT`, explorer template form): phase 1
+  **14/14** (healthz, readyz `trade_ready:false`, coverage
+  unchanged trader 38/1/1 admin 34/1/0 public 35/5/0,
+  register/login, maker-checker funding, resting/crossing/cancel);
+  API restarted; phase 2 **5/5** (open order survives identical,
+  canceled stays canceled, depth correct).
+- Locale matrix: re-run (6 browsers; a cell restart killed PostgreSQL mid-run — 94 public cells returned HTTP 500 with the database down, the cluster was recreated/re-migrated and exactly those cells re-run): **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601 (script log still prints the stale hardcoded "452 keys" label — the assertion compares the real sets); invalid-locale probes 400, aliases normalise (`zh` 200 fallback true, `en-US` 200 fallback false).
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v26-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in). No
+  pack preview images used.
+
+### Failed / unrun (honest) — V26
+
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No `LICENSE` added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V26 (PG16 verified here; PG17 was
+  verified in V23 at 184/184).
+- Native-speaker review not done; 601 keys/locale unchanged.
+- Benchmark numbers are sandbox-only; snapshot compaction marshal
+  at large history remains the next measured lever.
+- No custody, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front.
+Snapshot push must carry the delta only; verify the PR file list
+matches the intended delta exactly. Not pushed; push/merge awaits
+user approval (one commit, push, merge).

@@ -139,7 +139,7 @@ quickstart, and a repeatable sandbox matching benchmark
 crossing 127.08 ms/op on AMD EPYC 9D25 — sandbox numbers only,
 no production claim). 601 i18n keys/locale; fidelity unchanged
 117/4/10.
-V25 (branch `v25-engine-persistence`, not pushed yet) kills the
+V25 (merged, PR #16) kills the
 full-state snapshot bottleneck V24 measured: the command journal was
 already durable before apply, so `SaveState` is now a checkpoint —
 full snapshot only every 256 seqs (compaction), PostgreSQL read
@@ -150,6 +150,17 @@ Same benchmark harness: resting median 1.21 ms/op / 826 orders/sec,
 crossing median 10.96 ms/op / 91 bids/sec (was 21.01 / 47.6 and
 127.08 / 7.87 — sandbox numbers only, no production claim).
 `VELIX_EXPLORER_URL` also accepts a `{tx}` template form. No new
+migration, no OpenAPI change; fidelity unchanged 117/4/10.
+V26 (branch `v26-engine-hotpath`, not pushed yet) profiles the
+crossing path first (ledger clone-per-transaction was 54% of CPU),
+then replaces it with undo-log transactions, adds maintained
+book/pending/expiry indexes so matching and expiry/trigger work
+touch active orders only, and bumps the toolchain to Go 1.27.5
+(`govulncheck` clean). Same benchmark harness: resting median
+0.076 ms/op / 13,233 orders/sec, crossing median 0.41 ms/op /
+2,438 bids/sec (was 1.21 / 826 and 10.96 / 91 in V25 — sandbox
+numbers only, no production claim). Profile, fixes and remaining
+compaction-marshal cost in `docs/engine-hotpath.md`. No new
 migration, no OpenAPI change; fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds

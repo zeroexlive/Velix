@@ -430,7 +430,7 @@ including the DCA picker. CI is still not live (V14 403 stands;
 push acceptance is a push-time check). No custody, launch-gate, or
 production change.
 
-### V25 — Matching-engine persistence (this branch, not pushed)
+### V25 — Matching-engine persistence (merged, PR #16)
 
 Kills the full-state snapshot bottleneck V24 measured, without
 touching the 4 partial / 10 blocked external-evidence pages (spec
@@ -450,6 +450,27 @@ honestly. `VELIX_EXPLORER_URL` also accepts a `{tx}` template form
 (base form unchanged). No new migration, no OpenAPI change, no new
 i18n keys (601/locale). CI is still not live (V14 403 stands;
 `.github/workflows/ci.yml` not in this commit's scope). No custody,
+launch-gate, or production change.
+
+### V26 — Engine hot-path round 2 + toolchain bump (this branch, not pushed)
+
+Profile first (`docs/engine-hotpath.md`): ledger
+clone-per-transaction was 54% of crossing-path CPU; book and
+expiry/trigger history scans were ~2% each. Fixes, in measured
+order: undo-log ledger memory transactions (+ hold/adjustment
+indexes), maintained book/pending/expiry indexes so matching and
+expiry/trigger processing touch active orders only, settlement
+journal-id by recorded trade index, and Go 1.27.5 toolchain
+(`govulncheck` clean — the V25 stdlib findings are gone). Price-time
+priority, iceberg requeue, expiry due-queue and trigger order are
+locked in by new tests; restart recovery stays byte-identical.
+Same benchmark harness: resting median 0.076 ms/op / 13,233
+orders/sec (was 1.21 / 826), crossing median 0.41 ms/op / 2,438
+bids/sec (was 10.96 / 91) — sandbox numbers only, no production
+claim; remaining measured cost is snapshot compaction marshal at
+large history, recorded honestly. No new migration, no OpenAPI
+change, no new i18n keys (601/locale); fidelity unchanged
+117/4/10. CI is still not live (V14 403 stands). No custody,
 launch-gate, or production change.
 
 ## Remaining product gaps

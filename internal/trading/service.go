@@ -327,8 +327,7 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 			order.HoldID = hold.ID
 		}
 		if order.Status == OrderRejected {
-			st.Orders[order.ID] = &order
-			st.OrderIDs = append(st.OrderIDs, order.ID)
+			st.addOrder(&order)
 			st.ClientIndex[order.OwnerUID+"|"+order.ClientOrderID] = order.ID
 			st.ClientHash[order.OwnerUID+"|"+order.ClientOrderID] = cmd.Hash
 			return nil
@@ -344,8 +343,7 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 			last, ok := lastTradeTicks(st)
 			if !ok || !triggerMet(&order, last) {
 				order.Status = OrderPendingTrigger
-				st.Orders[order.ID] = &order
-				st.OrderIDs = append(st.OrderIDs, order.ID)
+				st.addOrder(&order)
 				st.ClientIndex[order.OwnerUID+"|"+order.ClientOrderID] = order.ID
 				return nil
 			}
@@ -410,9 +408,14 @@ func (s *Service) settleFills(ctx context.Context, m Market, st *engineState, fi
 		if err != nil {
 			return err
 		}
-		for i := range st.Trades {
-			if st.Trades[i].ID == f.trade.ID {
-				st.Trades[i].JournalID = journal.ID
+		if f.tradeIndex >= 0 && f.tradeIndex < len(st.Trades) &&
+			st.Trades[f.tradeIndex].ID == f.trade.ID {
+			st.Trades[f.tradeIndex].JournalID = journal.ID
+		} else {
+			for i := range st.Trades {
+				if st.Trades[i].ID == f.trade.ID {
+					st.Trades[i].JournalID = journal.ID
+				}
 			}
 		}
 	}
@@ -593,10 +596,8 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	}
 	if req.OCOGroup != "" {
 		siblings := 0
-		for _, id := range st.OrderIDs {
-			o := st.Orders[id]
-			if o != nil && o.OwnerUID == principal.ID && o.OCOGroup == req.OCOGroup &&
-				(o.Status.Resting() || o.Status == OrderPendingTrigger) {
+		for _, o := range st.activeOrders() {
+			if o.OwnerUID == principal.ID && o.OCOGroup == req.OCOGroup {
 				siblings++
 			}
 		}
@@ -645,7 +646,7 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 		if req.Side == Sell {
 			opposite = Buy
 		}
-		if book := st.resting(opposite); len(book) > 0 && crosses(order, book[0].PriceTicks) {
+		if best := st.bestResting(opposite); best != nil && crosses(order, best.PriceTicks) {
 			reject = "post_only_would_cross"
 		}
 	}
@@ -669,8 +670,7 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 			return nil, false, err
 		}
 		st.Seq = order.Seq
-		st.Orders[order.ID] = order
-		st.OrderIDs = append(st.OrderIDs, order.ID)
+		st.addOrder(order)
 		st.ClientIndex[clientKey] = order.ID
 		st.ClientHash[clientKey] = hash
 		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
@@ -701,8 +701,7 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	st.ClientHash[clientKey] = hash
 	if pending {
 		order.Status = OrderPendingTrigger
-		st.Orders[order.ID] = order
-		st.OrderIDs = append(st.OrderIDs, order.ID)
+		st.addOrder(order)
 		st.ClientIndex[clientKey] = order.ID
 		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
 			return nil, false, err
@@ -885,7 +884,7 @@ func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, e
 	}
 	aggregate := func(side Side) []DepthLevel {
 		levels := []DepthLevel{}
-		for _, o := range st.resting(side) {
+		for _, o := range st.bookView(side) {
 			if n := len(levels); n > 0 && levels[n-1].PriceTicks == o.PriceTicks {
 				levels[n-1].QtyLots += displayLots(o)
 				levels[n-1].Orders++
@@ -976,11 +975,11 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 	}
 	t := Ticker{Symbol: m.Symbol, Seq: st.Seq, Source: "internal_execution", Status: m.Status,
 		VolumeBase24h: "0", VolumeQuote24h: "0"}
-	if bids := st.resting(Buy); len(bids) > 0 {
-		t.BestBid = m.PriceDecimal(bids[0].PriceTicks)
+	if best := st.bestResting(Buy); best != nil {
+		t.BestBid = m.PriceDecimal(best.PriceTicks)
 	}
-	if asks := st.resting(Sell); len(asks) > 0 {
-		t.BestAsk = m.PriceDecimal(asks[0].PriceTicks)
+	if best := st.bestResting(Sell); best != nil {
+		t.BestAsk = m.PriceDecimal(best.PriceTicks)
 	}
 	if len(st.Trades) > 0 {
 		t.LastTrade = m.PriceDecimal(st.Trades[len(st.Trades)-1].PriceTicks)
