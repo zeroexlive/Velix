@@ -1,7 +1,9 @@
 package trading
 
 import (
+	"container/heap"
 	"context"
+	"sort"
 	"time"
 
 	"github.com/zeroexlive/Velix/internal/ledger"
@@ -55,22 +57,45 @@ func triggerMet(o *Order, last int64) bool {
 // processExpiries expires resting/pending orders whose ExpiresAt has
 // passed at command time now, releasing residual holds exactly once
 // (idempotency key binds order + expiry instant, replay-safe).
+// V26: due orders come from the expiry heap (only due entries are
+// touched; stale entries for filled/canceled orders are skipped) and
+// are processed in placement sequence order, exactly as the previous
+// full-history scan did.
 func (s *Service) processExpiries(ctx context.Context, st *engineState, now time.Time) error {
-	for _, id := range st.OrderIDs {
-		o := st.Orders[id]
+	st.ensureIndex()
+	var due []*Order
+	for len(st.expiry) > 0 && !now.Before(st.expiry[0].at) {
+		item := heap.Pop(&st.expiry).(expiryItem)
+		o := st.Orders[item.id]
 		if o == nil || o.ExpiresAt == nil || now.Before(*o.ExpiresAt) {
 			continue
 		}
 		if !o.Status.Resting() && o.Status != OrderPendingTrigger {
 			continue
 		}
+		due = append(due, o)
+	}
+	sort.Slice(due, func(i, j int) bool { return due[i].Seq < due[j].Seq })
+	for i, o := range due {
+		// An earlier expiry in this batch cannot change another due
+		// order's status, but re-check for safety.
+		if !o.Status.Resting() && o.Status != OrderPendingTrigger {
+			continue
+		}
 		o.Status = OrderExpired
 		o.UpdatedAt = now
+		st.deindex(o)
 		st.Events = append(st.Events, Event{Symbol: st.Symbol, Seq: st.Seq,
 			Type: "depth", Payload: "{}", CreatedAt: now})
 		if o.HoldRemaining.Sign() > 0 && o.HoldID != "" {
 			if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, o.HoldID,
 				o.HoldRemaining, releaseKey(o.ID, o.ExpiresAt.Unix())); err != nil {
+				// Re-queue the unprocessed remainder: their heap
+				// entries were already popped, and a later command
+				// must still expire them (the old scan would have).
+				for _, rest := range due[i+1:] {
+					heap.Push(&st.expiry, expiryItem{at: *rest.ExpiresAt, seq: rest.Seq, id: rest.ID})
+				}
 				return err
 			}
 			o.HoldRemaining = ledger.Zero()
@@ -81,16 +106,19 @@ func (s *Service) processExpiries(ctx context.Context, st *engineState, now time
 
 // cancelSibling cancels the other leg of an OCO pair (resting or pending)
 // and releases its hold. Called when one leg fills or triggers.
+// V26: scans active orders only (book + pending), not total history.
 func (s *Service) cancelSibling(ctx context.Context, st *engineState, o *Order, seq int64, now time.Time) error {
 	if o.OCOGroup == "" {
 		return nil
 	}
-	for _, id := range st.OrderIDs {
-		sib := st.Orders[id]
-		if sib == nil || sib.ID == o.ID || sib.OCOGroup != o.OCOGroup ||
-			sib.OwnerUID != o.OwnerUID {
+	var siblings []*Order
+	for _, sib := range st.activeOrders() {
+		if sib.ID == o.ID || sib.OCOGroup != o.OCOGroup || sib.OwnerUID != o.OwnerUID {
 			continue
 		}
+		siblings = append(siblings, sib)
+	}
+	for _, sib := range siblings {
 		if !sib.Status.Resting() && sib.Status != OrderPendingTrigger {
 			continue
 		}
@@ -122,20 +150,19 @@ func (s *Service) processTriggers(ctx context.Context, m Market, st *engineState
 		if !ok {
 			return nil
 		}
+		st.ensureIndex()
 		var next *Order
-		for _, id := range st.OrderIDs {
-			o := st.Orders[id]
-			if o != nil && o.Status == OrderPendingTrigger {
-				// Update trailing extremes for every pending order.
-				_ = effectiveTrigger(o, last)
-				if next == nil && triggerMet(o, last) {
-					next = o
-				}
+		for _, o := range st.pending {
+			// Update trailing extremes for every pending order.
+			_ = effectiveTrigger(o, last)
+			if next == nil && triggerMet(o, last) {
+				next = o
 			}
 		}
 		if next == nil {
 			return nil
 		}
+		st.pendingRemove(next)
 		next.Status = OrderOpen
 		triggered := now
 		next.TriggeredAt = &triggered
@@ -151,7 +178,7 @@ func (s *Service) processTriggers(ctx context.Context, m Market, st *engineState
 			if next.Side == Sell {
 				opposite = Buy
 			}
-			if book := st.resting(opposite); len(book) > 0 && crosses(next, book[0].PriceTicks) {
+			if best := st.bestResting(opposite); best != nil && crosses(next, best.PriceTicks) {
 				reject = "post_only_would_cross"
 			}
 		}
@@ -204,11 +231,9 @@ func (s *Service) CancelAllForOwner(ctx context.Context, symbol, ownerUID string
 		return nil, err
 	}
 	var ids []string
-	for _, id := range st.OrderIDs {
-		o := st.Orders[id]
-		if o != nil && o.OwnerUID == ownerUID &&
-			(o.Status.Resting() || o.Status == OrderPendingTrigger) {
-			ids = append(ids, id)
+	for _, o := range st.activeOrders() {
+		if o.OwnerUID == ownerUID {
+			ids = append(ids, o.ID)
 		}
 	}
 	if len(ids) == 0 {
@@ -231,13 +256,12 @@ func (s *Service) CancelAllForOwner(ctx context.Context, symbol, ownerUID string
 }
 
 func (s *Service) applyCancelAll(ctx context.Context, st *engineState, ownerUID string, seq int64, now time.Time) error {
-	for _, id := range st.OrderIDs {
-		o := st.Orders[id]
-		if o == nil || o.OwnerUID != ownerUID ||
+	for _, o := range st.activeOrders() {
+		if o.OwnerUID != ownerUID ||
 			(!o.Status.Resting() && o.Status != OrderPendingTrigger) {
 			continue
 		}
-		applyCancelAny(st, id, seq, now)
+		applyCancelAny(st, o.ID, seq, now)
 		if o.HoldRemaining.Sign() > 0 && o.HoldID != "" {
 			if _, _, err := s.ledger.ReleaseHold(ctx, s.actor, o.HoldID,
 				o.HoldRemaining, releaseKey(o.ID, seq)); err != nil {

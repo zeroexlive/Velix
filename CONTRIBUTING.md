@@ -50,7 +50,7 @@ integration tests (both verified; the repo targets 17).
 ```sh
 # Backend: vet, format check, unit tests (PostgreSQL tests skip
 # without VELIX_TEST_DATABASE_URL)
-export PATH="$HOME/workspace/tools/go1.27.4/bin:$PATH"  # if Go is not on PATH
+export PATH="$HOME/workspace/tools/go1.27.5/bin:$PATH"  # if Go is not on PATH
 gofmt -l .
 go vet ./...
 go test ./...

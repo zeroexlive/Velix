@@ -8,8 +8,11 @@ import (
 )
 
 // MemoryStore is the in-memory Store with the same semantics as the
-// PostgreSQL store: transactions clone state and commit atomically under
-// a mutex (serializable for tests/dev; sandbox only).
+// PostgreSQL store: transactions apply in place under a mutex and roll
+// back via an undo log on error (serializable for tests/dev; sandbox
+// only). V26: this replaces clone-per-transaction, which cost
+// O(total ledger history) on every post (54% of crossing-path CPU in
+// the V26 profile, docs/engine-hotpath.md).
 type MemoryStore struct {
 	mu    sync.Mutex
 	state *memState
@@ -21,10 +24,14 @@ type memState struct {
 	journals    map[string]Journal
 	idempotency map[string]struct{ hash, journalID string }
 	holds       map[string]Hold
-	adjustments map[string]Adjustment
-	outbox      []OutboxEvent
-	sequence    int64
-	inbox       map[string]struct {
+	// holdByJournal / adjByKey are derived indexes (journal id -> hold
+	// id, idempotency key -> adjustment id) so lookups never scan.
+	holdByJournal map[string]string
+	adjustments   map[string]Adjustment
+	adjByKey      map[string]string
+	outbox        []OutboxEvent
+	sequence      int64
+	inbox         map[string]struct {
 		hash, status string
 		attempts     int
 	}
@@ -36,41 +43,13 @@ func newMemState() *memState {
 		accounts: map[string]Account{}, balances: map[string]Amount{},
 		journals:    map[string]Journal{},
 		idempotency: map[string]struct{ hash, journalID string }{},
-		holds:       map[string]Hold{}, adjustments: map[string]Adjustment{},
+		holds:       map[string]Hold{}, holdByJournal: map[string]string{},
+		adjustments: map[string]Adjustment{}, adjByKey: map[string]string{},
 		inbox: map[string]struct {
 			hash, status string
 			attempts     int
 		}{},
 	}
-}
-
-func (st *memState) clone() *memState {
-	out := newMemState()
-	for k, v := range st.accounts {
-		out.accounts[k] = v
-	}
-	for k, v := range st.balances {
-		out.balances[k] = v
-	}
-	for k, v := range st.journals {
-		out.journals[k] = v
-	}
-	for k, v := range st.idempotency {
-		out.idempotency[k] = v
-	}
-	for k, v := range st.holds {
-		out.holds[k] = v
-	}
-	for k, v := range st.adjustments {
-		out.adjustments[k] = v
-	}
-	out.outbox = append([]OutboxEvent(nil), st.outbox...)
-	out.sequence = st.sequence
-	for k, v := range st.inbox {
-		out.inbox[k] = v
-	}
-	out.quarantine = append([]InboxRecord(nil), st.quarantine...)
-	return out
 }
 
 func NewMemoryStore() *MemoryStore { return &MemoryStore{state: newMemState()} }
@@ -80,11 +59,17 @@ func (s *MemoryStore) Ping(context.Context) error { return nil }
 func (s *MemoryStore) WithTx(_ context.Context, fn func(Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	work := s.state.clone()
-	if err := fn(&memTx{st: work}); err != nil {
+	tx := &memTx{st: s.state}
+	defer func() {
+		if r := recover(); r != nil {
+			tx.rollback()
+			panic(r)
+		}
+	}()
+	if err := fn(tx); err != nil {
+		tx.rollback()
 		return err
 	}
-	s.state = work
 	return nil
 }
 
@@ -268,14 +253,52 @@ func (s *MemoryStore) MarkOutboxPublished(_ context.Context, id string, now time
 	return ErrNotFound
 }
 
-type memTx struct{ st *memState }
+// memTx applies writes in place and records an undo closure per
+// mutation; rollback replays them in reverse. The store mutex is held
+// for the whole transaction, so no reader can observe partial state —
+// the same serializable semantics the old clone-per-transaction had,
+// at O(writes) instead of O(total history).
+type memTx struct {
+	st   *memState
+	undo []func()
+}
+
+func (t *memTx) rollback() {
+	for i := len(t.undo) - 1; i >= 0; i-- {
+		t.undo[i]()
+	}
+	t.undo = nil
+}
+
+// set records the inverse of m[k] = v, then applies it.
+func set[V any](t *memTx, m map[string]V, k string, v V) {
+	prev, ok := m[k]
+	t.undo = append(t.undo, func() {
+		if ok {
+			m[k] = prev
+		} else {
+			delete(m, k)
+		}
+	})
+	m[k] = v
+}
+
+// del records the inverse of delete(m, k), then applies it.
+func del[V any](t *memTx, m map[string]V, k string) {
+	prev, ok := m[k]
+	if !ok {
+		return
+	}
+	t.undo = append(t.undo, func() { m[k] = prev })
+	delete(m, k)
+}
 
 func (t *memTx) Idempotency(_ context.Context, key string) (string, string, bool, error) {
 	rec, ok := t.st.idempotency[key]
 	return rec.hash, rec.journalID, ok, nil
 }
 func (t *memTx) PutIdempotency(_ context.Context, key, hash, journalID string) error {
-	t.st.idempotency[key] = struct{ hash, journalID string }{hash, journalID}
+	set(t, t.st.idempotency, key, struct{ hash, journalID string }{hash, journalID})
 	return nil
 }
 func (t *memTx) EnsureAccounts(_ context.Context, accounts []Account) error {
@@ -286,8 +309,8 @@ func (t *memTx) EnsureAccounts(_ context.Context, accounts []Account) error {
 			}
 			continue
 		}
-		t.st.accounts[a.ID] = a
-		t.st.balances[a.ID] = Zero()
+		set(t, t.st.accounts, a.ID, a)
+		set(t, t.st.balances, a.ID, Zero())
 	}
 	return nil
 }
@@ -302,14 +325,14 @@ func (t *memTx) SetBalance(_ context.Context, accountID string, balance Amount) 
 	if _, ok := t.st.accounts[accountID]; !ok {
 		return ErrNotFound
 	}
-	t.st.balances[accountID] = balance
+	set(t, t.st.balances, accountID, balance)
 	return nil
 }
 func (t *memTx) InsertJournal(_ context.Context, j Journal) error {
 	if _, ok := t.st.journals[j.ID]; ok {
 		return ErrValidation
 	}
-	t.st.journals[j.ID] = j
+	set(t, t.st.journals, j.ID, j)
 	return nil
 }
 func (t *memTx) JournalByID(_ context.Context, id string) (Journal, error) {
@@ -320,13 +343,27 @@ func (t *memTx) JournalByID(_ context.Context, id string) (Journal, error) {
 	return j, nil
 }
 func (t *memTx) InsertOutbox(_ context.Context, e OutboxEvent) error {
+	prevSeq, prevLen := t.st.sequence, len(t.st.outbox)
+	t.undo = append(t.undo, func() {
+		t.st.sequence = prevSeq
+		t.st.outbox = t.st.outbox[:prevLen]
+	})
 	t.st.sequence++
 	e.Sequence = t.st.sequence
 	t.st.outbox = append(t.st.outbox, e)
 	return nil
 }
+func (t *memTx) putHold(h Hold) {
+	if prev, ok := t.st.holds[h.ID]; ok && prev.JournalID != h.JournalID {
+		if t.st.holdByJournal[prev.JournalID] == h.ID {
+			del(t, t.st.holdByJournal, prev.JournalID)
+		}
+	}
+	set(t, t.st.holds, h.ID, h)
+	set(t, t.st.holdByJournal, h.JournalID, h.ID)
+}
 func (t *memTx) CreateHold(_ context.Context, h Hold) error {
-	t.st.holds[h.ID] = h
+	t.putHold(h)
 	return nil
 }
 func (t *memTx) HoldByID(_ context.Context, id string) (Hold, error) {
@@ -337,22 +374,30 @@ func (t *memTx) HoldByID(_ context.Context, id string) (Hold, error) {
 	return h, nil
 }
 func (t *memTx) HoldByJournal(_ context.Context, journalID string) (Hold, error) {
-	for _, h := range t.st.holds {
-		if h.JournalID == journalID {
-			return h, nil
-		}
+	id, ok := t.st.holdByJournal[journalID]
+	if !ok {
+		return Hold{}, ErrNotFound
 	}
-	return Hold{}, ErrNotFound
+	return t.HoldByID(context.Background(), id)
 }
 func (t *memTx) UpdateHold(_ context.Context, h Hold) error {
 	if _, ok := t.st.holds[h.ID]; !ok {
 		return ErrNotFound
 	}
-	t.st.holds[h.ID] = h
+	t.putHold(h)
 	return nil
 }
+func (t *memTx) putAdjustment(a Adjustment) {
+	if prev, ok := t.st.adjustments[a.ID]; ok && prev.IdempotencyKey != a.IdempotencyKey {
+		if t.st.adjByKey[prev.IdempotencyKey] == a.ID {
+			del(t, t.st.adjByKey, prev.IdempotencyKey)
+		}
+	}
+	set(t, t.st.adjustments, a.ID, a)
+	set(t, t.st.adjByKey, a.IdempotencyKey, a.ID)
+}
 func (t *memTx) CreateAdjustment(_ context.Context, a Adjustment) error {
-	t.st.adjustments[a.ID] = a
+	t.putAdjustment(a)
 	return nil
 }
 func (t *memTx) AdjustmentByID(_ context.Context, id string) (Adjustment, error) {
@@ -363,18 +408,17 @@ func (t *memTx) AdjustmentByID(_ context.Context, id string) (Adjustment, error)
 	return a, nil
 }
 func (t *memTx) AdjustmentByKey(_ context.Context, key string) (Adjustment, error) {
-	for _, a := range t.st.adjustments {
-		if a.IdempotencyKey == key {
-			return a, nil
-		}
+	id, ok := t.st.adjByKey[key]
+	if !ok {
+		return Adjustment{}, ErrNotFound
 	}
-	return Adjustment{}, ErrNotFound
+	return t.AdjustmentByID(context.Background(), id)
 }
 func (t *memTx) UpdateAdjustment(_ context.Context, a Adjustment) error {
 	if _, ok := t.st.adjustments[a.ID]; !ok {
 		return ErrNotFound
 	}
-	t.st.adjustments[a.ID] = a
+	t.putAdjustment(a)
 	return nil
 }
 func (t *memTx) InboxByID(_ context.Context, provider, eventID string) (string, string, bool, error) {
@@ -382,10 +426,10 @@ func (t *memTx) InboxByID(_ context.Context, provider, eventID string) (string, 
 	return rec.hash, rec.status, ok, nil
 }
 func (t *memTx) InsertInbox(_ context.Context, provider, eventID, hash, status string, _ []byte) error {
-	t.st.inbox[provider+"\x00"+eventID] = struct {
+	set(t, t.st.inbox, provider+"\x00"+eventID, struct {
 		hash, status string
 		attempts     int
-	}{hash, status, 1}
+	}{hash, status, 1})
 	return nil
 }
 
@@ -396,10 +440,12 @@ func (t *memTx) RecordInboxDelivery(_ context.Context, provider, eventID string)
 		return ErrNotFound
 	}
 	rec.attempts++
-	t.st.inbox[key] = rec
+	set(t, t.st.inbox, key, rec)
 	return nil
 }
 func (t *memTx) InsertQuarantine(_ context.Context, provider, eventID, hash string, _ []byte) error {
+	prevLen := len(t.st.quarantine)
+	t.undo = append(t.undo, func() { t.st.quarantine = t.st.quarantine[:prevLen] })
 	t.st.quarantine = append(t.st.quarantine, InboxRecord{
 		Provider: provider, EventID: eventID, BodyHash: hash, Status: "quarantined"})
 	return nil

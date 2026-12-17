@@ -2385,3 +2385,64 @@ NO-GO.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V26 — Engine hot-path round 2 + toolchain bump (2026-12-17, branch `v26-engine-hotpath`, not pushed)
+
+Base main `5afa8e4` (PR #16 merge), verified fresh via connector.
+Profile first (`docs/engine-hotpath.md`): crossing-path CPU profile
+(2000x, Go 1.27.4) put ledger `memState.clone` at 54.4% cumulative;
+book scan/sort 2.4%, trigger scan 2.1%, expiry scan 1.8%, SaveState
+compaction marshal 3.5%. Fixes in measured order: ledger memory
+transactions apply in place with an undo log (error/panic rollback;
+hold/adjustment derived indexes replace scans; PG path unchanged);
+derived book/pending/expiry indexes on `engineState` (never
+serialised, rebuilt after snapshot load, maintained at every
+transition) so matching/expiry/trigger/sibling/cancel-all touch
+active orders only; settlement journal-id by recorded trade index.
+Toolchain Go 1.27.5 (go.mod + CONTRIBUTING; installed from go.dev,
+SHA-256 verified); govulncheck clean. No migration (26), no OpenAPI
+change (v1.16.0-sandbox, 279 paths), no new i18n keys (601/locale),
+fidelity unchanged 117/4/10.
+
+Correctness (new tests): `TestMemoryTxRollback` (failed/panicking
+tx leaves all state + indexes exact), `TestPriceTimePriorityAcrossLevels`,
+`TestIcebergRefreshRequeuesBehindSamePrice`,
+`TestExpiryDueQueueOnlyDueOrders`, `TestTriggerPendingIndexOrder`.
+One real bug caught by the existing recovery test during
+implementation: `unmarshalState` inherited `indexed=true`, so
+snapshot resting orders were never indexed and a replayed crossing
+order did not match; fixed by forcing index rebuild after load.
+
+Benchmark (same harness/params, medians, sandbox only, Go 1.27.5;
+same-toolchain pre-change baseline resting 1.98 ms/op, crossing
+9.27 ms/op): resting 1.21 ms/op / 826 orders/sec (V25) →
+**0.076 ms/op / 13,233/sec** (p50 0.021 ms, p95 0.043 ms, p99
+0.148 ms); crossing 10.96 ms/op / 91/sec (V25) → **0.41 ms/op /
+2,438/sec** (p50 0.059 ms, p95 0.132 ms, p99 0.298 ms). Remaining
+measured cost: snapshot compaction marshal dominates mean latency
+at large history (20000x after-profile: SaveState 67% cumulative);
+next lever, not addressed here. No production claim.
+
+Verified (exact): gofmt clean; go vet pass; go test 188 PASS +
+7 SKIP without PG, **195/195** with live PostgreSQL 16 (fresh
+migrated `velix_test`; fresh migrate `velix_v26_fresh` 26/26 then
+"no pending migrations"); govulncheck **no vulnerabilities found**
+(Go 1.27.5); npm build pass, npm test 25/25; API smoke 14/14 +
+restart phase 5/5 (open order survives identical, canceled stays
+canceled, depth correct); locale matrix re-run (6 browsers; cell restart killed PostgreSQL mid-run, 94 cells HTTP 500, cluster recreated and those cells re-run): **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601; invalid-locale probes 400, aliases normalise.
+Screenshots (1440x900) in
+`~/workspace/your_files/velix-v26-screenshots/`: standard 4 +
+trader spot + Orders & history post-restart (partially_filled
+40% + canceled, signed in).
+
+Failed / unrun (honest): CI not live (V14 403 stands, no
+`ci.yml` in this commit); no LICENSE (owner decision); PG17 not
+re-run (PG16 verified; V23 verified PG17 184/184); native-speaker
+review not done; benchmark sandbox-only. No
+custody/launch-gate/production change; gates BLOCKED, pilot
+NO-GO.
+
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).
