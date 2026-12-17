@@ -1793,7 +1793,7 @@ where the existing patterns require them; sandbox-safe only):
 
 Verified (exact):
 - `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass.
-- `go test -count=1 ./...` pass without PG (**177 PASS + 7 SKIP**,
+- `go test -count=1 ./...` pass without PG (**178 PASS + 7 SKIP**,
   V22 was 172+7; +5: 4 in
   `internal/platform/web/v23_polish_test.go` — body-locale
   validation, security expired-keys, OpenAPI JSON handler, CS
@@ -1882,3 +1882,158 @@ Chrome Headless Shell 161.0.8207.0, 1440×900, in
   built-in test runner, not Vitest.
 - A `copy_execution` 200-path HTTP test is still not covered (needs
   a settled leader-fill fixture).
+
+## V24 — Developer experience + repo hygiene (2026-12-17, branch `v24-devx-hygiene`, not pushed)
+
+Base: main `e4e0cde` (merge PR #14, V23), verified fresh via the
+GitHub connector before basing; main had not moved since 9 Dec 2026.
+Spec fidelity unchanged: match 117 / partial 4 / blocked 10 — the 14
+remaining pages are all external-evidence blockers and were not
+touched. No new migration, no OpenAPI change (v1.16.0-sandbox, 279
+paths).
+
+### What changed
+
+1. **DCA live-market picker.** The DCA create form in
+   `StrategyPanel.vue` is now a dedicated form whose market select is
+   fed by `GET /api/v1/public/markets`; only `enabled_sandbox`
+   markets are selectable, disabled/halted markets are listed with
+   their status and disabled (pure logic in `web/shared/markets.ts`).
+   The generic ActionPanel DCA create/preview actions use the same
+   picker instead of the hardcoded ETH/SOL select. The backend now
+   enforces the same rule: `CreateDCAPlan` rejects a
+   disabled/halted market with `ErrValidation` ("market disabled"),
+   covered by `TestDCAPlanDisabledMarketRejected`. 6 new i18n keys
+   (601/locale, English in all locales, flagged
+   `V24_FALLBACK_EN_KEYS`, unreviewed).
+2. **Repo policy files.** `SECURITY.md` (sandbox/testnet only, not
+   production-ready, no real funds, reporting route, no dedicated
+   security contact yet — stated honestly), `CONTRIBUTING.md`
+   (binding boundaries, one-commit-per-phase, build/test commands),
+   `.github/ISSUE_TEMPLATE/bug_report.md`,
+   `.github/ISSUE_TEMPLATE/feature_request.md`,
+   `.github/pull_request_template.md`. No `LICENSE` — that needs
+   the owner's choice and remains open; `CONTRIBUTING.md` says so.
+   The templates are not under `.github/workflows/` (that path is
+   refused by the GitHub App with 403); whether the App accepts
+   `.github/ISSUE_TEMPLATE/` + `pull_request_template.md` on push is
+   a push-time check, not yet proven.
+3. **Frontend test expansion.** Node built-in runner suite grew
+   11 → 22 tests: `web/tests/markets.test.ts` (picker selectability,
+   disabled/halted labelling, default symbol, favorites-first sort)
+   and `web/tests/labels.test.ts` (announcement category labels in
+   every locale, unknown/missing fallbacks; logic extracted to
+   `web/shared/labels.ts`). Only the pure logic is claimed; Vue
+   rendering is verified by build + screenshots.
+4. **Fresh-clone proof.** See below.
+5. **Matching-engine load benchmark (sandbox only).** New
+   `internal/trading/bench_test.go`:
+   `BenchmarkPlaceOrderResting` (non-crossing limit sells, book
+   grows) and `BenchmarkPlaceOrderCrossing` (resting ask + crossing
+   bid per iteration; per-op figures cover the crossing bid).
+   In-memory stores, full PlaceOrder path (validation, matching,
+   holds, two-leg ledger settlement), 10 lots/order at 3000.00
+   USDT. **These are sandbox numbers, not production performance:**
+   no PostgreSQL, no network/HTTP, single process, and every
+   placement marshals the full engine state snapshot
+   (`SaveState`), so cost grows with total order/trade history —
+   that full-state snapshot is the measured bottleneck, not the
+   matching algorithm. Machine: AMD EPYC 9D25 (4 vCPU visible to
+   the test binary), 8 GiB RAM, Go 1.27.4, `-benchtime 2000x`,
+   3 runs, medians reported; nothing else heavy ran concurrently.
+   - Resting: median 21.01 ms/op, 47.6 orders/sec, p50 13.97 ms,
+     p95 60.57 ms, p99 73.25 ms
+     (runs: 22.23/18.30/21.01 ms/op).
+   - Crossing: median 127.08 ms/op, 7.87 crossing bids/sec,
+     p50 70.11 ms, p95 159.70 ms, p99 192.50 ms
+     (runs: 99.97/127.08/137.40 ms/op).
+   Reproduce: `go test ./internal/trading/ -run '^$' -bench
+   BenchmarkPlaceOrder -benchtime 2000x` (takes ~4–5 min per run
+   at this size precisely because of the superlinear snapshot
+   cost).
+
+### Verification (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass.
+- `go test ./... -count=1` without PG: **178 PASS + 7 SKIP**.
+  With live PostgreSQL 16.16 (`velix_test`, migrated):
+  **185/185 PASS, 0 FAIL, 0 SKIP** (184 + the new
+  `TestDCAPlanDisabledMarketRejected`). Note: the first PG run
+  against a freshly created, unmigrated `velix_test` failed
+  `TestPostgresAccountStore` (`relation "api_keys" does not
+  exist`) — the PG tests require a migrated database; after
+  `cmd/migrate`, 185/185. `CONTRIBUTING.md` now orders the
+  commands accordingly.
+- Fresh migrate twice on `velix_v24_fresh` (PG16): **26/26
+  applied**, then "no pending migrations".
+- `govulncheck ./...`: No vulnerabilities found.
+- `npm run build` pass (chunk-size warning pre-existing; one TS
+  error in the new form — `noUncheckedIndexedAccess` on the i18n
+  lookup — fixed before the passing build). `npm test`:
+  **22/22 pass**.
+- API smoke (built API, PG16-backed, `VELIX_STRATEGIES=1`,
+  `VELIX_SANDBOX_MARKETS=ETHUSDT`, `VELIX_MFA_KEY` set;
+  `~/workspace/velix-v24-scratch/smoke.js`): **17/17 PASS** —
+  healthz, readyz `trade_ready:false`, coverage unchanged
+  (trader 38/1/1, admin 34/1/0, public 35/5/0), markets picker
+  data (ETHUSDT `enabled_sandbox`, SOLUSDT `disabled`), customer
+  register/login, maker-checker funding (finance operator
+  proposes, finance approver approves — no sandbox credit
+  endpoint exists), DCA create on ETHUSDT 201, DCA create on
+  SOLUSDT rejected 400 "market disabled", plan listed,
+  OpenAPI v1.16.0 / 279 paths.
+- Locale matrix re-run (V23 script copy in
+  `~/workspace/velix-v24-scratch/locale-matrix.py`, 6 browsers):
+  **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601 (the script's log line still
+  prints the stale hardcoded "452 keys" label — the assertion
+  compares the real sets).
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v24-screenshots/` (1440×900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus the
+  DCA create form with the market picker (ETH/USDT selected; DOM
+  assertion in the shoot script: SOL/USDT option present,
+  labelled "SOL/USDT (disabled)", disabled) and the strategies
+  tab. No pack preview images used.
+
+### Fresh-clone proof
+
+Cloned branch `v24-devx-hygiene` into `/tmp/velix-v24-clone` and
+ran the `CONTRIBUTING.md` commands exactly as written:
+`gofmt -l .` clean, `go vet ./...` pass, `go test ./...`
+**178 PASS + 7 SKIP** without PG; fresh database
+`velix_v24_clone` migrated **26/26** then "no pending
+migrations"; `go test ./...` with
+`VELIX_TEST_DATABASE_URL` on that database **185/185 PASS**;
+API built from the clone and run on `127.0.0.1:18080`
+(in-memory sandbox): `/healthz` ok, `/readyz` gates blocked /
+`no_go`; `cd web && npm ci && npm test && npm run build`:
+install clean, **22/22 tests**, build pass. One doc step was
+fixed by this proof: the PostgreSQL tests require a migrated
+database, so `CONTRIBUTING.md` now runs `cmd/migrate` before the
+PG test command (the first V24 PG run against an unmigrated
+database failed `TestPostgresAccountStore` for exactly that
+reason). No other quickstart step needed changes.
+
+### Failed / unrun (honest) — V24
+
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+  Push-time check still owed: whether the GitHub App accepts
+  `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md`
+  (different path from `workflows/`, unproven).
+- No `LICENSE` added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V24 (cluster gone after VM rebuild;
+  PG16 verified here, PG17 was verified in V23 at 184/184).
+- Native-speaker review not done; 601 keys/locale, the 6 new V24
+  keys are English in all locales pending review.
+- Benchmark numbers are sandbox-only (see caveats above) and slow
+  in absolute terms; no production performance claim is made.
+- No custody, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front. It
+does contain `.github/ISSUE_TEMPLATE/` + `pull_request_template.md`;
+verify the PR file list matches the intended delta exactly after
+push. Not pushed; push/merge awaits user approval (one commit,
+push, merge).

@@ -302,6 +302,16 @@ export const V22_FALLBACK_EN_KEYS = [
   'customRoleNote',
 ]
 
+// V24 fallback keys: English in all 9 locales, unreviewed.
+export const V24_FALLBACK_EN_KEYS = [
+  'selectMarket',
+  'dcaInterval',
+  'dcaAnchorUtc',
+  'dcaTotalCap',
+  'dcaPlanCreated',
+  'noSelectableMarkets',
+]
+
 export const V18_FALLBACK_EN_KEYS = [
   'copyTraderDetail',
   'leaderNotFound',

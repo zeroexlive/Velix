@@ -26,6 +26,9 @@ func v21TestServer(t *testing.T) (*Server, http.Handler, *auth.Service, *capture
 		t.Fatal(err)
 	}
 	cfg.StrategiesEnabled = true
+	// V24: DCA plan creation now rejects disabled markets, so the
+	// strategy fixtures enable ETHUSDT in the sandbox explicitly.
+	cfg.SandboxMarkets = []string{"ETHUSDT"}
 	key := make([]byte, 32)
 	for i := range key {
 		key[i] = byte(i + 7)

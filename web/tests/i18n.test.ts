@@ -32,5 +32,5 @@ test('key count is reported, not assumed', () => {
   // value in force when this test was written; bump it deliberately
   // when keys are added or removed.
   const count = Object.keys(byLocale.en).length
-  assert.equal(count, 595, `en key count changed: ${count}`)
+  assert.equal(count, 601, `en key count changed: ${count}`)
 })

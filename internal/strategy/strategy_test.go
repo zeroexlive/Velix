@@ -379,3 +379,26 @@ func TestDCAInsufficientFundsSkip(t *testing.T) {
 		t.Fatalf("runs %+v", runs)
 	}
 }
+
+// V24: DCA create on a disabled market is rejected by the backend,
+// matching the market picker (disabled/halted markets are never
+// selectable). setup() enables ETHUSDT only; SOLUSDT stays disabled.
+func TestDCAPlanDisabledMarketRejected(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := setup(t, true)
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	svc.Now = func() time.Time { return now }
+	if _, err := svc.CreateDCAPlan(ctx, customer(uidFollower), DCARequest{
+		Symbol: "SOLUSDT", Interval: "daily", AnchorUTC: now,
+		AmountQuote: usdt(100), TotalCapQuote: usdt(1000), ConsentVersion: "v1",
+		IdempotencyKey: "dca-disabled-1"}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("dca on disabled market err %v, want ErrValidation", err)
+	}
+	// The enabled market still works.
+	if _, err := svc.CreateDCAPlan(ctx, customer(uidFollower), DCARequest{
+		Symbol: "ETHUSDT", Interval: "daily", AnchorUTC: now,
+		AmountQuote: usdt(100), TotalCapQuote: usdt(1000), ConsentVersion: "v1",
+		IdempotencyKey: "dca-enabled-1"}); err != nil {
+		t.Fatalf("dca on enabled market err %v", err)
+	}
+}
