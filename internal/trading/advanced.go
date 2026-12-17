@@ -231,6 +231,18 @@ func (s *Service) CancelAllForOwner(ctx context.Context, symbol, ownerUID string
 	if err != nil {
 		return nil, err
 	}
+	var ids []string
+	err = s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+		var err error
+		ids, err = s.cancelAllForOwner(ctx, m, st, ownerUID)
+		return err
+	})
+	return ids, err
+}
+
+// cancelAllForOwner is CancelAllForOwner's body inside the command
+// unit of work (s.mu held, state loaded).
+func (s *Service) cancelAllForOwner(ctx context.Context, m Market, st *engineState, ownerUID string) ([]string, error) {
 	now := s.Now()
 	if err := s.processExpiries(ctx, st, now); err != nil {
 		return nil, err

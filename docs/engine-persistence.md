@@ -415,3 +415,107 @@ rows / 30.9 MB (events retained exactly; `market_data_events`
 continues to be written for compatibility, 41.6 MB — retiring
 that duplicate write is a recorded follow-up). Snapshot base is
 ~0 MB (bounded window); delta chain 390 rows / 35.2 MB.
+
+## V30 — One atomic commit per command + ledger archival (2026-12-17)
+
+Measured first (sandbox, PostgreSQL 16.16, `fsync=on`,
+`synchronous_commit=on`, `shared_buffers=128MB`, no durability
+overrides anywhere in the repo; 1,000 commands per type,
+`pg_stat_database.xact_commit` deltas):
+
+| Command | Commits before | Rate before | p50 before | Ledger / append / save split |
+| --- | ---: | ---: | ---: | --- |
+| Resting place | 3.00 | 171/s | 2.58 ms | 3.15 / 1.20 / 1.42 ms mean |
+| Crossing pair (2 cmds) | 7.00 | 60 pairs/s | 10.13 ms/pair | 11.27 / 1.69 / 3.61 ms/pair |
+| Cancel | 5.00 | 390/s | 2.16 ms | 1.59 / 0.38 / 0.57 ms mean |
+
+Every command committed its ledger hold, its journal append and
+its checkpoint separately (cancel: three ledger transactions —
+read hold, re-read in settle, post). `SaveState` opened a
+transaction on every command even between compactions. A journal
+post was ~10 sequential statement round trips.
+
+Design: an ambient unit of work in context
+(`internal/platform/uow`), keyed by connection pool. The trading
+service wraps each command (`PlaceOrder`, `CancelOrder`,
+`CancelAllForOwner`, `SetHalted`) in the store's unit of work;
+ledger `WithTx`, journal append and checkpoint join the ambient
+transaction, so a command is **one atomic commit**: hold +
+append + read-model upserts + archive eviction writes either all
+land or none do. `ReplaceOrder` stays cancel+place as two
+commands (unchanged semantics). Epoch claims and archive reads
+deliberately stay outside (claims commit independently; reads
+must not see uncommitted writes). On any command error the
+cached engine state is evicted, so the next command reloads
+snapshot+journal — the in-memory state may have mutated ahead of
+a rolled-back transaction. Statement round trips collapsed too:
+ledger writes buffer into a pipelined `pgx.Batch` flushed before
+reads and at transaction end (read-your-writes and lock order
+unchanged; `RowsAffected` expectations checked at flush),
+accounts/balances/journal-lines write multi-row, the append
+fencing check is one statement, checkpoint upserts batch.
+
+Durability is unchanged: same `fsync`/`synchronous_commit`
+settings, one commit now instead of 3-5 — strictly stronger
+atomicity (a crash mid-command can no longer leave a hold
+without its journal entry, or a journal entry without its
+checkpoint). Fault-injection test arms a SaveState failure on a
+crossing buy: error surfaces, journal seq/trade count/journal
+count/balances unchanged, retry with the same client id fills
+exactly once, restart recovery hash identical.
+
+Tradeoffs recorded: GTC expiries triggered by a command now
+commit or roll back with it (a failed place rolls expiry
+releases back; the next command re-expires deterministically);
+a duplicate-client-id return commits expiries; a fenced append
+rolls the hold back with the transaction (compensating release
+code retained, harmless); balance-row locks are held for the
+whole command instead of per post (trading commands are
+serialised by the service mutex; lock order within each post
+stays sorted; no retry added).
+
+After (same harness): resting **1.00 commits, 538/s, p50
+1.57 ms**; crossing pair **2 commits, 145 pairs/s, p50
+5.41 ms/pair**; cancel **1.00 commits, 420/s, p50 1.81 ms**.
+
+### Heap slope decomposition and ledger archival
+
+In-memory 200k soak with GC-forced samples: live heap
+408 MB @100k -> 634 MB @200k (**2.26 KB/command**). Decomposition:
+ledger journals 130k->260k (JSON 130->261 MB), outbox events
+130k->260k (JSON 40->80 MB), holds 80k->160k, idempotency
+130k->260k — the ledger memory store is essentially the whole
+slope (1.3 journals + 1.3 outbox + 0.8 holds + 1.3 idempotency
+records per command). Trading components are bounded: delta
+chain 87-126 MB oscillating under the 256-segment rebase cap,
+bases ~26 MB, journal window JSON flat 24 MB, hot state flat;
+archive offset indexes grow ~160k entries/100k commands.
+
+Fix: the ledger memory store archives history exactly like the
+trading store (V29). Hot windows of 32,768 journals / holds /
+outbox events; older committed records evict in batches at
+transaction start to an append-only JSON-lines file with offset
+indexes (journal id, hold id, hold journal id, idempotency
+key). Eviction only touches records committed by earlier
+transactions, so rollback semantics are unchanged; active holds
+never evict. Queries merge archive + hot (hot wins): journal
+lookup/list, hold lookup (archived terminal holds still reject
+re-release with the state error), idempotent replay of archived
+keys, outbox pending in sequence order (archived marks recorded
+in a published set; re-mark now returns not-found, matching
+PostgreSQL). History list/outbox scans are O(archive) per call,
+as the pre-archival scans were O(history). Archive lifetime is
+the store instance; temp-dir failure stops eviction and heap
+grows again (recorded in `archive.failed`, asserted not taken
+in tests). Note the archive lives under `os.TempDir()` — on
+small-tmpfs cells set `TMPDIR` for soak-scale runs.
+
+After: live heap 274 MB @100k -> 314 MB @200k
+(**0.40 KB/command**, archive indexes only); soak-sample heap
+336->356 MB, RSS 565->634 MB (before 676->1,035 MB heap,
+804->1,328 MB RSS), recovery 8.65 -> 3.98 s, invariants PASS.
+In-memory soak rate 4,727 -> 3,312 cmd/s in this run (archive
+marshal+fsync batches plus cell contention; p50 unchanged
+~35 us). Delta-chain payload compression (~87 MB bounded) and
+trading archive-index compaction are recorded next levers, not
+slope.

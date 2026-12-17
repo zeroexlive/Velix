@@ -542,6 +542,25 @@ change, no new i18n keys (601/locale); fidelity unchanged
 117/4/10. CI is still not live (V14 403 stands). No custody,
 launch-gate, or production change.
 
+### V30 — One atomic commit per command + ledger archival (this branch, not pushed)
+
+PostgreSQL per-command cost was transaction-count bound
+(measured: resting 3.00 commits 171/s p50 2.58 ms, crossing
+3.50/cmd, cancel 5.00 commits). Commands now run in one ambient
+unit of work: ledger hold + journal append + checkpoint/read
+models commit atomically once per command, with pipelined
+statement batching; durability settings unchanged, atomicity
+stronger (fault-injection tested). After: resting 1.00 commits
+538/s p50 1.57 ms, crossing pair 2 commits 145 pairs/s, cancel
+1.00 commits 420/s. Heap slope decomposition showed the ledger
+memory store was the remaining growth (2.26 KB/command live);
+it now archives journals/holds/idempotency/outbox beyond 32,768
+hot windows to a JSON-lines file with offset indexes, queries
+identical (slope 0.40 KB/command, indexes only). No migration,
+no OpenAPI change, no new i18n keys (601/locale); fidelity
+unchanged 117/4/10. CI is still not live (V14 403 stands). No
+custody, launch-gate, or production change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.
@@ -721,3 +740,4 @@ here as Phase 10 with its exit criteria before work on it starts.
 *Repository: https://github.com/zeroexlive/Velix — status in this
 document reflects main `abeeeae` (merge PR #3, V12 close-out),
 plus the V13 PostgreSQL fixes on branch `v13-postgres-fixes`, 8 Dec 2026.*
+

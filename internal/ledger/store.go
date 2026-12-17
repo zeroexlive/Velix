@@ -43,6 +43,11 @@ type Tx interface {
 type Store interface {
 	Ping(ctx context.Context) error
 	WithTx(ctx context.Context, fn func(Tx) error) error
+	// InUnitOfWork reports whether ctx carries an ambient unit of
+	// work (V30) that WithTx would join instead of beginning and
+	// committing its own transaction. Inside one, a failed post
+	// aborts the whole unit of work; the caller rolls back.
+	InUnitOfWork(ctx context.Context) bool
 	ListAccountBalances(ctx context.Context) ([]AccountBalance, error)
 	JournalByID(ctx context.Context, id string) (Journal, error)
 	// ListJournals returns journals touching the given user owner's

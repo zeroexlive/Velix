@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/zeroexlive/Velix/internal/platform/uow"
 )
 
 // PostgresStore is the PostgreSQL Store (migration 0005). Compile-reviewed
@@ -58,6 +60,19 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 
 func (s *PostgresStore) Ping(ctx context.Context) error { return s.Pool.Ping(ctx) }
 
+// UnitOfWork runs fn in one ambient transaction on the store pool
+// (V30). AppendCommand/SaveState join it, and the ledger store
+// joins it too when it shares the pool (cmd/api wires both stores
+// to one pool; demo likewise), so a whole trading command —
+// journal append, ledger holds/settlements, checkpoint/read-model
+// writes — commits exactly once, atomically. ClaimWriter and read
+// paths deliberately stay on the pool: writer-epoch claims must
+// commit independently of any command, and archive reads must not
+// see uncommitted command writes.
+func (s *PostgresStore) UnitOfWork(ctx context.Context, fn func(ctx context.Context) error) error {
+	return uow.Run(ctx, s.Pool, fn)
+}
+
 func (s *PostgresStore) ClaimWriter(ctx context.Context, symbol, token string) (int64, error) {
 	var epoch int64
 	err := s.Pool.QueryRow(ctx, `INSERT INTO engine_writers (symbol, epoch, token)
@@ -86,18 +101,34 @@ func (s *PostgresStore) checkEpoch(ctx context.Context, tx pgx.Tx, symbol string
 }
 
 func (s *PostgresStore) AppendCommand(ctx context.Context, cmd Command, epoch int64) error {
+	if tx, ok := uow.Tx(ctx, s.Pool); ok {
+		return s.appendCommandTx(ctx, tx, cmd, epoch)
+	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	floor, err := s.checkEpoch(ctx, tx, cmd.Symbol, epoch)
-	if err != nil {
+	if err := s.appendCommandTx(ctx, tx, cmd, epoch); err != nil {
 		return err
 	}
-	var last int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(seq),0) FROM engine_commands WHERE symbol=$1`,
-		cmd.Symbol).Scan(&last); err != nil {
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) appendCommandTx(ctx context.Context, tx pgx.Tx, cmd Command, epoch int64) error {
+	// One statement: lock the writer row (fencing), read the
+	// journal floor and the current journal tip (V30; was two
+	// round trips). The subquery sees this transaction's own
+	// earlier appends, so multi-append units of work stay exact.
+	var current, floor, last int64
+	err := tx.QueryRow(ctx, `SELECT epoch, journal_floor,
+		(SELECT COALESCE(MAX(seq),0) FROM engine_commands WHERE symbol=$1)
+		FROM engine_writers WHERE symbol=$1 FOR UPDATE`, cmd.Symbol).
+		Scan(&current, &floor, &last)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && current != epoch) {
+		return ErrFenced
+	}
+	if err != nil {
 		return err
 	}
 	if floor > last {
@@ -115,7 +146,7 @@ func (s *PostgresStore) AppendCommand(ctx context.Context, cmd Command, epoch in
 		cmd.Symbol, cmd.Seq, cmd.Kind, string(payload), cmd.Hash, cmd.CreatedAt); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 func (s *PostgresStore) CommandsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Command, error) {
@@ -140,9 +171,12 @@ func (s *PostgresStore) CommandsAfter(ctx context.Context, symbol string, afterS
 	return out, rows.Err()
 }
 
-func upsertOrderTx(ctx context.Context, tx pgx.Tx, o *Order) error {
+// queueUpsertOrder/queueUpsertTrade queue read-model upserts on a
+// pgx.Batch (V30): one pipelined round trip per SaveState section
+// instead of one Exec per row. Same statements, same transaction.
+func queueUpsertOrder(batch *pgx.Batch, o *Order) {
 	payload, _ := json.Marshal(o)
-	if _, err := tx.Exec(ctx, `INSERT INTO orders
+	batch.Queue(`INSERT INTO orders
 		(id, client_order_id, owner_uid, symbol, side, type, time_in_force,
 		 price_ticks, qty_lots, quote_budget, filled_lots, filled_quote,
 		 status, reject_reason, hold_id, seq, payload, created_at, updated_at,
@@ -165,19 +199,16 @@ func upsertOrderTx(ctx context.Context, tx pgx.Tx, o *Order) error {
 		string(payload), o.CreatedAt, o.UpdatedAt,
 		o.TriggerTicks, o.TrailingBps, o.PeakTicks, o.OCOGroup, o.DisplayLots,
 		o.DisplayRemaining, o.PrioritySeq, o.MakerFeeBps, o.TakerFeeBps,
-		o.ExpiresAt, o.TriggeredAt); err != nil {
-		return err
-	}
-	return nil
+		o.ExpiresAt, o.TriggeredAt)
 }
 
-func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade, ordinal int64) error {
+func queueUpsertTrade(batch *pgx.Batch, tr Trade, ordinal int64) {
 	payload, _ := json.Marshal(tr)
 	var journalID any
 	if tr.JournalID != "" {
 		journalID = tr.JournalID
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO trades
+	batch.Queue(`INSERT INTO trades
 		(id, symbol, seq, price_ticks, qty_lots, base_amount, quote_amount,
 		 maker_order_id, taker_order_id, buyer_uid, seller_uid,
 		 buyer_fee_base, seller_fee_quote, journal_id, payload, created_at, ordinal)
@@ -187,8 +218,20 @@ func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade, ordinal int64) erro
 		tr.ID, tr.Symbol, tr.Seq, tr.PriceTicks, tr.QtyLots, tr.BaseAmount.String(),
 		tr.QuoteAmount.String(), tr.MakerOrderID, tr.TakerOrderID, tr.BuyerUID, tr.SellerUID,
 		tr.BuyerFeeBase.String(), tr.SellerFeeQuote.String(), journalID, string(payload),
-		tr.CreatedAt, ordinal); err != nil {
-		return err
+		tr.CreatedAt, ordinal)
+}
+
+// flushBatch sends a queued batch and returns the first error.
+func flushBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch) error {
+	if batch.Len() == 0 {
+		return nil
+	}
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	for i := 0; i < batch.Len(); i++ {
+		if _, err := results.Exec(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -207,23 +250,66 @@ func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade, ordinal int64) erro
 // replays between compactions.
 func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			s.mu.Unlock()
+		}
+	}()
+	if tx, ok := uow.Tx(ctx, s.Pool); ok {
+		// V30: join the ambient unit of work; cache refresh and
+		// eviction undo are deferred to its commit/rollback.
+		onCommit, onRollback, err := s.saveStateTx(ctx, tx, symbol, epoch, st, now)
+		if err != nil {
+			return err
+		}
+		uow.OnCommit(ctx, s.Pool, onCommit)
+		uow.OnRollback(ctx, s.Pool, onRollback)
+		return nil
+	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
+	onCommit, onRollback, err := s.saveStateTx(ctx, tx, symbol, epoch, st, now)
+	if err != nil {
 		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		// Unknown outcome: if the commit landed, the next
+		// compaction rebases (cache tip stale) and archive
+		// writes are idempotent; if it did not, undo keeps
+		// live state exact. Either way queries stay correct.
+		onRollback()
+		return err
+	}
+	locked = false
+	s.mu.Unlock()
+	onCommit()
+	return nil
+}
+
+// saveStateTx is SaveState's body inside a caller-owned
+// transaction. On success it returns the in-memory effects to
+// apply only once the transaction is known to have committed
+// (snapshot-cache refresh, dirty-flag clearing) and to undo if it
+// does not (hot-state eviction). Statement errors undo eviction
+// immediately and return no callbacks.
+func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol string, epoch int64, st *engineState, now time.Time) (onCommit, onRollback func(), err error) {
+	if _, err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
+		return nil, nil, err
 	}
 	cache := s.caches[symbol]
 	primed := cache.primed && cache.epoch == epoch && !cache.countsRegressed(st) &&
 		st.tradeTotal() >= cache.savedTradeCount && st.eventTotal() >= cache.savedEventCount &&
 		cache.savedTradeCount >= st.TradeBase && cache.savedEventCount >= st.EventBase
 
-	// Read-model upserts. Cache updates apply only after commit.
+	// Read-model upserts, pipelined as one batch (V30). Cache
+	// updates apply only after commit.
 	pendingOrders := map[string]string{}
 	pendingTrades := map[string]string{}
+	batch := &pgx.Batch{}
 	if primed {
 		dirty := make([]*Order, 0, len(st.dirtySave))
 		for id := range st.dirtySave {
@@ -233,14 +319,10 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		}
 		sortOrdersBySeq(dirty)
 		for _, o := range dirty {
-			if err := upsertOrderTx(ctx, tx, o); err != nil {
-				return err
-			}
+			queueUpsertOrder(batch, o)
 		}
 		for i, tr := range st.Trades[cache.savedTradeCount-st.TradeBase:] {
-			if err := upsertTradeTx(ctx, tx, tr, cache.savedTradeCount+int64(i)); err != nil {
-				return err
-			}
+			queueUpsertTrade(batch, tr, cache.savedTradeCount+int64(i))
 		}
 	} else {
 		// Unprimed fallback (V25): hash-diff every row once.
@@ -253,9 +335,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				continue
 			}
 			pendingOrders[id] = hash
-			if err := upsertOrderTx(ctx, tx, o); err != nil {
-				return err
-			}
+			queueUpsertOrder(batch, o)
 		}
 		knownTrades := s.tradeHashes[symbol]
 		for i, tr := range st.Trades {
@@ -265,9 +345,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				continue
 			}
 			pendingTrades[tr.ID] = hash
-			if err := upsertTradeTx(ctx, tx, tr, st.TradeBase+int64(i)); err != nil {
-				return err
-			}
+			queueUpsertTrade(batch, tr, st.TradeBase+int64(i))
 		}
 	}
 	// Events are append-only; insert only the unpersisted tail.
@@ -280,11 +358,12 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		if payload == "" {
 			payload = "{}"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO market_data_events (symbol, seq, type, payload, created_at)
+		batch.Queue(`INSERT INTO market_data_events (symbol, seq, type, payload, created_at)
 			VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT DO NOTHING`,
-			e.Symbol, e.Seq, e.Type, payload, e.CreatedAt); err != nil {
-			return err
-		}
+			e.Symbol, e.Seq, e.Type, payload, e.CreatedAt)
+	}
+	if err := flushBatch(ctx, tx, batch); err != nil {
+		return nil, nil, err
 	}
 
 	// Snapshot tip: cache when primed, else read base + chain tip.
@@ -297,14 +376,14 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		if errors.Is(err, pgx.ErrNoRows) {
 			hasBase, tip, chain = false, -1, 0
 		} else if err != nil {
-			return err
+			return nil, nil, err
 		} else {
 			hasBase, tip = true, baseSeq
 			var deltaTip *int64
 			var deltaCount int
 			if err := tx.QueryRow(ctx, `SELECT MAX(seq), COUNT(*) FROM engine_snapshot_deltas WHERE symbol=$1`,
 				symbol).Scan(&deltaTip, &deltaCount); err != nil {
-				return err
+				return nil, nil, err
 			}
 			chain = deltaCount
 			if deltaTip != nil {
@@ -313,7 +392,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		}
 	}
 	if hasBase && tip > st.Seq {
-		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
+		return nil, nil, fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
 	}
 	compact := !hasBase || st.Seq-tip >= snapshotEvery
 	rebased := false
@@ -329,13 +408,13 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			st.tradeTotal(), st.eventTotal())
 		if err := s.archiveEvictionTx(ctx, tx, symbol, ev); err != nil {
 			ev.undo(st)
-			return err
+			return nil, nil, err
 		}
 		if primed && hasBase && chain < maxDeltaChain && cache.seq == tip {
 			raw, err := buildDelta(symbol, cache, st, ev).marshal()
 			if err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 			tag, err := tx.Exec(ctx, `INSERT INTO engine_snapshot_deltas
 				(symbol, seq, prev_seq, payload, checksum, updated_at)
@@ -344,7 +423,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				symbol, st.Seq, tip, raw, checksum(raw), now)
 			if err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 			if tag.RowsAffected() == 0 {
 				// A previous compaction at this seq committed but its
@@ -354,11 +433,11 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				if err := tx.QueryRow(ctx, `SELECT checksum FROM engine_snapshot_deltas
 					WHERE symbol=$1 AND seq=$2`, symbol, st.Seq).Scan(&existing); err != nil {
 					ev.undo(st)
-					return err
+					return nil, nil, err
 				}
 				if existing != checksum(raw) {
 					ev.undo(st)
-					return fmt.Errorf("%w: snapshot delta conflict at seq %d", ErrValidation, st.Seq)
+					return nil, nil, fmt.Errorf("%w: snapshot delta conflict at seq %d", ErrValidation, st.Seq)
 				}
 			}
 			chain++
@@ -366,7 +445,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			raw, err := st.marshal()
 			if err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO engine_snapshots (symbol, seq, state, checksum, updated_at)
 				VALUES ($1,$2,$3::jsonb,$4,$5)
@@ -375,11 +454,11 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				WHERE engine_snapshots.seq <= EXCLUDED.seq`,
 				symbol, st.Seq, raw, checksum(raw), now); err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM engine_snapshot_deltas WHERE symbol=$1`, symbol); err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 			rebased = true
 			chain = 0
@@ -393,56 +472,57 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			if _, err := tx.Exec(ctx, `DELETE FROM engine_commands
 				WHERE symbol=$1 AND seq<=$2`, symbol, through); err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE engine_writers
 				SET journal_floor=GREATEST(journal_floor,$2) WHERE symbol=$1`,
 				symbol, through); err != nil {
 				ev.undo(st)
-				return err
+				return nil, nil, err
 			}
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
+	onCommit = func() {
+		// Runs after commit, outside SaveState's lock (ambient
+		// unit of work) or after the wrapper unlocks (own tx).
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.orderHashes[symbol] == nil {
+			s.orderHashes[symbol] = map[string]string{}
+		}
+		for id, hash := range pendingOrders {
+			s.orderHashes[symbol][id] = hash
+		}
+		if s.tradeHashes[symbol] == nil {
+			s.tradeHashes[symbol] = map[string]string{}
+		}
+		for id, hash := range pendingTrades {
+			s.tradeHashes[symbol][id] = hash
+		}
+		// Refresh the cache to the persisted state. When no compaction
+		// ran the snapshot tip/counts stay; read-model counts advance.
+		if compact {
+			baseSeq := cache.baseSeq
+			if rebased {
+				baseSeq = st.Seq
+			}
+			s.caches[symbol] = primeCache(epoch, baseSeq, chain, st)
+			st.dirtyDelta, st.dirtySave = nil, nil
+		} else {
+			if primed {
+				cache.savedTradeCount = st.tradeTotal()
+				cache.savedEventCount = st.eventTotal()
+				s.caches[symbol] = cache
+			}
+			st.dirtySave = nil
+		}
+	}
+	onRollback = func() {
 		if ev != nil {
-			// Unknown outcome: if the commit landed, the next
-			// compaction rebases (cache tip stale) and archive
-			// writes are idempotent; if it did not, undo keeps
-			// live state exact. Either way queries stay correct.
 			ev.undo(st)
 		}
-		return err
 	}
-	if s.orderHashes[symbol] == nil {
-		s.orderHashes[symbol] = map[string]string{}
-	}
-	for id, hash := range pendingOrders {
-		s.orderHashes[symbol][id] = hash
-	}
-	if s.tradeHashes[symbol] == nil {
-		s.tradeHashes[symbol] = map[string]string{}
-	}
-	for id, hash := range pendingTrades {
-		s.tradeHashes[symbol][id] = hash
-	}
-	// Refresh the cache to the persisted state. When no compaction
-	// ran the snapshot tip/counts stay; read-model counts advance.
-	if compact {
-		baseSeq := cache.baseSeq
-		if rebased {
-			baseSeq = st.Seq
-		}
-		s.caches[symbol] = primeCache(epoch, baseSeq, chain, st)
-		st.dirtyDelta, st.dirtySave = nil, nil
-	} else {
-		if primed {
-			cache.savedTradeCount = st.tradeTotal()
-			cache.savedEventCount = st.eventTotal()
-			s.caches[symbol] = cache
-		}
-		st.dirtySave = nil
-	}
-	return nil
+	return onCommit, onRollback, nil
 }
 
 func sortOrdersBySeq(orders []*Order) {
@@ -612,30 +692,23 @@ func (s *PostgresStore) ListMarkets(ctx context.Context) ([]Market, error) {
 // text (market_data_events cannot represent same-seq same-type
 // events). All idempotent under retry.
 func (s *PostgresStore) archiveEvictionTx(ctx context.Context, tx pgx.Tx, symbol string, ev *eviction) error {
+	batch := &pgx.Batch{}
 	for _, o := range ev.orders {
-		if err := upsertOrderTx(ctx, tx, o); err != nil {
-			return err
-		}
+		queueUpsertOrder(batch, o)
 		key := o.OwnerUID + "|" + o.ClientOrderID
-		if _, err := tx.Exec(ctx, `UPDATE orders SET client_hash=$2 WHERE id=$1`,
-			o.ID, ev.clientHashes[key]); err != nil {
-			return err
-		}
+		batch.Queue(`UPDATE orders SET client_hash=$2 WHERE id=$1`,
+			o.ID, ev.clientHashes[key])
 	}
 	for i, tr := range ev.trades {
-		if err := upsertTradeTx(ctx, tx, tr, ev.tradeBase+int64(i)); err != nil {
-			return err
-		}
+		queueUpsertTrade(batch, tr, ev.tradeBase+int64(i))
 	}
 	for i, e := range ev.events {
-		if _, err := tx.Exec(ctx, `INSERT INTO engine_archived_events
+		batch.Queue(`INSERT INTO engine_archived_events
 			(symbol, ordinal, seq, type, payload, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (symbol, ordinal) DO NOTHING`,
-			symbol, ev.eventBase+int64(i), e.Seq, e.Type, e.Payload, e.CreatedAt); err != nil {
-			return err
-		}
+			symbol, ev.eventBase+int64(i), e.Seq, e.Type, e.Payload, e.CreatedAt)
 	}
-	return nil
+	return flushBatch(ctx, tx, batch)
 }
 
 // Archive queries (V29) over the read models. Orders/trades are a
