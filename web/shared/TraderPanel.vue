@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import { formatAssetAtomic } from './format'
+import { explorerTxUrl } from './explorer'
 import NavIcon from './NavIcon.vue'
 import SpotPanel from './SpotPanel.vue'
 import WithdrawalPanel from './WithdrawalPanel.vue'
@@ -726,7 +727,7 @@ onUnmounted(() => { if (retry) clearInterval(retry) })
             </div>
             <p class="mt-3 flex flex-wrap gap-2">
               <button v-if="selectedDeposit.tx_hash" type="button" class="vx-btn" @click="copyText(selectedDeposit.tx_hash)">{{ props.t.copyTxId }}</button>
-              <a v-if="depositExplorerUrl && selectedDeposit.tx_hash" class="vx-btn" :href="`${depositExplorerUrl}/${selectedDeposit.tx_hash}`" target="_blank" rel="noopener">{{ props.t.openExplorer }}</a>
+              <a v-if="depositExplorerUrl && selectedDeposit.tx_hash" class="vx-btn" :href="explorerTxUrl(depositExplorerUrl, selectedDeposit.tx_hash)" target="_blank" rel="noopener">{{ props.t.openExplorer }}</a>
               <button type="button" class="vx-btn" @click="tab = 'tickets'">{{ props.t.contactSupport }}</button>
             </p>
           </div>

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,9 +14,35 @@ import (
 
 // PostgresStore is the PostgreSQL Store (migration 0005). Compile-reviewed
 // locally; exercised in CI against a real PostgreSQL service.
-type PostgresStore struct{ Pool *pgxpool.Pool }
+//
+// V25 incremental saves: the diff caches below remember which
+// read-model rows this process has already persisted (payload hash
+// per order/trade, append index for events, last snapshot seq), so
+// SaveState upserts only changed rows and writes a full snapshot
+// only at compaction points. Caches are empty after a restart, so
+// the first save re-upserts all rows once (correct; bounded once per
+// restart). See docs/engine-persistence.md.
+type PostgresStore struct {
+	Pool *pgxpool.Pool
 
-func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{Pool: pool} }
+	mu            sync.Mutex
+	orderHashes   map[string]map[string]string // symbol -> order id -> payload hash
+	tradeHashes   map[string]map[string]string // symbol -> trade id -> payload hash
+	eventCounts   map[string]int               // symbol -> events persisted
+	snapshotSeqs  map[string]int64             // symbol -> last snapshot seq known
+	snapshotKnown map[string]bool              // symbol -> snapshotSeqs is authoritative
+}
+
+func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
+	return &PostgresStore{
+		Pool:          pool,
+		orderHashes:   map[string]map[string]string{},
+		tradeHashes:   map[string]map[string]string{},
+		eventCounts:   map[string]int{},
+		snapshotSeqs:  map[string]int64{},
+		snapshotKnown: map[string]bool{},
+	}
+}
 
 func (s *PostgresStore) Ping(ctx context.Context) error { return s.Pool.Ping(ctx) }
 
@@ -89,11 +116,15 @@ func (s *PostgresStore) CommandsAfter(ctx context.Context, symbol string, afterS
 	return out, rows.Err()
 }
 
+// SaveState is a checkpoint (V25): epoch fencing runs on every call;
+// read-model rows are upserted only when their payload changed since
+// the last save in this process, and the full snapshot row is written
+// only at compaction points (no snapshot yet, or >= snapshotEvery
+// seqs past the last one). The command journal, appended before
+// apply, is what recovery replays between compactions.
 func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
-	raw, err := st.marshal()
-	if err != nil {
-		return err
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -102,10 +133,19 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 	if err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
 		return err
 	}
-	// Upsert orders/trades/events read models, then the snapshot, atomically.
+	// Diff against rows this process already persisted; collect cache
+	// updates and apply them only after a successful commit.
+	pendingOrders := map[string]string{}
+	pendingTrades := map[string]string{}
+	knownOrders := s.orderHashes[symbol]
 	for _, id := range st.OrderIDs {
 		o := st.Orders[id]
 		payload, _ := json.Marshal(o)
+		hash := checksum(string(payload))
+		if knownOrders[id] == hash {
+			continue
+		}
+		pendingOrders[id] = hash
 		if _, err := tx.Exec(ctx, `INSERT INTO orders
 			(id, client_order_id, owner_uid, symbol, side, type, time_in_force,
 			 price_ticks, qty_lots, quote_budget, filled_lots, filled_quote,
@@ -133,8 +173,14 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			return err
 		}
 	}
+	knownTrades := s.tradeHashes[symbol]
 	for _, tr := range st.Trades {
 		payload, _ := json.Marshal(tr)
+		hash := checksum(string(payload))
+		if knownTrades[tr.ID] == hash {
+			continue
+		}
+		pendingTrades[tr.ID] = hash
 		var journalID any
 		if tr.JournalID != "" {
 			journalID = tr.JournalID
@@ -152,7 +198,15 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			return err
 		}
 	}
-	for _, e := range st.Events {
+	// Events are append-only; insert only the tail this process has
+	// not persisted. A shorter slice than cached cannot happen for a
+	// single writer; if it does, re-insert from zero (ON CONFLICT
+	// DO NOTHING keeps it idempotent).
+	eventFrom := s.eventCounts[symbol]
+	if eventFrom > len(st.Events) {
+		eventFrom = 0
+	}
+	for _, e := range st.Events[eventFrom:] {
 		payload := e.Payload
 		if payload == "" {
 			payload = "{}"
@@ -163,15 +217,57 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO engine_snapshots (symbol, seq, state, checksum, updated_at)
-		VALUES ($1,$2,$3::jsonb,$4,$5)
-		ON CONFLICT (symbol) DO UPDATE SET seq=EXCLUDED.seq, state=EXCLUDED.state,
-			checksum=EXCLUDED.checksum, updated_at=EXCLUDED.updated_at
-		WHERE engine_snapshots.seq <= EXCLUDED.seq`,
-		symbol, st.Seq, raw, checksum(raw), now); err != nil {
+	// Compaction decision: snapshot seq from cache, else read it once
+	// inside this transaction.
+	snapSeq, snapKnown := s.snapshotSeqs[symbol], s.snapshotKnown[symbol]
+	if !snapKnown {
+		err := tx.QueryRow(ctx, `SELECT seq FROM engine_snapshots WHERE symbol=$1`, symbol).Scan(&snapSeq)
+		if errors.Is(err, pgx.ErrNoRows) {
+			snapSeq, snapKnown = -1, true
+		} else if err != nil {
+			return err
+		} else {
+			snapKnown = true
+		}
+	}
+	compact := snapSeq < 0 || st.Seq-snapSeq >= snapshotEvery
+	if compact {
+		raw, err := st.marshal()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO engine_snapshots (symbol, seq, state, checksum, updated_at)
+			VALUES ($1,$2,$3::jsonb,$4,$5)
+			ON CONFLICT (symbol) DO UPDATE SET seq=EXCLUDED.seq, state=EXCLUDED.state,
+				checksum=EXCLUDED.checksum, updated_at=EXCLUDED.updated_at
+			WHERE engine_snapshots.seq <= EXCLUDED.seq`,
+			symbol, st.Seq, raw, checksum(raw), now); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if s.orderHashes[symbol] == nil {
+		s.orderHashes[symbol] = map[string]string{}
+	}
+	for id, hash := range pendingOrders {
+		s.orderHashes[symbol][id] = hash
+	}
+	if s.tradeHashes[symbol] == nil {
+		s.tradeHashes[symbol] = map[string]string{}
+	}
+	for id, hash := range pendingTrades {
+		s.tradeHashes[symbol][id] = hash
+	}
+	s.eventCounts[symbol] = len(st.Events)
+	if compact {
+		s.snapshotSeqs[symbol] = st.Seq
+	} else {
+		s.snapshotSeqs[symbol] = snapSeq
+	}
+	s.snapshotKnown[symbol] = snapKnown
+	return nil
 }
 
 func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error) {

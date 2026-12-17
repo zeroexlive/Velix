@@ -2037,3 +2037,140 @@ does contain `.github/ISSUE_TEMPLATE/` + `pull_request_template.md`;
 verify the PR file list matches the intended delta exactly after
 push. Not pushed; push/merge awaits user approval (one commit,
 push, merge).
+
+## V25 — Matching-engine persistence (2026-12-17, branch `v25-engine-persistence`, not pushed)
+
+Base main `8571f19` (PR #15 merge), verified fresh via connector
+before basing. Goal: replace per-placement full-state snapshot
+persistence (the V24-measured bottleneck) with incremental
+persistence, prove correctness, re-benchmark honestly. Design and
+crash-recovery semantics: `docs/engine-persistence.md`.
+
+### Design (as implemented)
+
+The command journal was already durable: every mutating operation
+appends its `Command` (`AppendCommand`, epoch-fenced) before
+applying it, and recovery (`ensureLoaded`) loads the latest
+snapshot then replays journal commands after the snapshot seq,
+settling fills/releases idempotently. The per-placement full
+snapshot was redundant compaction at O(total history) per order.
+
+V25: `SaveState` is a checkpoint. Epoch fencing and seq-regression
+checks run on every call; a full snapshot is marshalled/written
+only at compaction points (no snapshot yet, or >= 256 seqs past the
+last one). Memory store: O(1) bookkeeping between compactions, no
+marshal. PostgreSQL store: read-model rows (`orders`, `trades`,
+`market_data_events` — write-only, nothing reads them back in Go)
+upserted only when their payload changed since the last save in
+this process (payload-hash diff; events by append index); snapshot
+row follows the same compaction rule. Diff caches are empty after
+a restart, so the first save re-upserts all rows once. No schema
+change, no new migration (26), no OpenAPI change (v1.16.0-sandbox,
+279 paths), no new i18n keys (601/locale). Public API, order
+semantics, errors and audit records unchanged.
+
+Explorer URL template (V21 flag): `VELIX_EXPLORER_URL` now also
+accepts a `{tx}` template form (e.g.
+`https://explorer.example/tx/{tx}`), validated at config load
+(other placeholders refused); base form keeps working; frontend
+link building extracted to `web/shared/explorer.ts`. Empty config
+still means no link; no URL is ever guessed.
+
+### Correctness proof (new tests)
+
+- `TestV25RestartRecoveryEquivalence`: resting + partial crossing
+  fill + cancel + halt/resume, then two restarts on the same store;
+  recovered state marshals byte-identically both times, balances
+  unchanged, trial balance/reconciliation clean.
+- `TestV25SnapshotCompactionLag`: 300 placements; snapshot seq lags
+  state seq (bounded by 256), recovery identical; stale-epoch
+  checkpoint refused even when no compaction is due.
+- `TestV25CrashAfterAppendRecovery`: a place command appended to
+  the journal with no apply/save (crash window) is replayed on
+  recovery exactly once, hold placed, books balanced.
+- `TestV25CorruptionRejected`: journal seq-gap append refused;
+  tampered snapshot fails checksum and recovery refuses it.
+- `TestExplorerURLForms` (config) + `web/tests/explorer.test.ts`
+  (base/template/empty link building).
+
+### Benchmark before vs after (sandbox numbers only)
+
+Same harness (`internal/trading/bench_test.go`), same parameters
+(`-benchtime 2000x`, 3 runs, medians), same machine class (AMD
+EPYC 9D25, 4 vCPU visible, Go 1.27.4). Caveats unchanged: in-memory
+stores, no PostgreSQL/network/HTTP, single process, sandbox
+balances. V25 runs had background load from other work on the cell
+(load average ~2.3), so absolute numbers are if anything
+pessimistic; variance across the 3 runs was higher than V24.
+
+| Path | V24 median | V25 median | Change |
+|---|---|---|---|
+| Resting | 21.01 ms/op, 47.6 orders/sec, p50 13.97 ms, p95 60.57 ms, p99 73.25 ms | 1.21 ms/op, 826 orders/sec, p50 0.83 ms, p95 3.00 ms, p99 9.13 ms | ~17x |
+| Crossing | 127.08 ms/op, 7.87 bids/sec, p50 70.11 ms, p95 159.70 ms, p99 192.50 ms | 10.96 ms/op, 91 bids/sec, p50 5.21 ms, p95 14.67 ms, p99 47.66 ms | ~12x |
+
+Raw V25 runs — resting ms/op 1.21 / 2.02 / 1.15, orders/sec
+826 / 494 / 869; crossing ms/op 9.36 / 10.96 / 19.80, bids/sec
+107 / 91 / 51. Remaining measured costs, recorded honestly: the
+ledger memory store clones its full state per transaction
+(O(history) map copies per hold/settle), the book is derived by
+scanning/sorting resting orders per match step, and
+expiry/trigger processing scans all orders per placement. Those
+are separate from persistence and were not addressed here. No
+production performance claim.
+
+### Verification (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass.
+- `go test ./... -count=1` without PG: **183 PASS + 7 SKIP**
+  (V24: 178+7; +5: 4 persistence, 1 explorer config). First run
+  hit `no space left on device` from the 512 MiB `/tmp` tmpfs
+  (91% full, other projects); re-run with `GOTMPDIR` on disk.
+- Fresh migrate twice on `velix_v25_fresh` (PG16): **26/26
+  applied**, then "no pending migrations".
+- `go test ./...` with live PostgreSQL 16 on that database:
+  **190/190 PASS, 0 FAIL, 0 SKIP** (V24: 185/185).
+- `govulncheck ./...`: **6 standard-library vulnerabilities, fixed
+  in Go 1.27.5** (toolchain here is 1.27.4; e.g. GO-2026-7052,
+  GO-2026-7051, traces in pre-existing `net/http` callers); no
+  vulnerabilities in imported packages/modules. Pre-existing, not
+  introduced by V25; V24's clean result predates these advisories.
+- `npm run build` pass (chunk-size warning pre-existing);
+  `npm test` **25/25** (22 + 3 explorer).
+- API smoke (PG-backed `velix_v25_smoke`, strategies on,
+  `VELIX_SANDBOX_MARKETS=ETHUSDT`, `VELIX_EXPLORER_URL` template
+  form — accepted at load): phase 1 **14/14** (healthz, readyz
+  `trade_ready:false`, coverage unchanged trader 38/1/1 admin
+  34/1/0 public 35/5/0, register/login, maker-checker funding
+  ETH+USDT, resting sell, second sell, crossing buy filled 400
+  lots, cancel, open-order record); API restarted; phase 2 **5/5**
+  (login, open order survives identical id/status/filled lots,
+  canceled stays canceled, depth shows the resting sell).
+- Locale matrix: re-run (V24 script copy in `~/workspace/velix-v25-scratch/locale-matrix.py`, 6 browsers, ~21 min under background cell load): **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601 (script log still prints the stale hardcoded "452 keys" label — the assertion compares the real sets); invalid-locale probes 400, aliases normalise
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v25-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in). No
+  pack preview images used.
+
+### Failed / unrun (honest) — V25
+
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- govulncheck stdlib findings above stand until the toolchain
+  moves to Go 1.27.5+; not fixed here (benchmark comparability and
+  scope).
+- No `LICENSE` added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V25 (PG16 verified here; PG17 was
+  verified in V23 at 184/184).
+- Native-speaker review not done; 601 keys/locale unchanged.
+- Benchmark numbers are sandbox-only (caveats above), measured
+  under background cell load; no production performance claim.
+- No custody, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front.
+Snapshot push must carry the delta only; verify the PR file list
+matches the intended delta exactly. Not pushed; push/merge awaits
+user approval (one commit, push, merge).

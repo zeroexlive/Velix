@@ -11,6 +11,13 @@ import (
 	"time"
 )
 
+// snapshotEvery bounds snapshot lag: SaveState writes a full snapshot
+// (compaction) only when state has advanced at least this many seqs
+// past the last snapshot. Between compactions SaveState is a cheap
+// checkpoint — the command journal, appended durably before apply, is
+// the record recovery replays (docs/engine-persistence.md, V25).
+const snapshotEvery = 256
+
 // Store is the trading persistence port (memory + PostgreSQL, same
 // semantics). Single-writer fencing: ClaimWriter increments the symbol's
 // epoch; AppendCommand/SaveState with a stale epoch are refused
@@ -41,14 +48,18 @@ type MemoryStore struct {
 	tokens    map[string]string
 	commands  map[string][]Command
 	snapshots map[string]Snapshot
-	markets   map[string]Market // runtime-created markets (V21); modelled registry not stored here
+	// checkpoints is the last seq SaveState accepted per symbol; it
+	// may run ahead of the snapshot seq by up to snapshotEvery-1.
+	checkpoints map[string]int64
+	markets     map[string]Market // runtime-created markets (V21); modelled registry not stored here
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		epochs: map[string]int64{}, tokens: map[string]string{},
 		commands: map[string][]Command{}, snapshots: map[string]Snapshot{},
-		markets: map[string]Market{},
+		checkpoints: map[string]int64{},
+		markets:     map[string]Market{},
 	}
 }
 
@@ -93,18 +104,30 @@ func (s *MemoryStore) CommandsAfter(_ context.Context, symbol string, afterSeq i
 	return out, nil
 }
 
+// SaveState is a checkpoint (V25): the journal is already durable, so
+// this marshals and stores a full snapshot only at compaction points
+// (no snapshot yet, or >= snapshotEvery seqs past the last one).
+// Epoch fencing and seq-regression checks run on every call.
 func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
-	raw, err := st.marshal()
-	if err != nil {
-		return err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if epoch != s.epochs[symbol] {
 		return ErrFenced
 	}
-	if existing, ok := s.snapshots[symbol]; ok && existing.Seq > st.Seq {
+	if last, ok := s.checkpoints[symbol]; ok && st.Seq < last {
 		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
+	}
+	existing, ok := s.snapshots[symbol]
+	if ok && existing.Seq > st.Seq {
+		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
+	}
+	s.checkpoints[symbol] = st.Seq
+	if ok && st.Seq-existing.Seq < snapshotEvery {
+		return nil // journal tail covers recovery; no marshal
+	}
+	raw, err := st.marshal()
+	if err != nil {
+		return err
 	}
 	s.snapshots[symbol] = Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
 		Checksum: checksum(raw), UpdatedAt: now}

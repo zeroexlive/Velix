@@ -401,7 +401,7 @@ including every changed behaviour. CI is still not live (V14 403
 stands; `.github/workflows/ci.yml` not in this commit's scope). No
 custody, matching, launch-gate, or production change.
 
-### V24 — Developer experience + repo hygiene (this branch, not pushed)
+### V24 — Developer experience + repo hygiene (merged, PR #15)
 
 Closes the remaining implementable non-external items without
 touching the 4 partial / 10 blocked external-evidence pages (spec
@@ -429,6 +429,28 @@ including the DCA picker. CI is still not live (V14 403 stands;
 `.github/workflows/ci.yml` not in this commit's scope; templates
 push acceptance is a push-time check). No custody, launch-gate, or
 production change.
+
+### V25 — Matching-engine persistence (this branch, not pushed)
+
+Kills the full-state snapshot bottleneck V24 measured, without
+touching the 4 partial / 10 blocked external-evidence pages (spec
+fidelity stays match 117 / partial 4 / blocked 10). The command
+journal was already appended durably before apply, so `SaveState`
+is now a checkpoint: full snapshot only every 256 seqs
+(compaction), PostgreSQL read models upserted incrementally
+(changed rows only, payload-hash diff). Design and crash-recovery
+semantics in `docs/engine-persistence.md`; restart recovery
+equivalence, replay idempotence, crash-after-append recovery and
+corruption rejection are tested. Same benchmark harness/parameters:
+resting median 1.21 ms/op / 826 orders/sec (was 21.01 / 47.6),
+crossing median 10.96 ms/op / 91 bids/sec (was 127.08 / 7.87) —
+sandbox numbers only, no production claim; remaining costs are the
+ledger memory-store clone-per-transaction and book scans, recorded
+honestly. `VELIX_EXPLORER_URL` also accepts a `{tx}` template form
+(base form unchanged). No new migration, no OpenAPI change, no new
+i18n keys (601/locale). CI is still not live (V14 403 stands;
+`.github/workflows/ci.yml` not in this commit's scope). No custody,
+launch-gate, or production change.
 
 ## Remaining product gaps
 

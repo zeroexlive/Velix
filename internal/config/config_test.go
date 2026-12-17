@@ -249,3 +249,35 @@ func TestEmailSMTPConfigFailClosed(t *testing.T) {
 		t.Fatalf("localhost plain sandbox: %v", err)
 	}
 }
+
+// V25: VELIX_EXPLORER_URL accepts a base URL or a {tx} template;
+// anything else is refused at load. Empty stays empty (no link).
+func TestExplorerURLForms(t *testing.T) {
+	for _, ok := range []string{
+		"https://explorer.example/tx",
+		"https://explorer.example/tx/{tx}",
+		"https://explorer.example/{tx}?tab=logs",
+	} {
+		cfg, err := Load(env(map[string]string{"VELIX_EXPLORER_URL": ok}))
+		if err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+		if cfg.ExplorerURL != ok {
+			t.Errorf("%q: stored as %q", ok, cfg.ExplorerURL)
+		}
+	}
+	for _, bad := range []string{
+		"explorer.example/tx/{tx}",
+		"ftp://explorer.example/tx/{tx}",
+		"https://explorer.example/tx/{hash}",
+		"https://explorer.example/tx/{tx",
+	} {
+		if _, err := Load(env(map[string]string{"VELIX_EXPLORER_URL": bad})); err == nil {
+			t.Errorf("%q: expected refusal", bad)
+		}
+	}
+	cfg, err := Load(env(nil))
+	if err != nil || cfg.ExplorerURL != "" {
+		t.Fatalf("default explorer %q %v", cfg.ExplorerURL, err)
+	}
+}

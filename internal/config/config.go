@@ -291,11 +291,19 @@ func loadEmail(getenv func(string) string, cfg *Config) error {
 			return errors.New("config: VELIX_PUBLIC_BASE_URL must be an absolute http(s) URL")
 		}
 	}
+	// Explorer URL: either a base URL (frontend appends "/" + tx hash)
+	// or a template containing a {tx} placeholder (V25), e.g.
+	// https://explorer.example/tx/{tx}. Returned verbatim; empty =
+	// no explorer link. Never guessed.
 	cfg.ExplorerURL = strings.TrimRight(strings.TrimSpace(getenv("VELIX_EXPLORER_URL")), "/")
 	if cfg.ExplorerURL != "" {
-		u, err := url.Parse(cfg.ExplorerURL)
+		probe := strings.ReplaceAll(cfg.ExplorerURL, "{tx}", "0x0000")
+		u, err := url.Parse(probe)
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-			return errors.New("config: VELIX_EXPLORER_URL must be an absolute http(s) URL")
+			return errors.New("config: VELIX_EXPLORER_URL must be an absolute http(s) URL, optionally containing a {tx} placeholder")
+		}
+		if strings.Contains(cfg.ExplorerURL, "{") && !strings.Contains(cfg.ExplorerURL, "{tx}") {
+			return errors.New("config: VELIX_EXPLORER_URL placeholder must be {tx}")
 		}
 	}
 	if v := strings.TrimSpace(getenv("VELIX_EMAIL_OUTBOX_KEY")); v != "" {
