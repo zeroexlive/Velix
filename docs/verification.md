@@ -2293,3 +2293,146 @@ here. No production performance claim.
 Snapshot push must carry the delta only; verify the PR file list
 matches the intended delta exactly. Not pushed; push/merge awaits
 user approval (one commit, push, merge).
+
+## V27 — Snapshot compaction cost (2026-12-17, branch `v27-snapshot-compaction`, not pushed)
+
+Base main `4c1be4b` (PR #17 merge), verified fresh via connector
+before basing. Goal: remove the V26-recorded remaining cost —
+full-state snapshot marshal at every compaction — without changing
+recovery semantics. Measurements, design, rejected alternatives
+and benchmark: `docs/engine-persistence.md` (V27 section).
+
+### Measured first
+
+Crossing, in-memory, AMD EPYC 9D25, Go 1.27.5: at 20,000
+iterations (seq 40,000) snapshot JSON is 67.3 MB, marshal
+~744 ms, checksum ~78 ms, unmarshal ~748 ms; compaction every
+256 seqs put ~0.82 s on one placement (ask-side mean 3.57 ms,
+p50 24 µs, p99.9 794 ms, max 1.91 s). PostgreSQL additionally
+hash-diffed every order/trade per save: 3,000 crossing iterations
+ask p50 18.2 ms at 1,000 → 49.6 ms at 3,000, mean 63.5 ms, max
+805 ms. Struct-copy compare scan (rejected changed-detection)
+cost 39–96 ms per compaction at 40,000 orders.
+
+### Fixes (as implemented)
+
+- Delta snapshot segments (`internal/trading/snapshot.go`, v=1):
+  compaction writes only orders mutated since the previous tip
+  (dirty tracking via `engineState.touch` on every mutation path,
+  plus appended order-id tail safety net), appended
+  trades/events/order-ids, client-index/hash for those orders, and
+  the halt flag. Segments are checksum- and `prev_seq`-chain
+  verified on load; unknown versions rejected.
+- Rebase after 64 segments: full base replace + chain delete in
+  one PostgreSQL transaction / one locked memory swap — a crash
+  mid-compaction cannot tear base and chain; an unknown-outcome
+  delta insert is accepted on retry only if byte-identical.
+- Migration `0027_v27_snapshot_deltas.sql`:
+  `engine_snapshot_deltas` + demo-schema twin (demo engine via
+  `search_path=demo,public` cannot write public rows). Migrations
+  now 27.
+- PostgreSQL read-model upserts dirty-driven once the snapshot
+  cache is primed by `LoadSnapshot`; unprimed saves keep the V25
+  hash-diff + full-base fallback once. Cache is epoch-bound: a
+  different writer must reload or rebase before delta writes.
+- Compatibility: V26-format base (no deltas) loads unchanged; first
+  V27 compaction appends a delta on it. Replay bound unchanged
+  (tip lags state by at most 255 commands); replay idempotent;
+  stale-epoch checkpoints refused even when nothing writes.
+- No OpenAPI change (v1.16.0-sandbox, 279 paths), no new i18n keys
+  (601/locale), fidelity unchanged 117/4/10. Public API and order
+  semantics unchanged.
+
+### Correctness proof (new tests)
+
+- `TestV27DeltaReconstructionEqualsFull`: resting/cross/cancel,
+  iceberg refresh, OCO sibling cancel, stop trigger, trailing
+  pending, rejected post-only, expiry, halt/resume, cancel-all,
+  then >900 fills to a compaction tip — base+chain reconstruction
+  byte-identical to the full live state, last delta < 1/3 of full
+  state bytes, restart recovery identical, books balanced.
+- `TestV27OldFormatBaseStillLoads`: hand-built V26-format base +
+  journal loads, recovers, and takes V27 deltas on top.
+- `TestV27TornOrCorruptDeltaRejected`: tampered payload, torn
+  (truncated) payload, `prev_seq` chain gap with valid checksum,
+  and unknown version with valid checksum are all rejected;
+  intact chain recovers.
+- `TestV27ChainRebasesAtCap`: at the 64-segment cap the next
+  compaction rebases (chain empty, base at tip, reconstruction
+  identical).
+- `TestPostgresSnapshotDelta` (live PG): compaction inserts one
+  delta row on base seq 0, 300 read-model order rows upserted,
+  fresh-store reconstruction byte-identical, tampered segment
+  rejected.
+- V25 persistence + V26 hot-path tests green unweakened.
+
+### Benchmark (same harness/parameters, sandbox only)
+
+2000x, 3 runs, medians, same cell/day before vs after (V26
+recorded medians: resting 0.076 ms/op / 13,233/sec, crossing
+0.410 / 2,438; cell load varies):
+
+| Path | Before V27 | V27 |
+|---|---|---|
+| Resting | 0.185 ms/op, 5,415/sec, p50 23.8 µs, p95 70.2 µs, p99 251.3 µs | **0.067 ms/op, 14,927/sec, p50 21.4 µs, p95 55.1 µs, p99 162.8 µs** |
+| Crossing | 0.988 ms/op, 1,012/sec, p50 62.8 µs, p95 175.8 µs, p99 325.7 µs | **0.257 ms/op, 3,891/sec, p50 64.7 µs, p95 162.9 µs, p99 359.3 µs** |
+
+Large history 20000x, single runs before vs after: resting
+**0.847 → 0.071 ms/op** (1,180 → 14,121/sec, p50 25.5 → 23.5
+µs, p99 258.5 → 210.3 µs); crossing **5.506 → 0.437 ms/op**
+(182 → 2,288/sec, p50 74.1 → 71.9 µs, p99 377.7 → 480.3 µs
+bid-side — compactions land on the ask side in this harness;
+mean is the compaction signal). PostgreSQL 3,000 crossing
+iterations: ask mean 63.5 → **3.79 ms**, bid mean 68.6 → **8.25
+ms**, ask p50 49.6 → **2.23 ms**, flat from 1,000 to 3,000
+iterations; 23 deltas totalled 2.32 MB jsonb. Remaining spike:
+rebase full marshal once per 16,384 seqs. No production claim.
+
+### Verification (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass (Go 1.27.5).
+- `go test ./...` without PG: **192 PASS + 8 SKIP, 0 FAIL**
+  (V26: 188+7; +4 delta tests, +1 gated PG delta test). With live
+  PostgreSQL 16 (fresh migrated `velix_v27_fresh`): **200/200
+  PASS, 0 FAIL, 0 SKIP**.
+- Fresh migrate twice on `velix_v27_fresh` (PG16): **27/27
+  applied** (incl. 0027), then "no pending migrations".
+- `govulncheck ./...` (Go 1.27.5): **No vulnerabilities found**.
+- `npm run build` pass (chunk-size warning pre-existing);
+  `npm test` **25/25**.
+- API smoke (PG-backed `velix_v27_smoke`, strategies on,
+  `VELIX_SANDBOX_MARKETS=ETHUSDT`, explorer template form): phase 1
+  **14/14** (healthz, readyz `trade_ready:false`, coverage
+  unchanged trader 38/1/1 admin 34/1/0 public 35/5/0,
+  register/login, maker-checker funding, resting/crossing/cancel);
+  API restarted; phase 2 **5/5** (open order survives identical,
+  canceled stays canceled, depth correct).
+- Locale matrix: re-run (6 browsers; a cell restart at 62/1,179 cells killed PostgreSQL/API/Vite, resumed from checkpoint against the in-memory API): **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601 (script log still prints the stale hardcoded "452 keys" label — the assertion compares the real sets); invalid-locale probes 400, aliases normalise (`zh` 200 fallback true, `en-US` 200 fallback false)
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v27-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in,
+  visually verified). No pack preview images used.
+
+### Failed / unrun (honest) — V27
+
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No `LICENSE` added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V27 (PG16 verified here; PG17 was
+  verified in V23 at 184/184). A cell restart during the locale
+  matrix killed the PG cluster/API/Vite; matrix resumed against
+  the in-memory API (see matrix note above). PG verification above
+  was completed before the restart.
+- Native-speaker review not done; 601 keys/locale unchanged.
+- Benchmark numbers are sandbox-only; rebase full marshal once
+  per 16,384 seqs remains, recorded honestly.
+- No custody, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front.
+Snapshot push must carry the delta only; verify the PR file list
+matches the intended delta exactly. Not pushed; push/merge awaits
+user approval (one commit, push, merge).

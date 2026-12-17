@@ -11,11 +11,12 @@ import (
 	"time"
 )
 
-// snapshotEvery bounds snapshot lag: SaveState writes a full snapshot
-// (compaction) only when state has advanced at least this many seqs
-// past the last snapshot. Between compactions SaveState is a cheap
-// checkpoint — the command journal, appended durably before apply, is
-// the record recovery replays (docs/engine-persistence.md, V25).
+// snapshotEvery bounds snapshot lag: SaveState compacts only when
+// state has advanced at least this many seqs past the snapshot tip.
+// Between compactions SaveState is a cheap checkpoint — the command
+// journal, appended durably before apply, is the record recovery
+// replays (docs/engine-persistence.md, V25). V27 compaction writes a
+// delta segment (changed records only), not a full snapshot.
 const snapshotEvery = 256
 
 // Store is the trading persistence port (memory + PostgreSQL, same
@@ -47,7 +48,9 @@ type MemoryStore struct {
 	epochs    map[string]int64
 	tokens    map[string]string
 	commands  map[string][]Command
-	snapshots map[string]Snapshot
+	snapshots map[string]Snapshot // base snapshot per symbol
+	deltas    map[string][]storedDelta
+	caches    map[string]snapshotCache
 	// checkpoints is the last seq SaveState accepted per symbol; it
 	// may run ahead of the snapshot seq by up to snapshotEvery-1.
 	checkpoints map[string]int64
@@ -58,6 +61,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		epochs: map[string]int64{}, tokens: map[string]string{},
 		commands: map[string][]Command{}, snapshots: map[string]Snapshot{},
+		deltas: map[string][]storedDelta{}, caches: map[string]snapshotCache{},
 		checkpoints: map[string]int64{},
 		markets:     map[string]Market{},
 	}
@@ -104,10 +108,14 @@ func (s *MemoryStore) CommandsAfter(_ context.Context, symbol string, afterSeq i
 	return out, nil
 }
 
-// SaveState is a checkpoint (V25): the journal is already durable, so
-// this marshals and stores a full snapshot only at compaction points
-// (no snapshot yet, or >= snapshotEvery seqs past the last one).
-// Epoch fencing and seq-regression checks run on every call.
+// SaveState is a checkpoint (V25/V27): the journal is already
+// durable, so this writes only at compaction points (no snapshot
+// yet, or >= snapshotEvery seqs past the snapshot tip). A compaction
+// writes a delta segment of changed records (V27); a full base
+// snapshot is written only for the first snapshot, after
+// maxDeltaChain deltas (rebase), or when the delta cache cannot be
+// trusted for this writer/state. Epoch fencing and seq-regression
+// checks run on every call.
 func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,31 +125,100 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 	if last, ok := s.checkpoints[symbol]; ok && st.Seq < last {
 		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
 	}
-	existing, ok := s.snapshots[symbol]
-	if ok && existing.Seq > st.Seq {
+	base, hasBase := s.snapshots[symbol]
+	tip := base.Seq
+	if ds := s.deltas[symbol]; len(ds) > 0 {
+		tip = ds[len(ds)-1].Seq
+	}
+	if hasBase && tip > st.Seq {
 		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
 	}
 	s.checkpoints[symbol] = st.Seq
-	if ok && st.Seq-existing.Seq < snapshotEvery {
+	if hasBase && st.Seq-tip < snapshotEvery {
+		st.dirtySave = nil
 		return nil // journal tail covers recovery; no marshal
 	}
-	raw, err := st.marshal()
-	if err != nil {
-		return err
+	cache := s.caches[symbol]
+	if hasBase && cache.primed && cache.epoch == epoch && cache.seq == tip &&
+		cache.chain < maxDeltaChain && !cache.countsRegressed(st) {
+		// Delta compaction: changed records only.
+		raw, err := buildDelta(symbol, cache, st).marshal()
+		if err != nil {
+			return err
+		}
+		s.deltas[symbol] = append(s.deltas[symbol], storedDelta{
+			Seq: st.Seq, PrevSeq: tip, Payload: raw,
+			Checksum: checksum(raw), UpdatedAt: now,
+		})
+		cache.seq = st.Seq
+		cache.chain++
+		cache.tradeCount = len(st.Trades)
+		cache.eventCount = len(st.Events)
+		cache.orderIDCount = len(st.OrderIDs)
+		cache.savedTradeCount = len(st.Trades)
+		cache.savedEventCount = len(st.Events)
+		s.caches[symbol] = cache
+	} else {
+		// First snapshot or rebase: full base, chain dropped, in one
+		// locked swap so base and chain can never tear apart.
+		raw, err := st.marshal()
+		if err != nil {
+			return err
+		}
+		s.snapshots[symbol] = Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
+			Checksum: checksum(raw), UpdatedAt: now}
+		delete(s.deltas, symbol)
+		s.caches[symbol] = primeCache(epoch, st.Seq, 0, st)
 	}
-	s.snapshots[symbol] = Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
-		Checksum: checksum(raw), UpdatedAt: now}
+	st.dirtyDelta, st.dirtySave = nil, nil
 	return nil
 }
 
+// LoadSnapshot reconstructs the snapshot tip: base (checksum
+// verified) plus every delta segment in chain order (each checksum
+// and prev_seq verified). A V26 base with no deltas loads unchanged.
+// The returned State is the canonical full-state JSON at the tip.
 func (s *MemoryStore) LoadSnapshot(_ context.Context, symbol string) (Snapshot, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap, ok := s.snapshots[symbol]
-	if ok && checksum(snap.State) != snap.Checksum {
+	base, ok := s.snapshots[symbol]
+	if !ok {
+		if len(s.deltas[symbol]) > 0 {
+			return Snapshot{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
+		}
+		return Snapshot{}, false, nil
+	}
+	if checksum(base.State) != base.Checksum {
 		return Snapshot{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
 	}
-	return snap, ok, nil
+	ds := s.deltas[symbol]
+	if len(ds) == 0 {
+		if st, err := unmarshalState(symbol, base.State); err == nil {
+			s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, 0, st)
+		}
+		return base, true, nil
+	}
+	st, err := unmarshalState(symbol, base.State)
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	if st.Seq != base.Seq {
+		return Snapshot{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
+	}
+	for _, sd := range ds {
+		d, err := parseDelta(symbol, st.Seq, sd)
+		if err != nil {
+			return Snapshot{}, false, err
+		}
+		applyDelta(st, d)
+	}
+	raw, err := st.marshal()
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, len(ds), st)
+	return Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
+		Checksum: checksum(raw), UpdatedAt: ds[len(ds)-1].UpdatedAt}, true, nil
 }
 
 // InsertMarket stores a runtime-created market (V21). Duplicates are

@@ -2446,3 +2446,60 @@ NO-GO.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V27 — Snapshot compaction cost (2026-12-17, branch `v27-snapshot-compaction`, not pushed)
+
+Base main `4c1be4b` (PR #17). Measure first
+(`docs/engine-persistence.md` V27): at 20,000 crossing iterations
+snapshot JSON 67.3 MB, marshal ~744 ms + checksum ~78 ms every
+256 seqs (ask mean 3.57 ms, p50 24 µs, max 1.91 s); PostgreSQL
+hash-diffed every order/trade per save (ask p50 18.2 → 49.6 ms,
+1,000 → 3,000 iterations). Rejected: struct-copy compare scan
+(39–96 ms/compaction at 40k orders), longer interval (spike stays
+O(history), replay tail grows), fragment assembly (still
+copy+checksum O(history), no PG jsonb win).
+
+Delivered: delta snapshot segments (v=1, dirty-tracked changed
+orders + appended trades/events/order-ids + client entries + halt;
+checksum + prev_seq chain verified; unknown version rejected;
+rebase every 64 segments in one tx/locked swap; unknown-outcome
+delta insert accepted only if byte-identical), migration 0027
+(`engine_snapshot_deltas` + demo twin), dirty-driven PG read-model
+upserts (epoch-bound cache primed by LoadSnapshot; unprimed
+fallback = V25 hash-diff + full base, once), V26-format bases load
+unchanged and take deltas on top. Replay bound unchanged (255
+commands), replay idempotent, stale-epoch checkpoints refused.
+No OpenAPI change, no new i18n keys (601/locale), fidelity
+117/4/10.
+
+Benchmark (sandbox only): 2000x medians same-day resting
+0.185 → **0.067 ms/op / 14,927/sec**, crossing 0.988 →
+**0.257 ms/op / 3,891/sec** (p50 ~unchanged); 20000x resting
+0.847 → **0.071 ms/op**, crossing 5.506 → **0.437 ms/op**; PG
+3,000 crossing ask mean 63.5 → **3.79 ms**, flat vs history.
+Remaining spike: rebase full marshal once per 16,384 seqs. No
+production claim.
+
+Verified (exact): gofmt clean; go vet pass; go test **192 PASS +
+8 SKIP** without PG, **200/200** with live PostgreSQL 16 (fresh
+`velix_v27_fresh`, migrate 27/27 then "no pending migrations");
+govulncheck **no vulnerabilities found**; npm build pass, npm
+test 25/25; API smoke PG-backed 14/14 + restart phase 5/5; locale
+matrix re-run (6 browsers; a cell restart at 62/1,179 cells killed PostgreSQL/API/Vite, resumed from checkpoint against the in-memory API): **1,179/1,179, 131/131 in every locale, 0 failures**; key parity 601/601 (script log still prints the stale hardcoded "452 keys" label — the assertion compares the real sets); invalid-locale probes 400, aliases normalise (`zh` 200 fallback true, `en-US` 200 fallback false). Screenshots (1440x900) in
+`~/workspace/your_files/velix-v27-screenshots/`: standard 4 +
+trader spot + Orders & history post-restart (partially_filled
+40% + canceled, signed in, visually verified).
+
+Failed / unrun (honest): CI not live (V14 403 stands, no
+`ci.yml` in this commit); no LICENSE (owner decision); PG17 not
+re-run (PG16 verified; V23 verified PG17 184/184); cell restart
+during locale matrix killed PG/API/Vite, matrix resumed on
+in-memory API (PG verification completed before restart);
+native-speaker review not done; benchmark sandbox-only. No
+custody/launch-gate/production change; gates BLOCKED, pilot
+NO-GO.
+
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

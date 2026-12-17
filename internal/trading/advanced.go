@@ -154,7 +154,11 @@ func (s *Service) processTriggers(ctx context.Context, m Market, st *engineState
 		var next *Order
 		for _, o := range st.pending {
 			// Update trailing extremes for every pending order.
+			peak := o.PeakTicks
 			_ = effectiveTrigger(o, last)
+			if o.PeakTicks != peak {
+				st.touch(o)
+			}
 			if next == nil && triggerMet(o, last) {
 				next = o
 			}
@@ -163,6 +167,7 @@ func (s *Service) processTriggers(ctx context.Context, m Market, st *engineState
 			return nil
 		}
 		st.pendingRemove(next)
+		st.touch(next)
 		next.Status = OrderOpen
 		triggered := now
 		next.TriggeredAt = &triggered
