@@ -2577,3 +2577,57 @@ NO-GO.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V29 — Hot-state history archival (2026-12-17, branch `v29-hot-archival`, not pushed)
+
+Delivered: bounded hot engine state — terminal orders placed
+>8,192 seqs ago and trades/events beyond the most recent 8,192
+evict at snapshot compaction in the same PG transaction / locked
+memory swap as the snapshot write; active orders never evict.
+Archive = PG read models + `engine_archived_events` (migration
+0029 incl. demo twins, `orders.client_hash`, `trades.ordinal`) or
+memory-store append-only archive file + offset index. Service
+history reads merge archive + hot (hot wins): orders/detail/
+fills/own+recent trades/ticker/candles/events identical to
+pre-archival; client-id idempotency preserved exactly via
+archived hash; cancel semantics unchanged. Delta segments v2
+(evictions + absolute bases/totals, gap-checked); v1 segments and
+V28 bases load unchanged and archive on first compaction.
+Consumer inventory + design in `docs/engine-persistence.md` (V29).
+Fidelity unchanged 117/4/10; no OpenAPI change; i18n 601/locale.
+
+Soak re-run (sandbox only): in-memory 200k hot bounded 6,681
+orders/symbol (73,319 archived), base 81.4 -> 12.9 MB, RSS
+1,899 -> 1,245 MB, max latency 4.50 s -> 294 ms, recovery
+6.69 -> 6.26 s, invariants PASS incl. merged orders = placed.
+PG 100k: 126 cmd/s, heap 198 -> 51 MB, RSS 264 -> 89 MB, hot
+orders 80,000 -> 13,234, recovery 11.37 -> 8.46 s, invariants
+PASS. Benchmark 2000x medians under load ~5.5: resting
+0.108 ms/op p50 22.0 us, crossing 0.402 ms/op p50 70.5 us (p50
+better than V28 both paths; means contention-bound).
+
+Verified (exact): gofmt clean; go vet pass; go test **198 PASS +
+11 SKIP** without PG, **208 PASS + 1 SKIP** (soak) with live
+PostgreSQL 16; fresh migrate **29/29** then "no pending
+migrations"; govulncheck **no vulnerabilities found**; npm build
+pass, npm test 25/25; API smoke PG-backed 14/14 + restart phase
+6/6 (incl. order-history check); locale matrix **1,179/1,179**.
+Screenshots (1440x900) in
+`~/workspace/your_files/velix-v29-screenshots/`: standard 4 +
+trader spot + Orders & history post-restart (partially_filled
+40% + canceled, signed in, visually verified).
+
+Failed / unrun (honest): total heap not flat — ledger memory
+store + delta chain + journal window + archive index still grow
+(slope recorded); history merge queries O(history) per call;
+`market_data_events` duplicate write retained; PG per-command
+transaction-count cost recorded, not batched; CI not live (V14
+403, no `ci.yml` in this commit); no LICENSE (owner decision);
+PG17 not re-run (PG16 verified; V23 verified PG17);
+native-speaker review not done. No custody/launch-gate/
+production change; gates BLOCKED, pilot NO-GO.
+
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

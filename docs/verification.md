@@ -2597,3 +2597,132 @@ Raw V28 runs: resting ms/op 0.145/0.079/0.064; crossing
 Snapshot push must carry the delta only; verify the PR file list
 matches the intended delta exactly. Not pushed; push/merge awaits
 user approval (one commit, push, merge).
+
+## V29 — Hot-state history archival (2026-12-17, branch `v29-hot-archival`, not pushed)
+
+Base main `e9a4f63` (PR #19 merge), verified fresh via connector
+before basing. Goal: bound hot engine state (the V28 soak's
+recorded next lever: heap linear in total history because hot
+state retained every order/trade/event/client-index entry).
+Consumer inventory, design and window semantics:
+`docs/engine-persistence.md` (V29 section). Sandbox numbers only;
+cell under concurrent load from other projects.
+
+### Design (as implemented)
+
+- Hot windows per symbol: terminal orders placed >8,192 seqs ago
+  and trades/events beyond the most recent 8,192 evict at snapshot
+  compaction, in the same PostgreSQL transaction / locked memory
+  swap as the snapshot write and journal prune. Active orders
+  never evict. Eviction is a pure function of state + window, so
+  recovery reconstructs byte-identical hot state; a failed durable
+  write undoes the eviction (tested).
+- Archive: PostgreSQL read models (orders/trades payloads) +
+  `engine_archived_events` by absolute ordinal with exact payload
+  text (migration 0029 incl. demo twins; `orders.client_hash` and
+  `trades.ordinal` columns written at eviction/upsert). Memory
+  store: append-only JSON-lines archive file per symbol in a temp
+  dir + offset index (documented equivalent; in-memory fallback
+  if the temp dir cannot be created, asserted not taken in tests).
+- Service history reads merge archive + hot (hot wins): Orders,
+  OrderByID, OwnTrades, RecentTrades, AllTrades, FillsForOrder
+  (existing 10,000-recent bound unchanged), Ticker 24h, Candles,
+  EventsAfter. Client-id idempotency preserved exactly via
+  archived hash (replay + clash tested); cancel of archived order
+  returns the same ErrOrderState/ErrNotFound as hot terminal.
+- Delta segments v2 (evicted ids/client keys, absolute
+  bases/totals/append offsets, gap-checked reconstruction); v1
+  segments and V28 full-history bases load unchanged, first V29
+  compaction archives from them (fixture-tested).
+- New tests: `TestV29ArchivalEvictionAndQueries`,
+  `TestV29RestartAfterArchival`, `TestV29EvictionUndo`,
+  `TestV29OldFormatBaseArchival`, `TestPostgresArchival` (live PG:
+  client_hash/ordinal/archived-event rows, merged queries,
+  idempotent replay, restart byte-identical). V25-V28 tests green
+  unweakened.
+
+### Soak re-run (same harness, V28 -> V29)
+
+In-memory, 200,000 commands: hot state bounded 6,681 orders /
+8,240 trades / 8,399 events per symbol (73,319 orders / 21,760
+trades / 121,601 events archived per symbol; merged orders =
+placed 80,000/symbol asserted); base snapshot 81.4 -> 12.9 MB
+per symbol; heap 1,192 -> 1,088 MB, RSS 1,899 -> 1,245 MB; max
+latency 4.50 s -> 294 ms; final window 4,531 cmd/s, p50 32 us,
+p95 123 us; recovery 6.69 -> 6.26 s; invariants PASS. Remaining
+heap slope (~4.4 KB/command, 100k->200k samples) is ledger memory
+store + delta-chain payloads + journal window + archive index,
+recorded in `docs/engine-persistence.md`.
+
+PostgreSQL, 100,000 commands: 126 cmd/s overall (V28 76; cell
+contention differs, p50 4.0 vs 6.4 ms, p95 ~37 vs ~49 ms); heap
+198 -> 51 MB, RSS 264 -> 89 MB; hot orders 80,000 -> 13,234
+total; recovery 11.37 -> 8.46 s; window max 382-509 ms (V28
+201 ms; compaction now writes archive rows); storage:
+engine_commands 32,926 rows bounded, snapshots ~0 MB, deltas
+390 rows / 35.2 MB, orders 80,000 / 152.0 MB, trades 30,000 /
+46.8 MB, market_data_events 130,000 / 41.6 MB (duplicate write
+retained for compatibility, retirement recorded),
+engine_archived_events 113,410 / 30.9 MB; invariants PASS incl.
+merged completeness.
+
+### Benchmark vs V28 (2000x, 3 runs, medians, sandbox only)
+
+Cell load ~5.5 during runs (1.5-CPU cell, other projects):
+resting 0.108 ms/op, 9,246/sec, p50 22.0 us (V28 0.079,
+12,678/sec, p50 34.7 us); crossing 0.402 ms/op, 2,490/sec,
+p50 70.5 us (V28 0.271, 3,687/sec, p50 102.9 us). p50 improved
+on both paths; means are contention-bound at this load and
+archival does not trigger at benchmark scale (window 8,192 >
+2,000 iterations; eviction scan skipped while cutoff <= 0, archive
+idempotency lookup short-circuits before any eviction). No
+production claim.
+
+### Verified (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass (Go 1.27.5).
+- `go test ./...` without PG: **198 PASS + 11 SKIP, 0 FAIL**.
+  With live PostgreSQL 16: **208 PASS + 1 SKIP** (soak), 0 FAIL.
+- Fresh migrate: **29/29 applied**, second run "no pending
+  migrations".
+- `govulncheck ./...`: **No vulnerabilities found.**
+- `npm run build` pass; `npm test` **25/25**.
+- API smoke PG-backed (strategies on, ETHUSDT sandbox, explorer
+  template): phase 1 **14/14**, API restarted, phase 2 **6/6**
+  (open order survives identical, canceled stays canceled, order
+  history has partial+canceled, depth correct; coverage unchanged
+  38/1/1, 34/1/0, 35/5/0; `trade_ready:false`).
+- Locale matrix: **1,179/1,179, 131/131 every locale, 0 failures**; key parity 601/601; invalid-locale 400, aliases normalise.
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v29-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in,
+  visually verified). No pack preview images used.
+
+### Failed / unrun (honest) — V29
+
+- Total process heap is not flat: hot engine state is bounded,
+  but ledger memory store, delta-chain payloads, journal window
+  and archive offset index still grow (slope recorded above).
+  Ledger archival and delta-chain payload reduction are separate
+  levers.
+- History merge queries are O(history) per call (archive scan /
+  read-model query), as the in-memory scans were before; indexing
+  those reads is a separate lever. `market_data_events` duplicate
+  write retained; retiring it is a follow-up.
+- PostgreSQL per-command cost remains transaction-count bound;
+  batching recorded, not attempted.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No LICENSE added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V29 (PG16 verified; V23 verified
+  PG17). Native-speaker review not done; 601 keys/locale.
+- No custody, launch-gate, or production change; no live
+  Custodium/Ourbit/SMTP. Gates BLOCKED, pilot NO-GO.
+
+**Push caution:** this commit does NOT contain
+`.github/workflows/ci.yml` — nothing to exclude on that front.
+Snapshot push must carry the delta only; verify the PR file list
+matches the intended delta exactly. Not pushed; push/merge awaits
+user approval (one commit, push, merge).

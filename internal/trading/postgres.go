@@ -36,6 +36,10 @@ type PostgresStore struct {
 	// behind the snapshot tip (V28; tests shrink it). The floor
 	// itself is durable in engine_writers.journal_floor.
 	journalRetention int64
+	// Hot-state archival windows (V29; tests shrink them).
+	hotOrderWindow int64
+	hotTradeWindow int64
+	hotEventWindow int64
 }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
@@ -46,6 +50,9 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 		caches:           map[string]snapshotCache{},
 		epochs:           map[string]int64{},
 		journalRetention: defaultJournalRetention,
+		hotOrderWindow:   defaultHotOrderWindow,
+		hotTradeWindow:   defaultHotTradeWindow,
+		hotEventWindow:   defaultHotEventWindow,
 	}
 }
 
@@ -164,7 +171,7 @@ func upsertOrderTx(ctx context.Context, tx pgx.Tx, o *Order) error {
 	return nil
 }
 
-func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade) error {
+func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade, ordinal int64) error {
 	payload, _ := json.Marshal(tr)
 	var journalID any
 	if tr.JournalID != "" {
@@ -173,13 +180,14 @@ func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO trades
 		(id, symbol, seq, price_ticks, qty_lots, base_amount, quote_amount,
 		 maker_order_id, taker_order_id, buyer_uid, seller_uid,
-		 buyer_fee_base, seller_fee_quote, journal_id, payload, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6::numeric,$7::numeric,$8,$9,$10,$11,$12::numeric,$13::numeric,$14,$15::jsonb,$16)
-		ON CONFLICT (id) DO UPDATE SET journal_id=EXCLUDED.journal_id, payload=EXCLUDED.payload`,
+		 buyer_fee_base, seller_fee_quote, journal_id, payload, created_at, ordinal)
+		VALUES ($1,$2,$3,$4,$5,$6::numeric,$7::numeric,$8,$9,$10,$11,$12::numeric,$13::numeric,$14,$15::jsonb,$16,$17)
+		ON CONFLICT (id) DO UPDATE SET journal_id=EXCLUDED.journal_id, payload=EXCLUDED.payload,
+			ordinal=COALESCE(EXCLUDED.ordinal, trades.ordinal)`,
 		tr.ID, tr.Symbol, tr.Seq, tr.PriceTicks, tr.QtyLots, tr.BaseAmount.String(),
 		tr.QuoteAmount.String(), tr.MakerOrderID, tr.TakerOrderID, tr.BuyerUID, tr.SellerUID,
 		tr.BuyerFeeBase.String(), tr.SellerFeeQuote.String(), journalID, string(payload),
-		tr.CreatedAt); err != nil {
+		tr.CreatedAt, ordinal); err != nil {
 		return err
 	}
 	return nil
@@ -210,7 +218,8 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 	}
 	cache := s.caches[symbol]
 	primed := cache.primed && cache.epoch == epoch && !cache.countsRegressed(st) &&
-		len(st.Trades) >= cache.savedTradeCount && len(st.Events) >= cache.savedEventCount
+		st.tradeTotal() >= cache.savedTradeCount && st.eventTotal() >= cache.savedEventCount &&
+		cache.savedTradeCount >= st.TradeBase && cache.savedEventCount >= st.EventBase
 
 	// Read-model upserts. Cache updates apply only after commit.
 	pendingOrders := map[string]string{}
@@ -228,8 +237,8 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				return err
 			}
 		}
-		for _, tr := range st.Trades[cache.savedTradeCount:] {
-			if err := upsertTradeTx(ctx, tx, tr); err != nil {
+		for i, tr := range st.Trades[cache.savedTradeCount-st.TradeBase:] {
+			if err := upsertTradeTx(ctx, tx, tr, cache.savedTradeCount+int64(i)); err != nil {
 				return err
 			}
 		}
@@ -249,22 +258,22 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			}
 		}
 		knownTrades := s.tradeHashes[symbol]
-		for _, tr := range st.Trades {
+		for i, tr := range st.Trades {
 			payload, _ := json.Marshal(tr)
 			hash := checksum(string(payload))
 			if knownTrades[tr.ID] == hash {
 				continue
 			}
 			pendingTrades[tr.ID] = hash
-			if err := upsertTradeTx(ctx, tx, tr); err != nil {
+			if err := upsertTradeTx(ctx, tx, tr, st.TradeBase+int64(i)); err != nil {
 				return err
 			}
 		}
 	}
 	// Events are append-only; insert only the unpersisted tail.
-	eventFrom := 0
+	eventFrom := int64(0)
 	if primed {
-		eventFrom = cache.savedEventCount
+		eventFrom = cache.savedEventCount - st.EventBase
 	}
 	for _, e := range st.Events[eventFrom:] {
 		payload := e.Payload
@@ -308,10 +317,24 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 	}
 	compact := !hasBase || st.Seq-tip >= snapshotEvery
 	rebased := false
+	var ev *eviction
 	if compact {
+		// Hot-state archival (V29): read-model upserts above cover
+		// every hot record in this transaction, so eviction can
+		// archive the full window excess. Archive writes, snapshot
+		// write and journal prune commit together or not at all;
+		// on error the eviction is undone so live hot state never
+		// diverges from the durable snapshot+archive.
+		ev = evictHistory(st, s.hotOrderWindow, s.hotTradeWindow, s.hotEventWindow,
+			st.tradeTotal(), st.eventTotal())
+		if err := s.archiveEvictionTx(ctx, tx, symbol, ev); err != nil {
+			ev.undo(st)
+			return err
+		}
 		if primed && hasBase && chain < maxDeltaChain && cache.seq == tip {
-			raw, err := buildDelta(symbol, cache, st).marshal()
+			raw, err := buildDelta(symbol, cache, st, ev).marshal()
 			if err != nil {
+				ev.undo(st)
 				return err
 			}
 			tag, err := tx.Exec(ctx, `INSERT INTO engine_snapshot_deltas
@@ -320,6 +343,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				ON CONFLICT (symbol, seq) DO NOTHING`,
 				symbol, st.Seq, tip, raw, checksum(raw), now)
 			if err != nil {
+				ev.undo(st)
 				return err
 			}
 			if tag.RowsAffected() == 0 {
@@ -329,9 +353,11 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 				var existing string
 				if err := tx.QueryRow(ctx, `SELECT checksum FROM engine_snapshot_deltas
 					WHERE symbol=$1 AND seq=$2`, symbol, st.Seq).Scan(&existing); err != nil {
+					ev.undo(st)
 					return err
 				}
 				if existing != checksum(raw) {
+					ev.undo(st)
 					return fmt.Errorf("%w: snapshot delta conflict at seq %d", ErrValidation, st.Seq)
 				}
 			}
@@ -339,6 +365,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		} else {
 			raw, err := st.marshal()
 			if err != nil {
+				ev.undo(st)
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO engine_snapshots (symbol, seq, state, checksum, updated_at)
@@ -347,9 +374,11 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 					checksum=EXCLUDED.checksum, updated_at=EXCLUDED.updated_at
 				WHERE engine_snapshots.seq <= EXCLUDED.seq`,
 				symbol, st.Seq, raw, checksum(raw), now); err != nil {
+				ev.undo(st)
 				return err
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM engine_snapshot_deltas WHERE symbol=$1`, symbol); err != nil {
+				ev.undo(st)
 				return err
 			}
 			rebased = true
@@ -363,16 +392,25 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		if through := st.Seq - s.journalRetention; through > 0 {
 			if _, err := tx.Exec(ctx, `DELETE FROM engine_commands
 				WHERE symbol=$1 AND seq<=$2`, symbol, through); err != nil {
+				ev.undo(st)
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE engine_writers
 				SET journal_floor=GREATEST(journal_floor,$2) WHERE symbol=$1`,
 				symbol, through); err != nil {
+				ev.undo(st)
 				return err
 			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
+		if ev != nil {
+			// Unknown outcome: if the commit landed, the next
+			// compaction rebases (cache tip stale) and archive
+			// writes are idempotent; if it did not, undo keeps
+			// live state exact. Either way queries stay correct.
+			ev.undo(st)
+		}
 		return err
 	}
 	if s.orderHashes[symbol] == nil {
@@ -398,8 +436,8 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		st.dirtyDelta, st.dirtySave = nil, nil
 	} else {
 		if primed {
-			cache.savedTradeCount = len(st.Trades)
-			cache.savedEventCount = len(st.Events)
+			cache.savedTradeCount = st.tradeTotal()
+			cache.savedEventCount = st.eventTotal()
 			s.caches[symbol] = cache
 		}
 		st.dirtySave = nil
@@ -481,7 +519,9 @@ func (s *PostgresStore) loadState(ctx context.Context, symbol string) (*engineSt
 		if err != nil {
 			return nil, time.Time{}, false, err
 		}
-		applyDelta(st, d)
+		if err := applyDelta(st, d); err != nil {
+			return nil, time.Time{}, false, err
+		}
 	}
 	s.caches[symbol] = primeCache(s.epochs[symbol], snap.Seq, len(deltas), st)
 	updated := snap.UpdatedAt
@@ -561,6 +601,229 @@ func (s *PostgresStore) ListMarkets(ctx context.Context) ([]Market, error) {
 			return nil, err
 		}
 		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// archiveEvictionTx writes one eviction set to the archive inside
+// the compaction transaction (V29): evicted orders upserted with
+// their client payload hash, evicted trades upserted with absolute
+// ordinal, evicted events inserted by ordinal with exact payload
+// text (market_data_events cannot represent same-seq same-type
+// events). All idempotent under retry.
+func (s *PostgresStore) archiveEvictionTx(ctx context.Context, tx pgx.Tx, symbol string, ev *eviction) error {
+	for _, o := range ev.orders {
+		if err := upsertOrderTx(ctx, tx, o); err != nil {
+			return err
+		}
+		key := o.OwnerUID + "|" + o.ClientOrderID
+		if _, err := tx.Exec(ctx, `UPDATE orders SET client_hash=$2 WHERE id=$1`,
+			o.ID, ev.clientHashes[key]); err != nil {
+			return err
+		}
+	}
+	for i, tr := range ev.trades {
+		if err := upsertTradeTx(ctx, tx, tr, ev.tradeBase+int64(i)); err != nil {
+			return err
+		}
+	}
+	for i, e := range ev.events {
+		if _, err := tx.Exec(ctx, `INSERT INTO engine_archived_events
+			(symbol, ordinal, seq, type, payload, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (symbol, ordinal) DO NOTHING`,
+			symbol, ev.eventBase+int64(i), e.Seq, e.Type, e.Payload, e.CreatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Archive queries (V29) over the read models. Orders/trades are a
+// superset including hot rows (service merge dedups, hot wins);
+// limit-bearing trade queries filter below the cached archive base
+// when primed so the limit applies to the evicted set exactly.
+
+// archiveEmpty reports whether the primed cache proves nothing has
+// been evicted yet, so archive queries can skip the database
+// (PlaceOrder idempotency checks this on every order).
+func (s *PostgresStore) archiveEmpty(symbol string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cache := s.caches[symbol]
+	return cache.primed && cache.orderIDBase == 0 && cache.tradeBase == 0 && cache.eventBase == 0
+}
+
+func (s *PostgresStore) ArchivedOrders(ctx context.Context, symbol, ownerUID string) ([]*Order, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, nil
+	}
+	query := `SELECT payload FROM orders WHERE symbol=$1`
+	args := []any{symbol}
+	if ownerUID != "" {
+		query += ` AND owner_uid=$2`
+		args = append(args, ownerUID)
+	}
+	query += ` ORDER BY seq`
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Order
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		var o Order
+		if err := json.Unmarshal(payload, &o); err != nil {
+			return nil, err
+		}
+		out = append(out, &o)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ArchivedOrder(ctx context.Context, symbol, orderID string) (*Order, bool, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, false, nil
+	}
+	var payload []byte
+	err := s.Pool.QueryRow(ctx, `SELECT payload FROM orders WHERE symbol=$1 AND id=$2`,
+		symbol, orderID).Scan(&payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var o Order
+	if err := json.Unmarshal(payload, &o); err != nil {
+		return nil, false, err
+	}
+	return &o, true, nil
+}
+
+func (s *PostgresStore) ArchivedClientOrder(ctx context.Context, symbol, ownerUID, clientOrderID string) (*Order, string, bool, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, "", false, nil
+	}
+	var payload []byte
+	var hash string
+	err := s.Pool.QueryRow(ctx, `SELECT payload, client_hash FROM orders
+		WHERE symbol=$1 AND owner_uid=$2 AND client_order_id=$3`,
+		symbol, ownerUID, clientOrderID).Scan(&payload, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", false, nil
+	}
+	if err != nil {
+		return nil, "", false, err
+	}
+	var o Order
+	if err := json.Unmarshal(payload, &o); err != nil {
+		return nil, "", false, err
+	}
+	return &o, hash, true, nil
+}
+
+func (s *PostgresStore) archivedTradesQuery(ctx context.Context, query string, args ...any) ([]Trade, error) {
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Trade
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		var tr Trade
+		if err := json.Unmarshal(payload, &tr); err != nil {
+			return nil, err
+		}
+		out = append(out, tr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sortTradesChronological(out)
+	return out, nil
+}
+
+func (s *PostgresStore) ArchivedTrades(ctx context.Context, symbol string) ([]Trade, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, nil
+	}
+	return s.archivedTradesQuery(ctx,
+		`SELECT payload FROM trades WHERE symbol=$1 ORDER BY seq`, symbol)
+}
+
+func (s *PostgresStore) ArchivedTradesSince(ctx context.Context, symbol string, since time.Time) ([]Trade, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, nil
+	}
+	return s.archivedTradesQuery(ctx,
+		`SELECT payload FROM trades WHERE symbol=$1 AND created_at>=$2 ORDER BY seq`,
+		symbol, since)
+}
+
+// archivedTradesLimited serves newest-first limit queries. When the
+// snapshot cache is primed the ordinal filter restricts to the
+// evicted set so LIMIT is exact; unprimed it fetches all matches
+// and the caller limits after merging (correct, just larger).
+func (s *PostgresStore) archivedTradesLimited(ctx context.Context, symbol, filter string, filterArgs []any, limit int) ([]Trade, error) {
+	s.mu.Lock()
+	cache := s.caches[symbol]
+	s.mu.Unlock()
+	args := []any{symbol}
+	args = append(args, filterArgs...)
+	query := `SELECT payload FROM trades WHERE symbol=$1` + filter
+	if cache.primed {
+		args = append(args, cache.tradeBase)
+		query += fmt.Sprintf(` AND ordinal IS NOT NULL AND ordinal<$%d`, len(args))
+		query += ` ORDER BY seq DESC`
+		if limit > 0 {
+			args = append(args, limit)
+			query += fmt.Sprintf(` LIMIT $%d`, len(args))
+		}
+	} else {
+		query += ` ORDER BY seq`
+	}
+	trades, err := s.archivedTradesQuery(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return newestTrades(trades, limit), nil
+}
+
+func (s *PostgresStore) ArchivedOwnTrades(ctx context.Context, symbol, ownerUID string, limit int) ([]Trade, error) {
+	return s.archivedTradesLimited(ctx, symbol,
+		` AND (buyer_uid=$2 OR seller_uid=$2)`, []any{ownerUID}, limit)
+}
+
+func (s *PostgresStore) ArchivedRecentTrades(ctx context.Context, symbol string, limit int) ([]Trade, error) {
+	return s.archivedTradesLimited(ctx, symbol, ``, nil, limit)
+}
+
+func (s *PostgresStore) ArchivedEventsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Event, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT seq, type, payload, created_at
+		FROM engine_archived_events WHERE symbol=$1 AND seq>$2 ORDER BY ordinal`,
+		symbol, afterSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		e := Event{Symbol: symbol}
+		if err := rows.Scan(&e.Seq, &e.Type, &e.Payload, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

@@ -23,6 +23,15 @@ type engineState struct {
 	ClientIndex map[string]string `json:"client_index"` // owner|client -> order id
 	ClientHash  map[string]string `json:"client_hash"`
 
+	// Absolute archive bases (V29, serialised, omitempty so V28
+	// bases marshal identically): counts of trades/events/order-ids
+	// evicted to the archive. Hot slices are the suffix starting at
+	// these absolute indices; totals are base+len. See
+	// docs/engine-persistence.md V29.
+	TradeBase   int64 `json:"trade_base,omitempty"`
+	EventBase   int64 `json:"event_base,omitempty"`
+	OrderIDBase int64 `json:"order_id_base,omitempty"`
+
 	// Derived indexes (V26, never serialised; rebuilt lazily after a
 	// snapshot load by ensureIndex, then maintained at every order
 	// insertion/status transition). They exist so matching, expiry
@@ -102,8 +111,15 @@ func priorityLess(side Side, a, b *Order) bool {
 	return a.Seq < b.Seq
 }
 
-// ensureIndex rebuilds the derived indexes from Orders/OrderIDs after
-// a snapshot load. No-op once built.
+func (st *engineState) tradeTotal() int64   { return st.TradeBase + int64(len(st.Trades)) }
+func (st *engineState) eventTotal() int64   { return st.EventBase + int64(len(st.Events)) }
+func (st *engineState) orderIDTotal() int64 { return st.OrderIDBase + int64(len(st.OrderIDs)) }
+
+// ensureIndex rebuilds the derived indexes from Orders after a
+// snapshot load. No-op once built. Iterates the Orders map, not
+// OrderIDs: V29 archival may drop an active order's id from the
+// retained OrderIDs suffix, but active orders are never evicted
+// from the map.
 func (st *engineState) ensureIndex() {
 	if st.indexed {
 		return
@@ -114,11 +130,7 @@ func (st *engineState) ensureIndex() {
 	st.inPending = map[string]bool{}
 	st.expiry = nil
 	st.expirySet = map[string]bool{}
-	for _, id := range st.OrderIDs {
-		o := st.Orders[id]
-		if o == nil {
-			continue
-		}
+	for _, o := range st.Orders {
 		switch {
 		case o.Status.Resting():
 			st.book[o.Side] = append(st.book[o.Side], o)
@@ -130,6 +142,7 @@ func (st *engineState) ensureIndex() {
 			st.pushExpiry(o)
 		}
 	}
+	sort.Slice(st.pending, func(i, j int) bool { return st.pending[i].Seq < st.pending[j].Seq })
 	for side, orders := range st.book {
 		sort.Slice(orders, func(i, j int) bool {
 			return priorityLess(side, orders[i], orders[j])

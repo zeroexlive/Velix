@@ -56,6 +56,20 @@ type Store interface {
 	// registry). ListMarkets returns every stored market row.
 	InsertMarket(ctx context.Context, m Market) error
 	ListMarkets(ctx context.Context) ([]Market, error)
+	// Archive queries (V29): records evicted from hot state.
+	// PostgreSQL answers from the read models, a superset that
+	// includes hot rows; the service merge dedups with hot
+	// winning. The memory store answers the exact evicted set.
+	// Orders are placement order; trades chronological unless the
+	// name says otherwise.
+	ArchivedOrders(ctx context.Context, symbol, ownerUID string) ([]*Order, error)
+	ArchivedOrder(ctx context.Context, symbol, orderID string) (*Order, bool, error)
+	ArchivedClientOrder(ctx context.Context, symbol, ownerUID, clientOrderID string) (*Order, string, bool, error)
+	ArchivedTrades(ctx context.Context, symbol string) ([]Trade, error)
+	ArchivedOwnTrades(ctx context.Context, symbol, ownerUID string, limit int) ([]Trade, error) // newest first
+	ArchivedRecentTrades(ctx context.Context, symbol string, limit int) ([]Trade, error)        // newest first
+	ArchivedTradesSince(ctx context.Context, symbol string, since time.Time) ([]Trade, error)
+	ArchivedEventsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Event, error)
 }
 
 func checksum(raw string) string {
@@ -81,6 +95,12 @@ type MemoryStore struct {
 	// snapshot tip (tests shrink it).
 	journalFloor     map[string]int64
 	journalRetention int64
+	// Hot-state archival (V29): archive of evicted records and the
+	// hot windows (tests shrink them).
+	archive        *memoryArchive
+	hotOrderWindow int64
+	hotTradeWindow int64
+	hotEventWindow int64
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -92,6 +112,10 @@ func NewMemoryStore() *MemoryStore {
 		markets:          map[string]Market{},
 		journalFloor:     map[string]int64{},
 		journalRetention: defaultJournalRetention,
+		archive:          newMemoryArchive(),
+		hotOrderWindow:   defaultHotOrderWindow,
+		hotTradeWindow:   defaultHotTradeWindow,
+		hotEventWindow:   defaultHotEventWindow,
 	}
 }
 
@@ -184,12 +208,24 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 		st.dirtySave = nil
 		return nil // journal tail covers recovery; no marshal
 	}
+	// Hot-state archival (V29): evict terminal history beyond the
+	// hot windows and append it to the archive before writing the
+	// snapshot, all under this lock. On any failure the eviction
+	// is undone so hot state never diverges from the durable
+	// snapshot+archive.
+	ev := evictHistory(st, s.hotOrderWindow, s.hotTradeWindow, s.hotEventWindow,
+		st.tradeTotal(), st.eventTotal())
+	if err := s.archive.appendEviction(symbol, ev); err != nil {
+		ev.undo(st)
+		return err
+	}
 	cache := s.caches[symbol]
 	if hasBase && cache.primed && cache.epoch == epoch && cache.seq == tip &&
 		cache.chain < maxDeltaChain && !cache.countsRegressed(st) {
 		// Delta compaction: changed records only.
-		raw, err := buildDelta(symbol, cache, st).marshal()
+		raw, err := buildDelta(symbol, cache, st, ev).marshal()
 		if err != nil {
+			ev.undo(st)
 			return err
 		}
 		s.deltas[symbol] = append(s.deltas[symbol], storedDelta{
@@ -198,17 +234,18 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 		})
 		cache.seq = st.Seq
 		cache.chain++
-		cache.tradeCount = len(st.Trades)
-		cache.eventCount = len(st.Events)
-		cache.orderIDCount = len(st.OrderIDs)
-		cache.savedTradeCount = len(st.Trades)
-		cache.savedEventCount = len(st.Events)
+		cache.tradeCount = st.tradeTotal()
+		cache.eventCount = st.eventTotal()
+		cache.orderIDCount = st.orderIDTotal()
+		cache.savedTradeCount = st.tradeTotal()
+		cache.savedEventCount = st.eventTotal()
 		s.caches[symbol] = cache
 	} else {
 		// First snapshot or rebase: full base, chain dropped, in one
 		// locked swap so base and chain can never tear apart.
 		raw, err := st.marshal()
 		if err != nil {
+			ev.undo(st)
 			return err
 		}
 		s.snapshots[symbol] = Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
@@ -252,7 +289,9 @@ func (s *MemoryStore) loadStateLocked(symbol string) (*engineState, time.Time, b
 		if err != nil {
 			return nil, time.Time{}, false, err
 		}
-		applyDelta(st, d)
+		if err := applyDelta(st, d); err != nil {
+			return nil, time.Time{}, false, err
+		}
 	}
 	s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, len(ds), st)
 	updated := base.UpdatedAt
@@ -325,4 +364,79 @@ func commandHash(cmd Command) string {
 		Halted  *bool
 	}{cmd.Kind, cmd.Order, cmd.OrderID, cmd.OwnerUID, cmd.Halted})
 	return checksum(string(raw))
+}
+
+// Archive queries (V29) over the memory store's evicted-record
+// archive. Exact evicted set; see archive.go.
+func (s *MemoryStore) ArchivedOrders(_ context.Context, symbol, ownerUID string) ([]*Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.orders(symbol, ownerUID)
+}
+
+func (s *MemoryStore) ArchivedOrder(_ context.Context, symbol, orderID string) (*Order, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.order(symbol, orderID)
+}
+
+func (s *MemoryStore) ArchivedClientOrder(_ context.Context, symbol, ownerUID, clientOrderID string) (*Order, string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.clientOrder(symbol, ownerUID, clientOrderID)
+}
+
+func (s *MemoryStore) ArchivedTrades(_ context.Context, symbol string) ([]Trade, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.trades(symbol, nil)
+}
+
+func (s *MemoryStore) ArchivedOwnTrades(_ context.Context, symbol, ownerUID string, limit int) ([]Trade, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	trades, err := s.archive.trades(symbol, func(tr Trade) bool {
+		return tr.BuyerUID == ownerUID || tr.SellerUID == ownerUID
+	})
+	if err != nil {
+		return nil, err
+	}
+	return newestTrades(trades, limit), nil
+}
+
+func (s *MemoryStore) ArchivedRecentTrades(_ context.Context, symbol string, limit int) ([]Trade, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	trades, err := s.archive.trades(symbol, nil)
+	if err != nil {
+		return nil, err
+	}
+	return newestTrades(trades, limit), nil
+}
+
+func (s *MemoryStore) ArchivedTradesSince(_ context.Context, symbol string, since time.Time) ([]Trade, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.trades(symbol, func(tr Trade) bool {
+		return !tr.CreatedAt.Before(since)
+	})
+}
+
+func (s *MemoryStore) ArchivedEventsAfter(_ context.Context, symbol string, afterSeq int64) ([]Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.eventsAfter(symbol, afterSeq)
+}
+
+// newestTrades reverses chronological trades to newest-first and
+// applies limit (<=0 = all).
+func newestTrades(chronological []Trade, limit int) []Trade {
+	out := make([]Trade, 0, len(chronological))
+	for i := len(chronological) - 1; i >= 0; i-- {
+		out = append(out, chronological[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
 }

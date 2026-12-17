@@ -169,7 +169,8 @@ func TestSoakSustainedLoad(t *testing.T) {
 			var parts []string
 			for _, table := range []string{
 				"engine_commands", "engine_snapshots", "engine_snapshot_deltas",
-				"orders", "trades", "market_data_events", "journals", "holds",
+				"orders", "trades", "market_data_events", "engine_archived_events",
+				"journals", "holds",
 			} {
 				var rows int64
 				var bytes int64
@@ -197,9 +198,11 @@ func TestSoakSustainedLoad(t *testing.T) {
 			for _, d := range ms.deltas[sym] {
 				deltaBytes += len(d.Payload)
 			}
-			parts = append(parts, fmt.Sprintf("%s journal=%d base=%.1fMB deltas=%d/%.1fMB",
+			archOrders, archTrades, archEvents := ms.archive.counts(sym)
+			parts = append(parts, fmt.Sprintf("%s journal=%d base=%.1fMB deltas=%d/%.1fMB archived_orders=%d archived_trades=%d archived_events=%d",
 				sym, len(ms.commands[sym]), float64(baseBytes)/1e6,
-				len(ms.deltas[sym]), float64(deltaBytes)/1e6))
+				len(ms.deltas[sym]), float64(deltaBytes)/1e6,
+				archOrders, archTrades, archEvents))
 		}
 		return strings.Join(parts, " | ")
 	}
@@ -207,6 +210,8 @@ func TestSoakSustainedLoad(t *testing.T) {
 	// Tracked resting sells available to cancel, per symbol (FIFO).
 	resting := map[string][]string{}
 	restingOwner := map[string]string{}
+	placed := map[string]int{}
+	firstOrder := map[string]*Order{}
 	place := func(uid, symbol string, side Side, price int64, clientID string) *Order {
 		o, _, err := svc.PlaceOrder(ctx, customer(uid), PlaceRequest{
 			Symbol: symbol, Side: side, Type: Limit, TIF: GTC,
@@ -214,6 +219,10 @@ func TestSoakSustainedLoad(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("place %s %s: %v", symbol, clientID, err)
+		}
+		placed[symbol]++
+		if firstOrder[symbol] == nil {
+			firstOrder[symbol] = o
 		}
 		return o
 	}
@@ -335,9 +344,26 @@ func TestSoakSustainedLoad(t *testing.T) {
 		if len(bids) > 0 && len(asks) > 0 && bids[0].PriceTicks >= asks[0].PriceTicks {
 			t.Fatalf("crossed book %s bid %d ask %d", sym, bids[0].PriceTicks, asks[0].PriceTicks)
 		}
-		fmt.Printf("SOAK invariant %s seq=%d orders=%d trades=%d events=%d resting_bid=%d resting_ask=%d hash=%s\n",
+		fmt.Printf("SOAK invariant %s seq=%d hot_orders=%d hot_trades=%d hot_events=%d trade_base=%d event_base=%d resting_bid=%d resting_ask=%d hash=%s\n",
 			sym, st.Seq, len(st.Orders), len(st.Trades), len(st.Events),
+			st.TradeBase, st.EventBase,
 			len(bids), len(asks), before[sym][:16])
+		// V29 archive completeness: merged history must still
+		// contain every placed order, and the first (archived)
+		// order must answer detail queries.
+		all, err := svc.Orders(ctx, sym, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) != placed[sym] {
+			t.Fatalf("merged orders %s = %d, want placed %d", sym, len(all), placed[sym])
+		}
+		if first := firstOrder[sym]; first != nil {
+			if _, err := svc.OrderByID(ctx, sym, first.OwnerUID, first.ID); err != nil {
+				t.Fatalf("first order detail %s: %v", sym, err)
+			}
+		}
+		fmt.Printf("SOAK archive %s merged_orders=%d placed=%d\n", sym, len(all), placed[sym])
 	}
 
 	// Restart recovery: fresh service on the same store + ledger.

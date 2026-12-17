@@ -493,7 +493,7 @@ history. No OpenAPI change, no new i18n keys (601/locale);
 fidelity unchanged 117/4/10. CI is still not live (V14 403
 stands). No custody, launch-gate, or production change.
 
-### V28 — Sustained-load soak + operational growth fixes (this branch, not pushed)
+### V28 — Sustained-load soak + operational growth fixes (merged, PR #19)
 
 Env-gated soak harness (`internal/trading/soak_test.go`):
 deterministic resting/crossing/cancel mix, 16 accounts, both
@@ -513,6 +513,31 @@ found by the pruning test and fixed in 0028. After: in-memory
 journal 33,086 retained, heap 1,192 MB, recovery 6.69 s,
 invariants pass on both stores. Hot-state history archival and
 segmented base rewrite recorded as next levers. No OpenAPI
+change, no new i18n keys (601/locale); fidelity unchanged
+117/4/10. CI is still not live (V14 403 stands). No custody,
+launch-gate, or production change.
+
+### V29 — Hot-state history archival (this branch, not pushed)
+
+Bounded hot window: terminal orders placed >8,192 seqs ago and
+trades/events beyond the most recent 8,192 evict from hot engine
+state at snapshot compaction, atomically with the snapshot write
+(same PostgreSQL transaction / locked memory swap); active orders
+never evict. Full record remains in PostgreSQL read models +
+`engine_archived_events` (migration 0029 incl. demo twins,
+client-hash + trade-ordinal columns) or the memory store's
+append-only archive file; service history reads merge archive +
+hot (hot wins) so orders/detail/fills/own+recent trades/ticker/
+candles/events, client-id idempotency and cancel semantics are
+identical to pre-archival. Delta segments v2 carry evictions and
+absolute bases; V28 full-history bases load unchanged and archive
+on first compaction. Consumer inventory in
+`docs/engine-persistence.md`. Soak re-run (sandbox only):
+in-memory 200k hot orders bounded 6,681/symbol (73,319 archived),
+base snapshot 81.4 -> 12.9 MB, RSS 1,899 -> 1,245 MB, max latency
+4.50 s -> 294 ms, recovery 6.69 -> 6.26 s, invariants pass incl.
+merged orders = placed. Remaining heap slope is ledger memory
+store + delta chain + journal window, recorded. No OpenAPI
 change, no new i18n keys (601/locale); fidelity unchanged
 117/4/10. CI is still not live (V14 403 stands). No custody,
 launch-gate, or production change.
