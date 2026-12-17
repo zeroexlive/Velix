@@ -35,6 +35,31 @@ type engineState struct {
 	inPending map[string]bool
 	expiry    expiryHeap      // resting/pending orders with ExpiresAt
 	expirySet map[string]bool // ids already queued in expiry
+
+	// Dirty tracking (V27, never serialised): order ids mutated since
+	// the last snapshot compaction (dirtyDelta) and since the last
+	// successful SaveState checkpoint (dirtySave). Stores use these to
+	// write delta snapshot segments and incremental read-model rows
+	// instead of re-marshalling total history. Every mutation path
+	// must touch() the order; delta reconstruction tests cover
+	// place/cross/cancel/expiry/trigger/OCO/iceberg/trailing paths.
+	dirtyDelta map[string]bool
+	dirtySave  map[string]bool
+}
+
+// touch records o as mutated for delta snapshot / read-model writes.
+func (st *engineState) touch(o *Order) {
+	if o == nil {
+		return
+	}
+	if st.dirtyDelta == nil {
+		st.dirtyDelta = map[string]bool{}
+	}
+	if st.dirtySave == nil {
+		st.dirtySave = map[string]bool{}
+	}
+	st.dirtyDelta[o.ID] = true
+	st.dirtySave[o.ID] = true
 }
 
 func newEngineState(symbol string) *engineState {
@@ -116,6 +141,7 @@ func (st *engineState) pushExpiry(o *Order) {
 
 // addOrder records a newly inserted order and indexes it by status.
 func (st *engineState) addOrder(o *Order) {
+	st.touch(o)
 	st.ensureIndex()
 	st.Orders[o.ID] = o
 	st.OrderIDs = append(st.OrderIDs, o.ID)
@@ -195,6 +221,7 @@ func (st *engineState) pendingRemove(o *Order) {
 
 // deindex removes o from book/pending (terminal transition).
 func (st *engineState) deindex(o *Order) {
+	st.touch(o)
 	st.bookRemove(o)
 	st.pendingRemove(o)
 }
@@ -264,6 +291,7 @@ func unmarshalState(symbol, raw string) (*engineState, error) {
 	// loaded orders on first use (newEngineState marks a fresh state
 	// indexed, which must not carry over to a loaded snapshot).
 	st.indexed = false
+	st.dirtyDelta, st.dirtySave = nil, nil
 	st.book, st.inBook, st.pending, st.inPending = nil, nil, nil, nil
 	st.expiry, st.expirySet = nil, nil
 	return st, nil
@@ -456,6 +484,7 @@ func matchOrder(m Market, st *engineState, taker *Order, now time.Time) []fill {
 			CreatedAt: now,
 		}
 		for _, o := range []*Order{maker, taker} {
+			st.touch(o)
 			o.FilledLots += qty
 			o.FilledQuote = o.FilledQuote.Add(quoteAmt)
 			o.UpdatedAt = now

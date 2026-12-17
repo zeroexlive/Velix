@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -15,32 +16,31 @@ import (
 // PostgresStore is the PostgreSQL Store (migration 0005). Compile-reviewed
 // locally; exercised in CI against a real PostgreSQL service.
 //
-// V25 incremental saves: the diff caches below remember which
-// read-model rows this process has already persisted (payload hash
-// per order/trade, append index for events, last snapshot seq), so
-// SaveState upserts only changed rows and writes a full snapshot
-// only at compaction points. Caches are empty after a restart, so
-// the first save re-upserts all rows once (correct; bounded once per
-// restart). See docs/engine-persistence.md.
+// V25/V27 incremental saves: SaveState is a checkpoint; read-model
+// rows are upserted only for orders mutated since the last save
+// (dirty tracking) plus appended trades/events, and compaction
+// writes a delta snapshot segment (changed records only), not a
+// full snapshot. The per-symbol snapshotCache is primed by
+// LoadSnapshot; an unprimed save (state not loaded through this
+// store) falls back to the V25 payload-hash diff over all rows and
+// a full base snapshot, once. See docs/engine-persistence.md.
 type PostgresStore struct {
 	Pool *pgxpool.Pool
 
-	mu            sync.Mutex
-	orderHashes   map[string]map[string]string // symbol -> order id -> payload hash
-	tradeHashes   map[string]map[string]string // symbol -> trade id -> payload hash
-	eventCounts   map[string]int               // symbol -> events persisted
-	snapshotSeqs  map[string]int64             // symbol -> last snapshot seq known
-	snapshotKnown map[string]bool              // symbol -> snapshotSeqs is authoritative
+	mu          sync.Mutex
+	orderHashes map[string]map[string]string // unprimed fallback diff only
+	tradeHashes map[string]map[string]string // unprimed fallback diff only
+	caches      map[string]snapshotCache
+	epochs      map[string]int64 // last claimed epoch per symbol
 }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{
-		Pool:          pool,
-		orderHashes:   map[string]map[string]string{},
-		tradeHashes:   map[string]map[string]string{},
-		eventCounts:   map[string]int{},
-		snapshotSeqs:  map[string]int64{},
-		snapshotKnown: map[string]bool{},
+		Pool:        pool,
+		orderHashes: map[string]map[string]string{},
+		tradeHashes: map[string]map[string]string{},
+		caches:      map[string]snapshotCache{},
+		epochs:      map[string]int64{},
 	}
 }
 
@@ -53,6 +53,11 @@ func (s *PostgresStore) ClaimWriter(ctx context.Context, symbol, token string) (
 		ON CONFLICT (symbol) DO UPDATE
 			SET epoch = engine_writers.epoch + 1, token = EXCLUDED.token, updated_at = now()
 		RETURNING epoch`, symbol, token).Scan(&epoch)
+	if err == nil {
+		s.mu.Lock()
+		s.epochs[symbol] = epoch
+		s.mu.Unlock()
+	}
 	return epoch, err
 }
 
@@ -116,12 +121,70 @@ func (s *PostgresStore) CommandsAfter(ctx context.Context, symbol string, afterS
 	return out, rows.Err()
 }
 
-// SaveState is a checkpoint (V25): epoch fencing runs on every call;
-// read-model rows are upserted only when their payload changed since
-// the last save in this process, and the full snapshot row is written
-// only at compaction points (no snapshot yet, or >= snapshotEvery
-// seqs past the last one). The command journal, appended before
-// apply, is what recovery replays between compactions.
+func upsertOrderTx(ctx context.Context, tx pgx.Tx, o *Order) error {
+	payload, _ := json.Marshal(o)
+	if _, err := tx.Exec(ctx, `INSERT INTO orders
+		(id, client_order_id, owner_uid, symbol, side, type, time_in_force,
+		 price_ticks, qty_lots, quote_budget, filled_lots, filled_quote,
+		 status, reject_reason, hold_id, seq, payload, created_at, updated_at,
+		 trigger_ticks, trailing_bps, peak_ticks, oco_group, display_lots,
+		 display_remaining, priority_seq, maker_fee_bps, taker_fee_bps,
+		 expires_at, triggered_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::numeric,$11,$12::numeric,$13,$14,$15,$16,$17::jsonb,$18,$19,
+		 $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
+		ON CONFLICT (id) DO UPDATE SET filled_lots=EXCLUDED.filled_lots,
+			filled_quote=EXCLUDED.filled_quote, status=EXCLUDED.status,
+			reject_reason=EXCLUDED.reject_reason, hold_id=EXCLUDED.hold_id,
+			payload=EXCLUDED.payload, updated_at=EXCLUDED.updated_at,
+			peak_ticks=EXCLUDED.peak_ticks,
+			display_remaining=EXCLUDED.display_remaining,
+			priority_seq=EXCLUDED.priority_seq,
+			triggered_at=EXCLUDED.triggered_at`,
+		o.ID, o.ClientOrderID, o.OwnerUID, o.Symbol, string(o.Side), string(o.Type),
+		string(o.TIF), o.PriceTicks, o.QtyLots, o.QuoteBudget.String(), o.FilledLots,
+		o.FilledQuote.String(), string(o.Status), o.RejectReason, o.HoldID, o.Seq,
+		string(payload), o.CreatedAt, o.UpdatedAt,
+		o.TriggerTicks, o.TrailingBps, o.PeakTicks, o.OCOGroup, o.DisplayLots,
+		o.DisplayRemaining, o.PrioritySeq, o.MakerFeeBps, o.TakerFeeBps,
+		o.ExpiresAt, o.TriggeredAt); err != nil {
+		return err
+	}
+	return nil
+}
+
+func upsertTradeTx(ctx context.Context, tx pgx.Tx, tr Trade) error {
+	payload, _ := json.Marshal(tr)
+	var journalID any
+	if tr.JournalID != "" {
+		journalID = tr.JournalID
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO trades
+		(id, symbol, seq, price_ticks, qty_lots, base_amount, quote_amount,
+		 maker_order_id, taker_order_id, buyer_uid, seller_uid,
+		 buyer_fee_base, seller_fee_quote, journal_id, payload, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6::numeric,$7::numeric,$8,$9,$10,$11,$12::numeric,$13::numeric,$14,$15::jsonb,$16)
+		ON CONFLICT (id) DO UPDATE SET journal_id=EXCLUDED.journal_id, payload=EXCLUDED.payload`,
+		tr.ID, tr.Symbol, tr.Seq, tr.PriceTicks, tr.QtyLots, tr.BaseAmount.String(),
+		tr.QuoteAmount.String(), tr.MakerOrderID, tr.TakerOrderID, tr.BuyerUID, tr.SellerUID,
+		tr.BuyerFeeBase.String(), tr.SellerFeeQuote.String(), journalID, string(payload),
+		tr.CreatedAt); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SaveState is a checkpoint (V25/V27): epoch fencing runs on every
+// call, in the same transaction as any writes. Read-model rows are
+// upserted only for dirty orders plus appended trades/events when
+// the snapshot cache is primed for this writer (the normal path,
+// primed by LoadSnapshot); otherwise a one-time payload-hash diff
+// over all rows runs. Compaction (no base yet, or >= snapshotEvery
+// seqs past the snapshot tip) writes a delta segment of changed
+// records; a full base snapshot is written only for the first
+// snapshot, after maxDeltaChain deltas (rebase: base replace + delta
+// delete in this transaction), or when the cache cannot be trusted.
+// The command journal, appended before apply, is what recovery
+// replays between compactions.
 func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -133,78 +196,63 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 	if err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
 		return err
 	}
-	// Diff against rows this process already persisted; collect cache
-	// updates and apply them only after a successful commit.
+	cache := s.caches[symbol]
+	primed := cache.primed && cache.epoch == epoch && !cache.countsRegressed(st) &&
+		len(st.Trades) >= cache.savedTradeCount && len(st.Events) >= cache.savedEventCount
+
+	// Read-model upserts. Cache updates apply only after commit.
 	pendingOrders := map[string]string{}
 	pendingTrades := map[string]string{}
-	knownOrders := s.orderHashes[symbol]
-	for _, id := range st.OrderIDs {
-		o := st.Orders[id]
-		payload, _ := json.Marshal(o)
-		hash := checksum(string(payload))
-		if knownOrders[id] == hash {
-			continue
+	if primed {
+		dirty := make([]*Order, 0, len(st.dirtySave))
+		for id := range st.dirtySave {
+			if o := st.Orders[id]; o != nil {
+				dirty = append(dirty, o)
+			}
 		}
-		pendingOrders[id] = hash
-		if _, err := tx.Exec(ctx, `INSERT INTO orders
-			(id, client_order_id, owner_uid, symbol, side, type, time_in_force,
-			 price_ticks, qty_lots, quote_budget, filled_lots, filled_quote,
-			 status, reject_reason, hold_id, seq, payload, created_at, updated_at,
-			 trigger_ticks, trailing_bps, peak_ticks, oco_group, display_lots,
-			 display_remaining, priority_seq, maker_fee_bps, taker_fee_bps,
-			 expires_at, triggered_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::numeric,$11,$12::numeric,$13,$14,$15,$16,$17::jsonb,$18,$19,
-			 $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
-			ON CONFLICT (id) DO UPDATE SET filled_lots=EXCLUDED.filled_lots,
-				filled_quote=EXCLUDED.filled_quote, status=EXCLUDED.status,
-				reject_reason=EXCLUDED.reject_reason, hold_id=EXCLUDED.hold_id,
-				payload=EXCLUDED.payload, updated_at=EXCLUDED.updated_at,
-				peak_ticks=EXCLUDED.peak_ticks,
-				display_remaining=EXCLUDED.display_remaining,
-				priority_seq=EXCLUDED.priority_seq,
-				triggered_at=EXCLUDED.triggered_at`,
-			o.ID, o.ClientOrderID, o.OwnerUID, o.Symbol, string(o.Side), string(o.Type),
-			string(o.TIF), o.PriceTicks, o.QtyLots, o.QuoteBudget.String(), o.FilledLots,
-			o.FilledQuote.String(), string(o.Status), o.RejectReason, o.HoldID, o.Seq,
-			string(payload), o.CreatedAt, o.UpdatedAt,
-			o.TriggerTicks, o.TrailingBps, o.PeakTicks, o.OCOGroup, o.DisplayLots,
-			o.DisplayRemaining, o.PrioritySeq, o.MakerFeeBps, o.TakerFeeBps,
-			o.ExpiresAt, o.TriggeredAt); err != nil {
-			return err
+		sortOrdersBySeq(dirty)
+		for _, o := range dirty {
+			if err := upsertOrderTx(ctx, tx, o); err != nil {
+				return err
+			}
 		}
-	}
-	knownTrades := s.tradeHashes[symbol]
-	for _, tr := range st.Trades {
-		payload, _ := json.Marshal(tr)
-		hash := checksum(string(payload))
-		if knownTrades[tr.ID] == hash {
-			continue
+		for _, tr := range st.Trades[cache.savedTradeCount:] {
+			if err := upsertTradeTx(ctx, tx, tr); err != nil {
+				return err
+			}
 		}
-		pendingTrades[tr.ID] = hash
-		var journalID any
-		if tr.JournalID != "" {
-			journalID = tr.JournalID
+	} else {
+		// Unprimed fallback (V25): hash-diff every row once.
+		knownOrders := s.orderHashes[symbol]
+		for _, id := range st.OrderIDs {
+			o := st.Orders[id]
+			payload, _ := json.Marshal(o)
+			hash := checksum(string(payload))
+			if knownOrders[id] == hash {
+				continue
+			}
+			pendingOrders[id] = hash
+			if err := upsertOrderTx(ctx, tx, o); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO trades
-			(id, symbol, seq, price_ticks, qty_lots, base_amount, quote_amount,
-			 maker_order_id, taker_order_id, buyer_uid, seller_uid,
-			 buyer_fee_base, seller_fee_quote, journal_id, payload, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6::numeric,$7::numeric,$8,$9,$10,$11,$12::numeric,$13::numeric,$14,$15::jsonb,$16)
-			ON CONFLICT (id) DO UPDATE SET journal_id=EXCLUDED.journal_id, payload=EXCLUDED.payload`,
-			tr.ID, tr.Symbol, tr.Seq, tr.PriceTicks, tr.QtyLots, tr.BaseAmount.String(),
-			tr.QuoteAmount.String(), tr.MakerOrderID, tr.TakerOrderID, tr.BuyerUID, tr.SellerUID,
-			tr.BuyerFeeBase.String(), tr.SellerFeeQuote.String(), journalID, string(payload),
-			tr.CreatedAt); err != nil {
-			return err
+		knownTrades := s.tradeHashes[symbol]
+		for _, tr := range st.Trades {
+			payload, _ := json.Marshal(tr)
+			hash := checksum(string(payload))
+			if knownTrades[tr.ID] == hash {
+				continue
+			}
+			pendingTrades[tr.ID] = hash
+			if err := upsertTradeTx(ctx, tx, tr); err != nil {
+				return err
+			}
 		}
 	}
-	// Events are append-only; insert only the tail this process has
-	// not persisted. A shorter slice than cached cannot happen for a
-	// single writer; if it does, re-insert from zero (ON CONFLICT
-	// DO NOTHING keeps it idempotent).
-	eventFrom := s.eventCounts[symbol]
-	if eventFrom > len(st.Events) {
-		eventFrom = 0
+	// Events are append-only; insert only the unpersisted tail.
+	eventFrom := 0
+	if primed {
+		eventFrom = cache.savedEventCount
 	}
 	for _, e := range st.Events[eventFrom:] {
 		payload := e.Payload
@@ -217,32 +265,83 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 			return err
 		}
 	}
-	// Compaction decision: snapshot seq from cache, else read it once
-	// inside this transaction.
-	snapSeq, snapKnown := s.snapshotSeqs[symbol], s.snapshotKnown[symbol]
-	if !snapKnown {
-		err := tx.QueryRow(ctx, `SELECT seq FROM engine_snapshots WHERE symbol=$1`, symbol).Scan(&snapSeq)
+
+	// Snapshot tip: cache when primed, else read base + chain tip.
+	hasBase := primed
+	tip := cache.seq
+	chain := cache.chain
+	if !primed {
+		var baseSeq int64
+		err := tx.QueryRow(ctx, `SELECT seq FROM engine_snapshots WHERE symbol=$1`, symbol).Scan(&baseSeq)
 		if errors.Is(err, pgx.ErrNoRows) {
-			snapSeq, snapKnown = -1, true
+			hasBase, tip, chain = false, -1, 0
 		} else if err != nil {
 			return err
 		} else {
-			snapKnown = true
+			hasBase, tip = true, baseSeq
+			var deltaTip *int64
+			var deltaCount int
+			if err := tx.QueryRow(ctx, `SELECT MAX(seq), COUNT(*) FROM engine_snapshot_deltas WHERE symbol=$1`,
+				symbol).Scan(&deltaTip, &deltaCount); err != nil {
+				return err
+			}
+			chain = deltaCount
+			if deltaTip != nil {
+				tip = *deltaTip
+			}
 		}
 	}
-	compact := snapSeq < 0 || st.Seq-snapSeq >= snapshotEvery
+	if hasBase && tip > st.Seq {
+		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
+	}
+	compact := !hasBase || st.Seq-tip >= snapshotEvery
+	rebased := false
 	if compact {
-		raw, err := st.marshal()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO engine_snapshots (symbol, seq, state, checksum, updated_at)
-			VALUES ($1,$2,$3::jsonb,$4,$5)
-			ON CONFLICT (symbol) DO UPDATE SET seq=EXCLUDED.seq, state=EXCLUDED.state,
-				checksum=EXCLUDED.checksum, updated_at=EXCLUDED.updated_at
-			WHERE engine_snapshots.seq <= EXCLUDED.seq`,
-			symbol, st.Seq, raw, checksum(raw), now); err != nil {
-			return err
+		if primed && hasBase && chain < maxDeltaChain && cache.seq == tip {
+			raw, err := buildDelta(symbol, cache, st).marshal()
+			if err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `INSERT INTO engine_snapshot_deltas
+				(symbol, seq, prev_seq, payload, checksum, updated_at)
+				VALUES ($1,$2,$3,$4::jsonb,$5,$6)
+				ON CONFLICT (symbol, seq) DO NOTHING`,
+				symbol, st.Seq, tip, raw, checksum(raw), now)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				// A previous compaction at this seq committed but its
+				// outcome was unknown to the writer: accept only an
+				// identical segment, never silently overwrite.
+				var existing string
+				if err := tx.QueryRow(ctx, `SELECT checksum FROM engine_snapshot_deltas
+					WHERE symbol=$1 AND seq=$2`, symbol, st.Seq).Scan(&existing); err != nil {
+					return err
+				}
+				if existing != checksum(raw) {
+					return fmt.Errorf("%w: snapshot delta conflict at seq %d", ErrValidation, st.Seq)
+				}
+			}
+			chain++
+		} else {
+			raw, err := st.marshal()
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO engine_snapshots (symbol, seq, state, checksum, updated_at)
+				VALUES ($1,$2,$3::jsonb,$4,$5)
+				ON CONFLICT (symbol) DO UPDATE SET seq=EXCLUDED.seq, state=EXCLUDED.state,
+					checksum=EXCLUDED.checksum, updated_at=EXCLUDED.updated_at
+				WHERE engine_snapshots.seq <= EXCLUDED.seq`,
+				symbol, st.Seq, raw, checksum(raw), now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM engine_snapshot_deltas WHERE symbol=$1`, symbol); err != nil {
+				return err
+			}
+			rebased = true
+			chain = 0
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -260,31 +359,63 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 	for id, hash := range pendingTrades {
 		s.tradeHashes[symbol][id] = hash
 	}
-	s.eventCounts[symbol] = len(st.Events)
+	// Refresh the cache to the persisted state. When no compaction
+	// ran the snapshot tip/counts stay; read-model counts advance.
 	if compact {
-		s.snapshotSeqs[symbol] = st.Seq
+		baseSeq := cache.baseSeq
+		if rebased {
+			baseSeq = st.Seq
+		}
+		s.caches[symbol] = primeCache(epoch, baseSeq, chain, st)
+		st.dirtyDelta, st.dirtySave = nil, nil
 	} else {
-		s.snapshotSeqs[symbol] = snapSeq
+		if primed {
+			cache.savedTradeCount = len(st.Trades)
+			cache.savedEventCount = len(st.Events)
+			s.caches[symbol] = cache
+		}
+		st.dirtySave = nil
 	}
-	s.snapshotKnown[symbol] = snapKnown
 	return nil
 }
 
+func sortOrdersBySeq(orders []*Order) {
+	sort.Slice(orders, func(i, j int) bool {
+		if orders[i].Seq != orders[j].Seq {
+			return orders[i].Seq < orders[j].Seq
+		}
+		return orders[i].ID < orders[j].ID
+	})
+}
+
+// LoadSnapshot reconstructs the snapshot tip: base (checksum
+// verified over the canonical re-marshal, since jsonb normalizes
+// whitespace/key order) plus every delta segment in chain order
+// (each checksum and prev_seq verified). A V26 base with no deltas
+// loads unchanged. Primes the snapshot cache for this writer.
 func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var snap Snapshot
 	var state []byte
 	err := s.Pool.QueryRow(ctx, `SELECT symbol, seq, state, checksum, updated_at
 		FROM engine_snapshots WHERE symbol=$1`, symbol).
 		Scan(&snap.Symbol, &snap.Seq, &state, &snap.Checksum, &snap.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
+		var n int
+		if err := s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM engine_snapshot_deltas WHERE symbol=$1`,
+			symbol).Scan(&n); err != nil {
+			return Snapshot{}, false, err
+		}
+		if n > 0 {
+			return Snapshot{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
+		}
 		return Snapshot{}, false, nil
 	}
 	if err != nil {
 		return Snapshot{}, false, err
 	}
 	snap.State = string(state)
-	// JSONB normalizes whitespace/key order, so the stored checksum is over
-	// the canonical re-marshal of the parsed state.
 	st, err := unmarshalState(symbol, snap.State)
 	if err != nil {
 		return Snapshot{}, false, err
@@ -296,8 +427,46 @@ func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapsh
 	if checksum(canonical) != snap.Checksum && checksum(snap.State) != snap.Checksum {
 		return Snapshot{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
 	}
-	snap.State = canonical
-	return snap, true, nil
+	if st.Seq != snap.Seq {
+		return Snapshot{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT seq, prev_seq, payload, checksum, updated_at
+		FROM engine_snapshot_deltas WHERE symbol=$1 ORDER BY seq`, symbol)
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	defer rows.Close()
+	var deltas []storedDelta
+	for rows.Next() {
+		var sd storedDelta
+		var payload []byte
+		if err := rows.Scan(&sd.Seq, &sd.PrevSeq, &payload, &sd.Checksum, &sd.UpdatedAt); err != nil {
+			return Snapshot{}, false, err
+		}
+		sd.Payload = string(payload)
+		deltas = append(deltas, sd)
+	}
+	if err := rows.Err(); err != nil {
+		return Snapshot{}, false, err
+	}
+	for _, sd := range deltas {
+		d, err := parseDelta(symbol, st.Seq, sd)
+		if err != nil {
+			return Snapshot{}, false, err
+		}
+		applyDelta(st, d)
+	}
+	raw, err := st.marshal()
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	s.caches[symbol] = primeCache(s.epochs[symbol], snap.Seq, len(deltas), st)
+	updated := snap.UpdatedAt
+	if len(deltas) > 0 {
+		updated = deltas[len(deltas)-1].UpdatedAt
+	}
+	return Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
+		Checksum: checksum(raw), UpdatedAt: updated}, true, nil
 }
 
 // InsertMarket persists a runtime-created market row (V21) in the

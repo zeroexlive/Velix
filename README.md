@@ -151,7 +151,7 @@ crossing median 10.96 ms/op / 91 bids/sec (was 21.01 / 47.6 and
 127.08 / 7.87 — sandbox numbers only, no production claim).
 `VELIX_EXPLORER_URL` also accepts a `{tx}` template form. No new
 migration, no OpenAPI change; fidelity unchanged 117/4/10.
-V26 (branch `v26-engine-hotpath`, not pushed yet) profiles the
+V26 (merged, PR #17) profiles the
 crossing path first (ledger clone-per-transaction was 54% of CPU),
 then replaces it with undo-log transactions, adds maintained
 book/pending/expiry indexes so matching and expiry/trigger work
@@ -162,6 +162,18 @@ touch active orders only, and bumps the toolchain to Go 1.27.5
 numbers only, no production claim). Profile, fixes and remaining
 compaction-marshal cost in `docs/engine-hotpath.md`. No new
 migration, no OpenAPI change; fidelity unchanged 117/4/10.
+V27 (branch `v27-snapshot-compaction`, not pushed yet) removes
+that remaining compaction cost: compaction writes a delta snapshot
+segment (changed records only, dirty-tracked) instead of
+marshalling total history every 256 seqs, with the same 255-command
+replay bound, checksum/chain-verified recovery, V26-format bases
+still loading, and a rebase every 64 segments; PostgreSQL
+read-model upserts become dirty-driven too (migration 0027).
+Large-history benchmark (`-benchtime 20000x`, sandbox only):
+resting 0.847 → 0.071 ms/op, crossing 5.506 → 0.437 ms/op, mean
+no longer growing with history. Design and measurements in
+`docs/engine-persistence.md`. No OpenAPI change; fidelity
+unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

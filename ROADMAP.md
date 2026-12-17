@@ -452,7 +452,7 @@ i18n keys (601/locale). CI is still not live (V14 403 stands;
 `.github/workflows/ci.yml` not in this commit's scope). No custody,
 launch-gate, or production change.
 
-### V26 — Engine hot-path round 2 + toolchain bump (this branch, not pushed)
+### V26 — Engine hot-path round 2 + toolchain bump (merged, PR #17)
 
 Profile first (`docs/engine-hotpath.md`): ledger
 clone-per-transaction was 54% of crossing-path CPU; book and
@@ -472,6 +472,26 @@ large history, recorded honestly. No new migration, no OpenAPI
 change, no new i18n keys (601/locale); fidelity unchanged
 117/4/10. CI is still not live (V14 403 stands). No custody,
 launch-gate, or production change.
+
+### V27 — Snapshot compaction cost (this branch, not pushed)
+
+Measure first (`docs/engine-persistence.md`): at 20,000 crossing
+iterations the full snapshot is 67.3 MB, marshal ~744 ms +
+checksum ~78 ms every 256 seqs, so mean latency grew with history
+while p50 stayed flat; PostgreSQL additionally hash-diffed every
+order/trade per save (ask p50 18.2 → 49.6 ms from 1,000 to 3,000
+iterations). Fix: delta snapshot segments (dirty-tracked changed
+records only, checksum + prev_seq chain, rebase every 64 segments,
+migration 0027 incl. demo-schema twin), dirty-driven PostgreSQL
+read-model upserts, V26-format bases still load, replay bound
+unchanged at 255 commands, torn/corrupt segments rejected.
+Benchmark (sandbox only): 2000x medians resting 0.185 → 0.067
+ms/op, crossing 0.988 → 0.257 ms/op same-day; 20000x resting
+0.847 → 0.071 ms/op, crossing 5.506 → 0.437 ms/op; PostgreSQL
+3,000 crossing iterations ask mean 63.5 → 3.79 ms, flat vs
+history. No OpenAPI change, no new i18n keys (601/locale);
+fidelity unchanged 117/4/10. CI is still not live (V14 403
+stands). No custody, launch-gate, or production change.
 
 ## Remaining product gaps
 

@@ -1,6 +1,6 @@
 # Engine hot path (V26)
 
-Status: implemented in V26 (branch `v26-engine-hotpath`, not pushed).
+Status: implemented in V26 (merged, PR #17).
 Sandbox/testnet only; nothing here changes order semantics, API
 responses, or launch gates. Benchmarks are sandbox numbers (in-memory
 stores, no PostgreSQL/network/HTTP, single process) and must be quoted
@@ -117,5 +117,7 @@ mean latency at large history (SaveState 67% cumulative, marshal
 cost grows with total history and mean ms/op rises with run length
 (p50 stays ~0.07 ms; the mean is compaction spikes). That is the
 next lever (incremental/cheaper snapshot encoding or a longer
-compaction interval with its recovery-tail tradeoff) and is not
-addressed here. No production performance claim.
+compaction interval with its recovery-tail tradeoff). V27
+addresses it with delta snapshot segments — measurements, design
+and before/after numbers in `docs/engine-persistence.md`. No
+production performance claim.
