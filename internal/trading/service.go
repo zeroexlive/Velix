@@ -581,6 +581,18 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 		}
 		return st.Orders[existingID], true, nil
 	}
+	// V29: the client index evicts with its order; idempotency
+	// semantics are preserved exactly via the archive (hash was
+	// archived with the order). An archived order with no recorded
+	// hash fails closed as a clash, never a silent replay.
+	if archived, archivedHash, ok, err := s.store.ArchivedClientOrder(ctx, m.Symbol, principal.ID, req.ClientOrderID); err != nil {
+		return nil, false, err
+	} else if ok {
+		if archivedHash == "" || archivedHash != hash {
+			return nil, false, ErrIdempotencyClash
+		}
+		return archived, true, nil
+	}
 	if st.Halted || s.Halted[m.Symbol] {
 		return nil, false, ErrMarketHalted
 	}
@@ -745,7 +757,19 @@ func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal,
 		return nil, err
 	}
 	order, ok := st.Orders[orderID]
-	if !ok || order.OwnerUID != principal.ID {
+	if !ok {
+		// V29: archived orders are terminal; same response as a
+		// hot terminal order (owner mismatch stays not-found).
+		archived, found, err := s.store.ArchivedOrder(ctx, m.Symbol, orderID)
+		if err != nil {
+			return nil, err
+		}
+		if found && archived.OwnerUID == principal.ID {
+			return nil, ErrOrderState
+		}
+		return nil, ErrNotFound
+	}
+	if order.OwnerUID != principal.ID {
 		return nil, ErrNotFound
 	}
 	if !order.Status.Resting() && order.Status != OrderPendingTrigger {
@@ -790,6 +814,9 @@ func (s *Service) ReplaceOrder(ctx context.Context, principal identity.Principal
 	return order, err
 }
 
+// Orders returns full order history for a symbol (optionally one
+// owner), placement order: archived (V29) merged with hot, hot
+// winning on overlap. Identical to the pre-archival response.
 func (s *Service) Orders(ctx context.Context, symbol, ownerUID string) ([]*Order, error) {
 	m, err := s.Market(symbol)
 	if err != nil {
@@ -801,25 +828,50 @@ func (s *Service) Orders(ctx context.Context, symbol, ownerUID string) ([]*Order
 	if err != nil {
 		return nil, err
 	}
+	archived, err := s.store.ArchivedOrders(ctx, m.Symbol, ownerUID)
+	if err != nil {
+		return nil, err
+	}
+	hot := make(map[string]bool, len(st.Orders))
 	var out []*Order
-	for _, id := range st.OrderIDs {
-		o := st.Orders[id]
+	for _, o := range st.Orders {
+		hot[o.ID] = true
 		if ownerUID == "" || o.OwnerUID == ownerUID {
 			out = append(out, o)
 		}
 	}
+	for _, o := range archived {
+		if !hot[o.ID] {
+			out = append(out, o)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return out, nil
 }
 
 func (s *Service) OrderByID(ctx context.Context, symbol, ownerUID, orderID string) (*Order, error) {
-	orders, err := s.Orders(ctx, symbol, ownerUID)
+	m, err := s.Market(symbol)
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range orders {
-		if o.ID == orderID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	if o, ok := st.Orders[orderID]; ok {
+		if ownerUID == "" || o.OwnerUID == ownerUID {
 			return o, nil
 		}
+		return nil, ErrNotFound
+	}
+	archived, found, err := s.store.ArchivedOrder(ctx, m.Symbol, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if found && (ownerUID == "" || archived.OwnerUID == ownerUID) {
+		return archived, nil
 	}
 	return nil, ErrNotFound
 }
@@ -836,17 +888,22 @@ func (s *Service) OwnTrades(ctx context.Context, symbol, ownerUID string, limit 
 	if err != nil {
 		return nil, err
 	}
-	var out []Trade
-	for i := len(st.Trades) - 1; i >= 0; i-- {
-		tr := st.Trades[i]
+	var hot []Trade
+	for _, tr := range st.Trades {
 		if tr.BuyerUID == ownerUID || tr.SellerUID == ownerUID {
-			out = append(out, tr)
-			if limit > 0 && len(out) >= limit {
-				break
-			}
+			hot = append(hot, tr)
 		}
 	}
-	return out, nil
+	// Hot own trades are the newest own trades; only consult the
+	// archive when the limit reaches past them (V29).
+	if limit > 0 && len(hot) >= limit {
+		return newestTrades(hot, limit), nil
+	}
+	archived, err := s.store.ArchivedOwnTrades(ctx, m.Symbol, ownerUID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return newestTrades(mergeTrades(archived, hot), limit), nil
 }
 
 // --- Local market data (fills only; empty market = empty) ---
@@ -932,14 +989,14 @@ func (s *Service) RecentTrades(ctx context.Context, symbol string, limit int) ([
 	if err != nil {
 		return nil, 0, err
 	}
-	out := []Trade{}
-	for i := len(st.Trades) - 1; i >= 0; i-- {
-		out = append(out, st.Trades[i])
-		if limit > 0 && len(out) >= limit {
-			break
-		}
+	if limit > 0 && len(st.Trades) >= limit {
+		return newestTrades(st.Trades, limit), st.Seq, nil
 	}
-	return out, st.Seq, nil
+	archived, err := s.store.ArchivedRecentTrades(ctx, m.Symbol, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	return newestTrades(mergeTrades(archived, st.Trades), limit), st.Seq, nil
 }
 
 type Ticker struct {
@@ -981,9 +1038,19 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 		t.LastTrade = m.PriceDecimal(st.Trades[len(st.Trades)-1].PriceTicks)
 	}
 	cutoff := s.Now().Add(-24 * time.Hour)
+	// V29: 24h stats merge archived trades in the window (hot
+	// window may hold fewer than 24h of trades at high volume).
+	archived, err := s.store.ArchivedTradesSince(ctx, m.Symbol, cutoff)
+	if err != nil {
+		return Ticker{}, err
+	}
+	trades := mergeTrades(archived, st.Trades)
+	if t.LastTrade == "" && len(trades) > 0 {
+		t.LastTrade = m.PriceDecimal(trades[len(trades)-1].PriceTicks)
+	}
 	var first, high, low int64
 	volBase, volQuote := ledger.Zero(), ledger.Zero()
-	for _, tr := range st.Trades {
+	for _, tr := range trades {
 		if tr.CreatedAt.Before(cutoff) {
 			continue
 		}
@@ -1003,7 +1070,7 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 	if t.Trades24h > 0 {
 		t.High24h = m.PriceDecimal(high)
 		t.Low24h = m.PriceDecimal(low)
-		last := st.Trades[len(st.Trades)-1].PriceTicks
+		last := trades[len(trades)-1].PriceTicks
 		change := (last - first) * 10000 / first
 		t.Change24hBps = &change
 		t.VolumeBase24h = formatAtomic(volBase, m.baseDecimals())
@@ -1053,9 +1120,13 @@ func (s *Service) Candles(ctx context.Context, symbol, interval string, limit in
 		vol                    ledger.Amount
 		trades                 int
 	}
+	archived, err := s.store.ArchivedTrades(ctx, m.Symbol)
+	if err != nil {
+		return nil, 0, err
+	}
 	buckets := map[int64]*bucket{}
 	var keys []int64
-	for _, tr := range st.Trades {
+	for _, tr := range mergeTrades(archived, st.Trades) {
 		key := tr.CreatedAt.UTC().Truncate(dur).Unix()
 		b, ok := buckets[key]
 		if !ok {
@@ -1102,7 +1173,14 @@ func (s *Service) EventsAfter(ctx context.Context, symbol string, afterSeq int64
 	if err != nil {
 		return nil, 0, err
 	}
-	out := []Event{}
+	archived, err := s.store.ArchivedEventsAfter(ctx, m.Symbol, afterSeq)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := archived
+	if out == nil {
+		out = []Event{}
+	}
 	for _, e := range st.Events {
 		if e.Seq > afterSeq {
 			out = append(out, e)

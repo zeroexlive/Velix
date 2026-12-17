@@ -296,3 +296,122 @@ half-done here. PostgreSQL per-command cost is likewise dominated
 by transaction count (journal append + ledger hold/settle/release
 + checkpoint, each its own commit/fsync); batching those is
 recorded, not attempted in V28.
+
+## V29: hot-state history archival
+
+Status: implemented in V29. Sandbox/testnet only; order semantics,
+API responses and launch gates unchanged.
+
+### Consumer inventory (every reader of hot-state history)
+
+Hot state (`engineState`) retains every order, trade, event and
+client-index entry since genesis. Inventory of consumers, and what
+each actually needs:
+
+| Consumer | Needs | Archival answer |
+|---|---|---|
+| Matching (`matchOrder`, `simulateEligible`, depth, best bid/ask) | resting book only | hot index (V26), untouched |
+| Cancel / cancel-all / OCO sibling / iceberg refresh | active orders only | hot; archived (terminal) cancel returns the same `ErrOrderState`/`ErrNotFound` via archive lookup |
+| Expiry heap, trigger scan | active orders; local last trade | hot; last trade is always in the hot trade window |
+| `PlaceOrder` client-id idempotency | client index + hash, forever | hot index, else archive lookup (hash archived with the order); semantics preserved exactly, no window |
+| `Orders` / `OrderByID` (trader history/detail, admin/CS lookup, strategy MM/copy reads, demo) | full history | merge archive + hot, hot wins, placement order |
+| `OwnTrades` (history, PnL/statement inputs), `RecentTrades`, `AllTrades` (admin/CS, referral accrual, strategy stats), `FillsForOrder` | full history up to caller limit | merge archive + hot, chronological, dedup by trade id; `FillsForOrder` keeps its existing `RecentTrades(10000)` bound unchanged |
+| `Ticker` 24h stats, `Candles` | trades in window / all buckets | merge archive + hot trades |
+| `EventsAfter` (SSE/WS gap recovery) | events after a seq | archive events + hot events, ordinal order |
+| Snapshot delta/rebase encoding, recovery | hot state at tip + journal tail | eviction is a deterministic function of state at compaction; delta v2 carries evictions + absolute bases |
+| Soak invariant hash | hot state equivalence | unchanged (both sides evict identically); archive completeness asserted separately |
+
+Two inventory findings shaped the design:
+
+- The PostgreSQL `orders`/`trades` read models already retain the
+  full record with canonical JSON payloads, upserted incrementally
+  since V25/V27 — they are the archive. The one missing piece was
+  the client-order payload hash (needed for idempotency after
+  eviction): migration 0029 adds `orders.client_hash`, written at
+  eviction time from hot state, so pre-V29 orders (all still hot at
+  upgrade) archive with their hash intact. No backfill gap.
+- `market_data_events` is **not** a full event record: its primary
+  key `(symbol, seq, type, created_at)` with `ON CONFLICT DO
+  NOTHING` drops same-type events sharing a seq and timestamp
+  (e.g. two fills from one taker). Events therefore archive to a
+  dedicated `engine_archived_events` table keyed by absolute
+  ordinal (migration 0029, demo twin), written in the compaction
+  transaction.
+
+### Design: bounded hot window, eviction at compaction
+
+- Windows (per symbol, store-configured constants): terminal
+  orders placed more than **8,192 seqs** ago, and trades/events
+  beyond the most recent **8,192**, are evicted from hot state.
+  Active (resting/pending-trigger) orders are never evicted,
+  however old. Client-index/hash entries evict with their order.
+- Eviction runs inside `SaveState` compaction (every >=256 seqs),
+  after read-model upserts and in the same PostgreSQL transaction /
+  locked memory swap as the delta-or-rebase write and journal
+  prune. A crash commits archive + evicted snapshot + prune
+  together or none of them; there is no window where a record is
+  neither hot nor archived. Eviction is a pure function of state
+  and window, so replay/recovery reconstruct byte-identical hot
+  state.
+- State carries absolute bases (`trade_base`, `event_base`,
+  `order_id_base`: counts archived) so delta encoding, cache
+  counts and read-model append offsets stay exact across eviction.
+  Delta payloads bump to v=2 (evicted order ids + client keys,
+  bases, totals, absolute append offsets); v=1 segments and V28
+  full-history bases load unchanged, and the first V29 compaction
+  on a V28 base appends a v2 delta that evicts.
+- PostgreSQL archive queries read the read models (a superset that
+  includes hot rows; the service merge dedups with hot winning, so
+  a stale read-model copy of an active order never surfaces) plus
+  `engine_archived_events` (exact evicted set).
+- The memory store has no read models, so it archives to an
+  append-only JSON-lines file per symbol in a lazily created temp
+  directory, with an in-memory offset index for order/client
+  lookups and sequential scans for history merges. This is a
+  documented equivalent for the sandbox dev/test store: archive
+  lifetime is the store instance (same as every other memory-store
+  record), and heap retention per archived record drops to the
+  offset index (~100 B/order) instead of the full record. If the
+  temp directory cannot be created, the store falls back to
+  in-memory archive slices and heap grows linearly again — that
+  fallback is logged in code and never silent in tests.
+- Snapshot base size and rebase marshal cost become O(window +
+  active), not O(history): the V28 rebase spike stops growing with
+  total history once the window fills.
+
+What archival does not change: matching, settlement, journal
+retention (V28), replay bound (<=255), epoch fencing, checksum /
+chain-gap / torn-segment rejection, API response shapes, and the
+`FillsForOrder` 10,000-recent-trades bound. History merge queries
+are O(history) per call on both stores (as the in-memory scans
+were before); indexing those reads is a separate lever.
+
+### V29 soak re-run (same harness, sandbox only)
+
+In-memory, 200,000 commands (AMD EPYC 9D25, Go 1.27.5, cell load
+~3-5 from other projects): hot state bounded at 6,681 orders /
+8,240 trades / 8,399 events per symbol with 73,319 orders /
+21,760 trades / 121,601 events archived per symbol; merged
+history completeness asserted (merged orders = placed, 80,000
+per symbol). Base snapshot 81.4 -> 12.9 MB per symbol, RSS
+1,899 -> 1,245 MB, heap 1,192 -> 1,088 MB (GC-sample noisy),
+max latency 4.50 s -> 294 ms (rebase marshal is now O(window),
+not O(history)), final window 4,531 cmd/s p50 32 us p95 123 us,
+recovery 6.69 -> 6.26 s, invariants PASS. Remaining heap slope
+(~4.4 KB/command between the 100k and 200k samples) is the ledger
+memory store (journals/holds retained), the delta chain payloads
+(133 segments / 43.7 MB per symbol at sample time, capped at 256
+segments then rebased), the 16,384-seq journal window and the
+archive offset index — recorded as the next levers, not hidden.
+
+PostgreSQL, 100,000 commands: 126 cmd/s overall (V28: 76; cell
+contention differs, p50 4.0 ms vs 6.4 ms), heap 198 -> 51 MB,
+RSS 264 -> 89 MB, hot orders 80,000 -> 13,234 total, recovery
+11.37 -> 8.46 s, invariants PASS incl. merged completeness.
+Window max latency 382-509 ms (V28: 201 ms) — compaction now
+also writes archive rows; still two orders below the pre-V28
+rebase spikes. New storage: `engine_archived_events` 113,410
+rows / 30.9 MB (events retained exactly; `market_data_events`
+continues to be written for compatibility, 41.6 MB — retiring
+that duplicate write is a recorded follow-up). Snapshot base is
+~0 MB (bounded window); delta chain 390 rows / 35.2 MB.

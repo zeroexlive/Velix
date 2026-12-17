@@ -174,7 +174,7 @@ resting 0.847 → 0.071 ms/op, crossing 5.506 → 0.437 ms/op, mean
 no longer growing with history. Design and measurements in
 `docs/engine-persistence.md`. No OpenAPI change; fidelity
 unchanged 117/4/10.
-V28 (branch `v28-soak-growth`, not pushed yet) adds a sustained-load
+V28 (merged, PR #19) adds a sustained-load
 soak harness (`internal/trading/soak_test.go`, env-gated) and fixes
 the top measured operational growth issues: the command journal is
 pruned behind a 16,384-seq retention window at snapshot compaction
@@ -190,6 +190,24 @@ PostgreSQL (kind check omitted `halt`; fixed in migration 0028).
 Hot-state history retention remains the next operational lever,
 recorded with numbers. No OpenAPI change; fidelity unchanged
 117/4/10.
+V29 (branch `v29-hot-archival`, not pushed yet) archives hot-state
+history: terminal orders placed more than 8,192 seqs ago and
+trades/events beyond the most recent 8,192 evict from hot engine
+state at snapshot compaction, in the same transaction as the
+snapshot write; active orders never evict. The full record stays
+queryable — PostgreSQL read models plus `engine_archived_events`
+(migration 0029, incl. client-hash and trade-ordinal columns), an
+append-only archive file for the memory store — and history reads
+merge archive + hot so API responses, client-id idempotency and
+cancel semantics are identical to pre-archival. Delta segments
+bump to v2 (evictions + absolute bases); V28 bases load unchanged.
+Soak re-run (sandbox only): in-memory 200k commands hot state
+bounded at 6,681 orders/symbol, base snapshot 81.4 -> 12.9 MB,
+RSS 1,899 -> 1,245 MB, max latency 4.50 s -> 294 ms (rebase
+marshal now O(window)), recovery 6.69 -> 6.26 s, invariants pass
+incl. merged-history completeness. Design and consumer inventory
+in `docs/engine-persistence.md`. No OpenAPI change; fidelity
+unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email
