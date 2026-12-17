@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api, ApiFailure } from './api'
 import NavIcon from './NavIcon.vue'
 import { formatAssetAtomic } from './format'
+import { marketOptions, type MarketLike } from './markets'
 
 // GUI-parity tranche: every create/review/approve mutation that was
 // API-only now has a wired control here, grouped by workspace. The
@@ -12,7 +13,7 @@ import { formatAssetAtomic } from './format'
 const props = defineProps<{ t: Record<string, string>; workspace: 'trader' | 'admin' | 'support' }>()
 
 type FieldType = 'text' | 'number' | 'bool' | 'select' | 'textarea' | 'csv' | 'map' | 'picker'
-type PickerSource = 'adjustments' | 'evidence' | 'feePolicies'
+type PickerSource = 'adjustments' | 'evidence' | 'feePolicies' | 'markets'
 interface Field { name: string; type?: FieldType; options?: string[]; required?: boolean; param?: boolean; picker?: PickerSource }
 interface Action {
   id: string; label: string; method: string; path: string
@@ -50,10 +51,10 @@ const trader: Action[] = [
   { id: 'leader-pause', label: 'Pause leader profile', method: 'POST', path: '/api/v1/copy/leader-profile/pause' },
   { id: 'leader-resume', label: 'Resume leader profile', method: 'POST', path: '/api/v1/copy/leader-profile/resume' },
   { id: 'dca-preview', label: 'Preview DCA slots', method: 'POST', path: '/api/v1/dca/preview', fields: [
-    SYMBOL, F('interval', { type: 'select', options: ['daily', 'weekly', 'monthly'], required: true }),
+    F('symbol', { type: 'picker', picker: 'markets', required: true }), F('interval', { type: 'select', options: ['daily', 'weekly', 'monthly'], required: true }),
     F('anchor_utc', { required: true }), F('amount_quote_atomic'), F('total_cap_quote_atomic')] },
   { id: 'dca-create', label: 'Create DCA plan', method: 'POST', path: '/api/v1/dca/plans', fields: [
-    SYMBOL, F('interval', { type: 'select', options: ['daily', 'weekly', 'monthly'], required: true }),
+    F('symbol', { type: 'picker', picker: 'markets', required: true }), F('interval', { type: 'select', options: ['daily', 'weekly', 'monthly'], required: true }),
     F('anchor_utc', { required: true }), F('end_at'), F('amount_quote_atomic', { required: true }),
     F('total_cap_quote_atomic', { required: true }), F('slippage_bps', { type: 'number' }),
     F('consent_version', { required: true }), F('idempotency_key', { required: true })] },
@@ -177,10 +178,21 @@ const result = ref('')
 
 // Pickers replace ID typing for adjustment/evidence/fee-policy review:
 // options come from the real list endpoints (proposed/pending only).
-const pickerOptions = ref<Record<PickerSource, { value: string; label: string }[]>>({
-  adjustments: [], evidence: [], feePolicies: [],
+const pickerOptions = ref<Record<PickerSource, { value: string; label: string; disabled?: boolean }[]>>({
+  adjustments: [], evidence: [], feePolicies: [], markets: [],
 })
 async function loadPickers() {
+  if (props.workspace === 'trader') {
+    // V24: DCA market picker from the real markets API; disabled and
+    // halted markets are listed with their status, never selectable.
+    try {
+      const m = await api<{ markets: MarketLike[] }>('/api/v1/public/markets')
+      pickerOptions.value.markets = marketOptions(m.markets ?? []).map((o) => ({
+        value: o.symbol, label: o.label, disabled: !o.selectable,
+      }))
+    } catch { pickerOptions.value.markets = [] }
+    return
+  }
   if (props.workspace !== 'admin') return
   try {
     const a = await api<{ adjustments: Record<string, unknown>[] }>(
@@ -315,7 +327,7 @@ async function submit() {
             :value="String(fieldValue(f))"
             @change="values[f.name] = ($event.target as HTMLSelectElement).value">
             <option value="" disabled>{{ pickerOptions[f.picker!].length ? props.t.selectRecord : props.t.noPendingRecords }}</option>
-            <option v-for="o in pickerOptions[f.picker!]" :key="o.value" :value="o.value">{{ o.label }}</option>
+            <option v-for="o in pickerOptions[f.picker!]" :key="o.value" :value="o.value" :disabled="o.disabled">{{ o.label }}</option>
           </select>
           <select v-else-if="f.type === 'select'" :id="`vx-action-${f.name}`"
             class="rounded-[11px] border border-line bg-surface px-3 py-2"

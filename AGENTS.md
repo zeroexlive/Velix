@@ -2207,7 +2207,7 @@ where the existing patterns require them; sandbox-safe only):
 
 Verified (exact):
 - `gofmt -l cmd internal api sdk` clean; `go vet ./...` pass.
-- `go test -count=1 ./...` pass without PG (**177 PASS + 7 SKIP**,
+- `go test -count=1 ./...` pass without PG (**178 PASS + 7 SKIP**,
   V22 was 172+7; +5: 4 in
   `internal/platform/web/v23_polish_test.go` + 1 in
   `api/openapi_json_test.go`) and with live PostgreSQL 16
@@ -2266,3 +2266,64 @@ Failed / unrun (honest):
 **Push caution:** this commit does NOT contain
 `.github/workflows/ci.yml` — nothing to exclude on that front. Not
 pushed; push/merge awaits user approval (one commit, push, merge).
+
+## V24 — Developer experience + repo hygiene (2026-12-17, branch `v24-devx-hygiene`, not pushed)
+
+Base main `e4e0cde` (PR #14 merge), verified fresh via connector
+before basing; main had not moved since 9 Dec 2026. Fidelity
+unchanged 117/4/10; the 14 remaining pages are external-evidence
+blockers, untouched. No new migration; OpenAPI unchanged
+v1.16.0-sandbox, 279 paths; i18n 601 keys/locale (6 new, English
+fallback flagged `V24_FALLBACK_EN_KEYS`).
+
+Delivered:
+- DCA live-market picker: dedicated create form in StrategyPanel
+  fed by `GET /api/v1/public/markets`, only `enabled_sandbox`
+  selectable, disabled/halted listed with status and disabled
+  (`web/shared/markets.ts`); ActionPanel DCA create/preview use
+  the same picker (was a hardcoded ETH/SOL select). Backend
+  enforces it too: `CreateDCAPlan` rejects disabled/halted
+  markets (`ErrValidation`, "market disabled"),
+  `TestDCAPlanDisabledMarketRejected`.
+- Repo policy files: `SECURITY.md`, `CONTRIBUTING.md`,
+  `.github/ISSUE_TEMPLATE/{bug_report,feature_request}.md`,
+  `.github/pull_request_template.md`. No `LICENSE` (owner choice,
+  still open, stated in CONTRIBUTING). Templates are not under
+  `workflows/`; App acceptance of the templates path is a
+  push-time check, unproven.
+- Frontend tests 11 → 22 (Node runner): markets picker/favorites
+  logic, announcement category labels (extracted to
+  `web/shared/labels.ts`).
+- Matching-engine benchmark `internal/trading/bench_test.go`
+  (sandbox only, full-state snapshot per placement is the measured
+  bottleneck): resting median 21.01 ms/op / 47.6 orders/sec /
+  p50 13.97 ms / p95 60.57 ms / p99 73.25 ms; crossing median
+  127.08 ms/op / 7.87 bids/sec / p50 70.11 ms / p95 159.70 ms /
+  p99 192.50 ms (AMD EPYC 9D25, 4 vCPU, Go 1.27.4, 2000x, 3 runs,
+  medians). No production performance claim.
+- Fresh-clone proof: cloned the branch to `/tmp/velix-v24-clone`, ran the CONTRIBUTING commands as written — gofmt/vet clean, go test 178+7 without PG and 185/185 with PG16 on a fresh migrated database (26/26, then no pending), clone API healthz/readyz correct, `npm ci && npm test && npm run build` 22/22 + build pass; one doc fix (migrate before PG tests).
+
+Verified (exact): gofmt clean; go vet pass; go test 177 PASS + 7
+SKIP without PG, 185/185 with live PostgreSQL 16.16 (migrated
+`velix_test`; unmigrated fresh DB fails `TestPostgresAccountStore`
+— migrate first, now documented); fresh migrate 26/26 then "no
+pending migrations"; govulncheck clean; npm build pass, npm test
+22/22; API smoke 17/17 (coverage unchanged, picker data, DCA
+create ETH 201 / SOL 400 market disabled, maker-checker funding);
+locale matrix **1,179/1,179, 131/131 in every locale**. Screenshots (1440×900) in
+`~/workspace/your_files/velix-v24-screenshots/`: standard 4 + DCA
+picker form (DOM-asserted SOL option disabled) + strategies tab.
+
+Failed / unrun (honest): CI not live (V14 403 stands, no
+`ci.yml` in this commit); templates push acceptance unproven;
+no LICENSE (owner decision); PG17 not re-run (cluster gone after
+VM rebuild; V23 verified 184/184); native-speaker review not
+done; benchmark is sandbox-only and slow in absolute terms. No
+custody/launch-gate/production change; gates BLOCKED, pilot
+NO-GO.
+
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+It does contain `.github/ISSUE_TEMPLATE/` +
+`pull_request_template.md` — verify the PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

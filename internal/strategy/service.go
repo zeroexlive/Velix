@@ -1121,6 +1121,12 @@ func (s *Service) CreateDCAPlan(ctx context.Context, principal identity.Principa
 	if err != nil {
 		return DCAPlan{}, fmt.Errorf("%w: unknown symbol", ErrValidation)
 	}
+	// V24: the DCA market picker never offers disabled/halted
+	// markets; enforce the same rule here so a direct API call
+	// cannot create a plan on a market that cannot trade.
+	if m.Status != trading.MarketEnabledSandbox {
+		return DCAPlan{}, fmt.Errorf("%w: market disabled", ErrValidation)
+	}
 	if req.Interval != "daily" && req.Interval != "weekly" && req.Interval != "monthly" {
 		return DCAPlan{}, fmt.Errorf("%w: interval daily|weekly|monthly", ErrValidation)
 	}

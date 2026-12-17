@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import { formatAssetAtomic } from './format'
+import { favoritesFirst } from './markets'
+import { announcementCategoryLabel } from './labels'
 import NavIcon from './NavIcon.vue'
 import identityArt from './assets/identity.svg'
 import tradeArt from './assets/trade.svg'
@@ -170,24 +172,15 @@ const visibleRows = computed(() =>
 )
 
 // V20: markets with favorites first; leaders sorted by the selected key.
-const favSortedRows = computed(() =>
-  [...visibleRows.value].sort((a, b) =>
-    (isFavorite(String(b.symbol ?? '')) ? 1 : 0) - (isFavorite(String(a.symbol ?? '')) ? 1 : 0)),
-)
+const favSortedRows = computed(() => favoritesFirst(visibleRows.value, favorites.value))
 const sortedLeaders = computed(() => {
   const key = leaderSort.value === 'fills' ? 'local_fills' : 'followers'
   return [...visibleRows.value].sort((a, b) => Number(b[key] ?? 0) - Number(a[key] ?? 0))
 })
 
-// V19: announcement category display label. The backend serves the raw
-// category id (listing/delisting/maintenance/policy/general); the label
-// comes from i18n (announcementCategory*, English fallback pending
-// native review). Unknown values fall back to the raw id, never blank.
+// V19/V24: announcement category display label (logic in labels.ts).
 function categoryLabel(raw: unknown): string {
-  const id = String(raw ?? '')
-  if (!id) return '—'
-  const key = `announcementCategory${id.charAt(0).toUpperCase()}${id.slice(1)}`
-  return props.t[key] ?? id
+  return announcementCategoryLabel(props.t, raw)
 }
 // Banner per preview: about/help-public use identity art, fees trade art.
 const bannerArt = computed(() =>

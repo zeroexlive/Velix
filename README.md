@@ -127,6 +127,18 @@ to PostgreSQL 16. The V22 invalid-locale 500s were investigated and
 could not be reproduced on PG16/PG17 with seeded data (likely a
 transient restart-window pool failure), and are locked in by an
 extended regression test. OpenAPI v1.16.0-sandbox, 279 paths.
+V24 (branch `v24-devx-hygiene`, not pushed yet) closes the
+remaining implementable non-external items: DCA create form with a
+live-market picker (only `enabled_sandbox` markets selectable,
+disabled/halted shown disabled; backend rejects disabled-market
+plans too), repo policy files (`SECURITY.md`, `CONTRIBUTING.md`,
+issue/PR templates; still no `LICENSE` — owner's choice, open),
+frontend tests 11 → 22, a fresh-clone proof of the documented
+quickstart, and a repeatable sandbox matching benchmark
+(`internal/trading/bench_test.go`; medians resting 21.01 ms/op,
+crossing 127.08 ms/op on AMD EPYC 9D25 — sandbox numbers only,
+no production claim). 601 i18n keys/locale; fidelity unchanged
+117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

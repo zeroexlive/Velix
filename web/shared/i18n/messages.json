@@ -594,7 +594,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "fa": {
   "language": "زبان",
@@ -1191,7 +1197,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "zh-CN": {
   "language": "语言",
@@ -1788,7 +1800,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "ar": {
   "language": "اللغة",
@@ -2385,7 +2403,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "tr": {
   "language": "Dil",
@@ -2982,7 +3006,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "ru": {
   "language": "Язык",
@@ -3579,7 +3609,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "de": {
   "language": "Sprache",
@@ -4176,7 +4212,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "vi": {
   "language": "Ngôn ngữ",
@@ -4773,7 +4815,13 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  },
  "ja": {
   "language": "言語",
@@ -5370,6 +5418,12 @@
   "roleAssigned": "Roles assigned",
   "customRole": "Custom role",
   "builtInRole": "Built-in role",
-  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions."
+  "customRoleNote": "Custom roles cannot hold staff.provision or the never-granted permissions.",
+  "selectMarket": "Select market",
+  "dcaInterval": "Interval",
+  "dcaAnchorUtc": "Anchor (UTC)",
+  "dcaTotalCap": "Total cap",
+  "dcaPlanCreated": "DCA plan created",
+  "noSelectableMarkets": "No market is currently enabled for DCA plans"
  }
 }

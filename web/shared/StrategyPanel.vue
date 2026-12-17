@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, ApiFailure } from './api'
 import { formatAssetAtomic } from './format'
+import {
+  defaultMarketSymbol, isSelectableSymbol, marketOptions, type MarketLike,
+} from './markets'
 import identityArt from './assets/identity.svg'
 import tradeArt from './assets/trade.svg'
 
@@ -18,7 +21,19 @@ const enabled = ref(false)
 const leaders = ref<Leader[]>([])
 const subs = ref<Sub[]>([])
 const plans = ref<Plan[]>([])
-const markets = ref<{ symbol: string; status: string }[]>([])
+const markets = ref<MarketLike[]>([])
+// V24: DCA create form with a live-market picker. Options come from
+// GET /api/v1/public/markets; disabled/halted markets are shown with
+// their status and are never selectable (see markets.ts).
+const dcaSymbol = ref('')
+const dcaInterval = ref('daily')
+const dcaAnchor = ref('')
+const dcaAmount = ref('')
+const dcaTotalCap = ref('')
+const dcaNotice = ref('')
+const dcaOptions = computed(() => marketOptions(markets.value))
+const dcaCanCreate = computed(() =>
+  enabled.value && isSelectableSymbol(markets.value, dcaSymbol.value))
 const error = ref('')
 const handle = ref('')
 const bio = ref('')
@@ -43,8 +58,11 @@ async function load() {
     error.value = e instanceof ApiFailure ? e.message : 'unavailable'
   }
   try {
-    const m = await api<{ markets: { symbol: string; status: string }[] }>('/api/v1/public/markets')
+    const m = await api<{ markets: MarketLike[] }>('/api/v1/public/markets')
     markets.value = m.markets
+    if (!isSelectableSymbol(markets.value, dcaSymbol.value)) {
+      dcaSymbol.value = defaultMarketSymbol(markets.value)
+    }
   } catch {
     markets.value = []
   }
@@ -114,6 +132,36 @@ async function applyLeader() {
     await load()
   } catch (e) {
     notice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
+  }
+}
+
+async function createDcaPlan() {
+  dcaNotice.value = ''
+  if (!dcaCanCreate.value) {
+    dcaNotice.value = props.t.noSelectableMarkets ?? 'No market is currently enabled for DCA plans'
+    return
+  }
+  try {
+    const anchor = dcaAnchor.value
+      ? new Date(dcaAnchor.value).toISOString()
+      : new Date().toISOString()
+    const res = await api<Record<string, unknown>>('/api/v1/dca/plans', {
+      method: 'POST',
+      body: JSON.stringify({
+        symbol: dcaSymbol.value,
+        interval: dcaInterval.value,
+        anchor_utc: anchor,
+        amount_quote_atomic: dcaAmount.value,
+        total_cap_quote_atomic: dcaTotalCap.value,
+        consent_version: 'v1',
+        idempotency_key: `dca-${Date.now()}`,
+      }),
+    })
+    const plan = res.plan as Record<string, unknown> | undefined
+    dcaNotice.value = `${props.t.dcaPlanCreated}: ${String(plan?.id ?? '')}`
+    await load()
+  } catch (e) {
+    dcaNotice.value = e instanceof ApiFailure ? `${e.message} (${e.code})` : 'failed'
   }
 }
 
@@ -240,7 +288,41 @@ onMounted(load)
         <p>{{ props.t.noResults }}</p>
       </div>
     </div>
-    <div v-for="sec in [props.t.createDcaPlan, props.t.dcaDetail, props.t.dcaHistory, props.t.recurringPlans]" :key="sec" class="vx-tablecard">
+    <div class="vx-formcard" data-testid="dca-create-form">
+      <h3>{{ props.t.createDcaPlan }}</h3>
+      <p v-if="!enabled" class="text-subdued">{{ props.t.strategiesDisabled }}</p>
+      <p v-else-if="!dcaCanCreate" class="text-subdued">{{ props.t.noSelectableMarkets }}</p>
+      <form class="vx-filters" @submit.prevent="createDcaPlan">
+        <label>{{ props.t.selectMarket }}
+          <select v-model="dcaSymbol" data-testid="dca-market-picker" :disabled="!enabled">
+            <option value="" disabled>{{ props.t.selectMarket }}</option>
+            <option v-for="o in dcaOptions" :key="o.symbol" :value="o.symbol"
+              :disabled="!o.selectable">{{ o.label }}</option>
+          </select>
+        </label>
+        <label>{{ props.t.dcaInterval }}
+          <select v-model="dcaInterval" :disabled="!enabled">
+            <option value="daily">daily</option>
+            <option value="weekly">weekly</option>
+            <option value="monthly">monthly</option>
+          </select>
+        </label>
+        <label>{{ props.t.dcaAnchorUtc }}
+          <input v-model="dcaAnchor" type="datetime-local" :disabled="!enabled" />
+        </label>
+        <label>{{ props.t.amountPerRun }}
+          <input v-model="dcaAmount" placeholder="1000000" required :disabled="!enabled" />
+        </label>
+        <label>{{ props.t.dcaTotalCap }}
+          <input v-model="dcaTotalCap" placeholder="10000000" required :disabled="!enabled" />
+        </label>
+        <button type="submit" class="vx-btn vx-btn-dark" :disabled="!dcaCanCreate">
+          {{ props.t.createDcaPlan }}
+        </button>
+      </form>
+      <p v-if="dcaNotice" class="vx-noticebox">{{ dcaNotice }}</p>
+    </div>
+    <div v-for="sec in [props.t.dcaDetail, props.t.dcaHistory, props.t.recurringPlans]" :key="sec" class="vx-tablecard">
       <h3>{{ sec }}</h3>
       <table>
         <thead><tr><th>{{ props.t.pair }}</th><th>{{ props.t.amountPerRun }}</th><th>{{ props.t.nextRun }}</th><th>{{ props.t.spent }}</th><th>{{ props.t.status }}</th></tr></thead>

@@ -392,7 +392,7 @@ PG16/PG17 with seeded data (most likely a transient restart-window
 pool failure); locked in by an extended regression test (alias probes
 on all six locale-aware endpoints). No new migration, no new i18n
 keys (595/locale). Full verification re-run (gofmt clean, go vet
-pass, go test 177+7 without PG and 184/184 with live PostgreSQL 16
+pass, go test 178+7 without PG and 184/184 with live PostgreSQL 16
 and 17, fresh migrate 26/26 twice per version, govulncheck clean,
 npm build + npm test 11/11 pass, API smoke 42/42, OpenAPI
 v1.16.0-sandbox, 279 paths). Locale matrix re-run: **1,179/1,179,
@@ -400,6 +400,35 @@ v1.16.0-sandbox, 279 paths). Locale matrix re-run: **1,179/1,179,
 including every changed behaviour. CI is still not live (V14 403
 stands; `.github/workflows/ci.yml` not in this commit's scope). No
 custody, matching, launch-gate, or production change.
+
+### V24 — Developer experience + repo hygiene (this branch, not pushed)
+
+Closes the remaining implementable non-external items without
+touching the 4 partial / 10 blocked external-evidence pages (spec
+fidelity stays match 117 / partial 4 / blocked 10): DCA create
+form with a live-market picker (only `enabled_sandbox` markets
+selectable, disabled/halted shown with status and disabled;
+backend rejects disabled-market DCA plans too); repo policy files
+(`SECURITY.md`, `CONTRIBUTING.md`, issue + PR templates under
+`.github/` — not `workflows/`; no `LICENSE`, that choice is still
+the owner's and remains open); frontend tests grown 11 → 22
+(picker/favorites logic, announcement category labels);
+fresh-clone proof of the documented quickstart; and a repeatable
+sandbox matching-engine benchmark (`internal/trading/bench_test.go`,
+medians: resting 21.01 ms/op / 47.6 orders/sec, crossing
+127.08 ms/op / 7.87 bids/sec on AMD EPYC 9D25 — sandbox numbers
+only, full-state snapshot per placement is the measured
+bottleneck, no production claim). 6 new i18n keys (601/locale,
+English fallback, unreviewed); no new migration; OpenAPI unchanged
+v1.16.0-sandbox, 279 paths. Full verification re-run (gofmt clean,
+go vet pass, go test 178+7 without PG and 185/185 with live
+PostgreSQL 16, fresh migrate 26/26 twice, govulncheck clean, npm
+build + npm test 22/22 pass, API smoke 17/17). Locale matrix
+re-run: **1,179/1,179, 131/131 in every locale**. Screenshots re-captured (1440×900),
+including the DCA picker. CI is still not live (V14 403 stands;
+`.github/workflows/ci.yml` not in this commit's scope; templates
+push acceptance is a push-time check). No custody, launch-gate, or
+production change.
 
 ## Remaining product gaps
 
