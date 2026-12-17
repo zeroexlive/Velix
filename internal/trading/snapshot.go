@@ -34,8 +34,13 @@ const (
 	// maxDeltaChain bounds recovery work and storage: at most this
 	// many delta segments sit on a base before a rebase. With
 	// snapshotEvery=256 a rebase happens at most once per
-	// 64*256 = 16384 seqs.
-	maxDeltaChain = 64
+	// 256*256 = 65536 seqs. V28 raised this from 64: the V28 soak
+	// showed the rebase full marshal is the dominant tail spike at
+	// large history (multi-second at ~100 MB bases), while delta
+	// apply is O(delta) after the orderIDSet fix, so a 4x longer
+	// chain costs bounded extra recovery work for a 4x rarer spike
+	// (docs/engine-persistence.md V28).
+	maxDeltaChain = 256
 )
 
 // snapshotDelta is one compaction segment: the state change between
@@ -197,10 +202,13 @@ func parseDelta(symbol string, wantPrevSeq int64, sd storedDelta) (snapshotDelta
 func applyDelta(st *engineState, d snapshotDelta) {
 	st.Halted = d.Halted
 	st.Seq = d.Seq
-	known := make(map[string]bool, len(st.OrderIDs))
-	for _, id := range st.OrderIDs {
-		known[id] = true
+	if st.orderIDSet == nil {
+		st.orderIDSet = make(map[string]bool, len(st.OrderIDs))
+		for _, id := range st.OrderIDs {
+			st.orderIDSet[id] = true
+		}
 	}
+	known := st.orderIDSet
 	for _, o := range d.Orders {
 		if o == nil {
 			continue

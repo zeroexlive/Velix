@@ -19,6 +19,21 @@ import (
 // delta segment (changed records only), not a full snapshot.
 const snapshotEvery = 256
 
+// defaultJournalRetention bounds command-journal growth (V28): at
+// each snapshot compaction, journal entries at or below
+// snapshotTip-defaultJournalRetention are pruned, in the same
+// transaction/locked swap as the snapshot write that durably covers
+// them, so a crash can never leave a pruned journal without the
+// snapshot that replaces it. Recovery only ever replays commands
+// after the snapshot tip, so pruning at/below tip-retention cannot
+// remove anything recovery needs; the retained window keeps a
+// bounded replay/audit tail (Service.Commands) instead of deleting
+// history the moment it is covered. The journal floor (highest
+// pruned seq) is tracked explicitly so AppendCommand seq-continuity
+// checks stay exact even if retention is configured to 0 and the
+// whole journal is pruned. See docs/engine-persistence.md V28.
+const defaultJournalRetention = 16384
+
 // Store is the trading persistence port (memory + PostgreSQL, same
 // semantics). Single-writer fencing: ClaimWriter increments the symbol's
 // epoch; AppendCommand/SaveState with a stale epoch are refused
@@ -30,6 +45,12 @@ type Store interface {
 	CommandsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Command, error)
 	SaveState(ctx context.Context, symbol string, epoch int64, st *engineState, now time.Time) error
 	LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error)
+	// LoadState reconstructs the snapshot tip directly as engine
+	// state (V28 recovery fast path: LoadSnapshot's canonical-JSON
+	// round trip marshalled and re-unmarshalled total history on
+	// every restart). Same verification as LoadSnapshot; the
+	// returned state is freshly built and owned by the caller.
+	LoadState(ctx context.Context, symbol string) (*engineState, bool, error)
 	// InsertMarket persists a runtime-created market row (V21; the
 	// markets table is otherwise a seed/FK anchor for the modelled
 	// registry). ListMarkets returns every stored market row.
@@ -55,6 +76,11 @@ type MemoryStore struct {
 	// may run ahead of the snapshot seq by up to snapshotEvery-1.
 	checkpoints map[string]int64
 	markets     map[string]Market // runtime-created markets (V21); modelled registry not stored here
+	// journalFloor is the highest pruned command seq per symbol
+	// (V28); journalRetention is the retained window behind the
+	// snapshot tip (tests shrink it).
+	journalFloor     map[string]int64
+	journalRetention int64
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -62,8 +88,10 @@ func NewMemoryStore() *MemoryStore {
 		epochs: map[string]int64{}, tokens: map[string]string{},
 		commands: map[string][]Command{}, snapshots: map[string]Snapshot{},
 		deltas: map[string][]storedDelta{}, caches: map[string]snapshotCache{},
-		checkpoints: map[string]int64{},
-		markets:     map[string]Market{},
+		checkpoints:      map[string]int64{},
+		markets:          map[string]Market{},
+		journalFloor:     map[string]int64{},
+		journalRetention: defaultJournalRetention,
 	}
 }
 
@@ -84,8 +112,8 @@ func (s *MemoryStore) AppendCommand(_ context.Context, cmd Command, epoch int64)
 		return ErrFenced
 	}
 	cmds := s.commands[cmd.Symbol]
-	var last int64
-	if len(cmds) > 0 {
+	last := s.journalFloor[cmd.Symbol]
+	if len(cmds) > 0 && cmds[len(cmds)-1].Seq > last {
 		last = cmds[len(cmds)-1].Seq
 	}
 	if cmd.Seq != last+1 {
@@ -98,14 +126,32 @@ func (s *MemoryStore) AppendCommand(_ context.Context, cmd Command, epoch int64)
 func (s *MemoryStore) CommandsAfter(_ context.Context, symbol string, afterSeq int64) ([]Command, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []Command
-	for _, c := range s.commands[symbol] {
-		if c.Seq > afterSeq {
-			out = append(out, c)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	// Retained commands are in seq order (append-only, pruned from
+	// the front); binary-search the tail instead of scanning and
+	// re-sorting total retained history on every recovery.
+	cmds := s.commands[symbol]
+	from := sort.Search(len(cmds), func(i int) bool { return cmds[i].Seq > afterSeq })
+	out := append([]Command(nil), cmds[from:]...)
 	return out, nil
+}
+
+// pruneJournalLocked drops retained commands at or below
+// tip-journalRetention and records the floor. Caller holds s.mu and
+// has just durably written the snapshot tip in the same locked
+// section, so pruning and covering snapshot are atomic here.
+func (s *MemoryStore) pruneJournalLocked(symbol string, tip int64) {
+	through := tip - s.journalRetention
+	if through <= s.journalFloor[symbol] {
+		return
+	}
+	cmds := s.commands[symbol]
+	from := sort.Search(len(cmds), func(i int) bool { return cmds[i].Seq > through })
+	if from > 0 {
+		// Copy the retained tail so the pruned prefix's backing
+		// array (and the order copies in it) can be GC'd.
+		s.commands[symbol] = append([]Command(nil), cmds[from:]...)
+	}
+	s.journalFloor[symbol] = through
 }
 
 // SaveState is a checkpoint (V25/V27): the journal is already
@@ -170,55 +216,76 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 		delete(s.deltas, symbol)
 		s.caches[symbol] = primeCache(epoch, st.Seq, 0, st)
 	}
+	// The compaction above durably covers everything up to st.Seq;
+	// prune the journal behind the retention window in the same
+	// locked section (V28).
+	s.pruneJournalLocked(symbol, st.Seq)
 	st.dirtyDelta, st.dirtySave = nil, nil
 	return nil
 }
 
-// LoadSnapshot reconstructs the snapshot tip: base (checksum
-// verified) plus every delta segment in chain order (each checksum
-// and prev_seq verified). A V26 base with no deltas loads unchanged.
-// The returned State is the canonical full-state JSON at the tip.
-func (s *MemoryStore) LoadSnapshot(_ context.Context, symbol string) (Snapshot, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// loadStateLocked reconstructs the snapshot tip as engine state:
+// base (checksum verified) plus every delta segment in chain order
+// (each checksum and prev_seq verified). A V26 base with no deltas
+// loads unchanged. Caller holds s.mu.
+func (s *MemoryStore) loadStateLocked(symbol string) (*engineState, time.Time, bool, error) {
 	base, ok := s.snapshots[symbol]
 	if !ok {
 		if len(s.deltas[symbol]) > 0 {
-			return Snapshot{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
+			return nil, time.Time{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
 		}
-		return Snapshot{}, false, nil
+		return nil, time.Time{}, false, nil
 	}
 	if checksum(base.State) != base.Checksum {
-		return Snapshot{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
-	}
-	ds := s.deltas[symbol]
-	if len(ds) == 0 {
-		if st, err := unmarshalState(symbol, base.State); err == nil {
-			s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, 0, st)
-		}
-		return base, true, nil
+		return nil, time.Time{}, false, fmt.Errorf("%w: snapshot checksum mismatch", ErrValidation)
 	}
 	st, err := unmarshalState(symbol, base.State)
 	if err != nil {
-		return Snapshot{}, false, err
+		return nil, time.Time{}, false, err
 	}
 	if st.Seq != base.Seq {
-		return Snapshot{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
+		return nil, time.Time{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
 	}
+	ds := s.deltas[symbol]
 	for _, sd := range ds {
 		d, err := parseDelta(symbol, st.Seq, sd)
 		if err != nil {
-			return Snapshot{}, false, err
+			return nil, time.Time{}, false, err
 		}
 		applyDelta(st, d)
+	}
+	s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, len(ds), st)
+	updated := base.UpdatedAt
+	if len(ds) > 0 {
+		updated = ds[len(ds)-1].UpdatedAt
+	}
+	return st, updated, true, nil
+}
+
+// LoadState is the recovery fast path (V28): the reconstructed
+// snapshot tip without LoadSnapshot's canonical-JSON round trip.
+func (s *MemoryStore) LoadState(_ context.Context, symbol string) (*engineState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, _, ok, err := s.loadStateLocked(symbol)
+	return st, ok, err
+}
+
+// LoadSnapshot reconstructs the snapshot tip and returns it as
+// canonical full-state JSON (see loadStateLocked for verification).
+func (s *MemoryStore) LoadSnapshot(_ context.Context, symbol string) (Snapshot, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, updated, ok, err := s.loadStateLocked(symbol)
+	if err != nil || !ok {
+		return Snapshot{}, ok, err
 	}
 	raw, err := st.marshal()
 	if err != nil {
 		return Snapshot{}, false, err
 	}
-	s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, len(ds), st)
 	return Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
-		Checksum: checksum(raw), UpdatedAt: ds[len(ds)-1].UpdatedAt}, true, nil
+		Checksum: checksum(raw), UpdatedAt: updated}, true, nil
 }
 
 // InsertMarket stores a runtime-created market (V21). Duplicates are

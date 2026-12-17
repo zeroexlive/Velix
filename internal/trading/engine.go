@@ -45,6 +45,13 @@ type engineState struct {
 	// place/cross/cancel/expiry/trigger/OCO/iceberg/trailing paths.
 	dirtyDelta map[string]bool
 	dirtySave  map[string]bool
+
+	// orderIDSet mirrors OrderIDs for O(1) membership (V28, never
+	// serialised). Built lazily once (snapshot reconstruction applies
+	// up to maxDeltaChain deltas; rebuilding a membership map per
+	// delta made recovery O(chain x history)), then maintained by
+	// addOrder/applyDelta.
+	orderIDSet map[string]bool
 }
 
 // touch records o as mutated for delta snapshot / read-model writes.
@@ -145,6 +152,9 @@ func (st *engineState) addOrder(o *Order) {
 	st.ensureIndex()
 	st.Orders[o.ID] = o
 	st.OrderIDs = append(st.OrderIDs, o.ID)
+	if st.orderIDSet != nil {
+		st.orderIDSet[o.ID] = true
+	}
 	switch {
 	case o.Status.Resting():
 		st.bookInsert(o)
@@ -294,6 +304,7 @@ func unmarshalState(symbol, raw string) (*engineState, error) {
 	st.dirtyDelta, st.dirtySave = nil, nil
 	st.book, st.inBook, st.pending, st.inPending = nil, nil, nil, nil
 	st.expiry, st.expirySet = nil, nil
+	st.orderIDSet = nil
 	return st, nil
 }
 

@@ -177,3 +177,122 @@ ms**, bid mean 68.6 → **8.25 ms**, ask p50 49.6 → **2.23 ms**, and
 cost is flat from 1,000 to 3,000 iterations instead of growing;
 23 delta segments totalled 2.32 MB jsonb vs a 2.58 MB single full
 snapshot at seq 5,889 before. No production performance claim.
+
+## V28: sustained-load soak + operational growth fixes
+
+Status: implemented in V28 (branch `v28-soak-growth`, not pushed).
+Sandbox/testnet only; order semantics, API responses and launch
+gates unchanged.
+
+### Soak harness
+
+`internal/trading/soak_test.go` is an env-gated sustained-load
+harness (not in the default suite: `VELIX_SOAK=1`, volume and
+PostgreSQL URL via env, documented in the file header). Mix:
+deterministic 10-command cycle alternating ETHUSDT/SOLUSDT blocks,
+16 funded sandbox accounts — resting sells, crossing buys, resting
+buy + crossing sell, cancels of tracked resting orders. The book
+stays bounded; history grows. It samples window throughput and
+latency percentiles, heap/RSS/goroutines, journal/snapshot/delta
+and (on PostgreSQL) read-model/ledger table growth, and asserts
+end-of-soak invariants: trial balance balanced, no negative user
+balances, book not crossed, restart recovery reconstructs
+identical state content (streaming hash over every order/trade/
+event and the client index).
+
+### Measured first (baseline, before V28 fixes)
+
+In-memory, 200,000 commands, AMD EPYC 9D25, Go 1.27.5, cell under
+concurrent load from other projects (load average ~2-4.5):
+
+- p50 flat at 34-45 µs in every 20k window; p95 128-224 µs.
+  Throughput was bimodal: ~9,500-11,700 cmd/s in windows without a
+  rebase, collapsing to 2,149-3,471 cmd/s in windows containing
+  rebases, with single-command maxima of 0.82 s (40k commands)
+  growing to 4.40 s (180k) — the rebase full marshal of a
+  ~103 MB base per symbol, plus GC pressure from a multi-GB heap.
+- Journal retained all 200,000 commands; snapshot bases totalled
+  ~246 MB of JSON across the two symbols at 200k commands.
+- Heap alloc 2,216 MB / RSS 3,014 MB at 200k commands
+  (~11 KB heap per command: hot engine state retaining every
+  order/trade/event, journal command copies, snapshot bytes,
+  ledger journals/holds). Extrapolating, 500k in-memory commands
+  would need ~5.5 GB heap plus a second state copy at recovery —
+  beyond this 8 GiB cell alongside other projects — so the
+  in-memory soak volume is 200k, stated honestly rather than
+  OOM-killed at 500k.
+- Restart recovery at 200k commands: 7.67 s for both symbols.
+  LoadSnapshot marshalled total history to canonical JSON and the
+  service unmarshalled it again; delta apply also rebuilt an
+  order-id membership map per segment (O(chain x history)).
+- Goroutines flat at 2; no goroutine leak. Invariants passed.
+
+PostgreSQL baseline (trading + ledger stores, 100,000 commands,
+23m02s, 72 cmd/s overall): window rate 57-108 cmd/s declining
+from the first window, p50 ~6.5 ms, p95 ~50-69 ms — per-command
+cost is transaction-count bound (journal append + ledger
+hold/settle/release + checkpoint, each its own commit). Rebase
+maxima 2.89 s (40k), 7.41 s (70k), 7.22 s (100k). Storage at
+100k: engine_commands 100,000 rows / 105.7 MB, snapshots
+59.1 MB, delta table 10.9 MB (dead tuples from deleted chains),
+orders read model 136.9 MB, trades 41.2 MB, events 41.6 MB,
+ledger journals 41.4 MB, holds 25.4 MB. Process heap 505 MB /
+RSS 672 MB at end (rebase-window spike; ~150 MB heap in steady
+windows — journal and ledger live in PostgreSQL, not the
+process), goroutines flat at 3. Restart recovery 29.13 s for
+both symbols at 50k seq each. Invariants passed. Full
+baseline-vs-fixed tables in `docs/verification.md` (V28).
+
+### Fixes (measured order)
+
+1. **Journal pruning with retention window** (migration 0028).
+   At each compaction, entries at/below snapshot-tip minus 16,384
+   seqs are pruned in the same transaction (PostgreSQL) or locked
+   swap (memory) as the snapshot write covering them, so a crash
+   commits snapshot+prune+floor together or none. Recovery replays
+   only commands after the tip (<=255), so nothing recovery needs
+   is removed; the retained window keeps a bounded replay/audit
+   tail (`Service.Commands` is now that window, documented as
+   such; order/trade read models and ledger journals keep the
+   full record). `engine_writers.journal_floor` (demo twin too)
+   records the highest pruned seq so append seq-continuity stays
+   exact even at retention 0; a stale-epoch writer cannot prune
+   (epoch check precedes any delete, tested on both stores).
+2. **Rebase spike smoothing.** `maxDeltaChain` 64 -> 256 (rebase
+   at most once per 65,536 seqs instead of 16,384): the spike at a
+   given history is unchanged but lands 4x less often. This is
+   only safe because delta apply is now O(delta) — the order-id
+   membership set is built once per reconstruction and maintained
+   (`engineState.orderIDSet`), not rebuilt per segment. A
+   segmented/incremental base rewrite remains the fuller fix and
+   is recorded as the next lever; the spike is smoothed, not
+   eliminated.
+3. **Recovery fast path.** `Store.LoadState` reconstructs the
+   snapshot tip directly as engine state with identical checksum/
+   chain verification; `ensureLoaded` uses it, removing one full
+   marshal + one full unmarshal of total history per restart.
+   `LoadSnapshot` (canonical JSON) is retained for existing
+   callers/tests. Memory `CommandsAfter` binary-searches the
+   retained tail instead of scanning + re-sorting it.
+4. **Halt commands on PostgreSQL (bug found by the V28 PG
+   pruning test).** `SetHalted` appends kind=`halt`, but the
+   engine_commands kind check (0009) allowed only
+   place/cancel/cancel_all, so market halt/resume could never
+   persist on PostgreSQL (halt persistence was memory-tested
+   only). Migration 0028 extends the check to include `halt` on
+   public and demo schemas.
+
+### What the soak showed is NOT fixed here
+
+Hot engine state retains every order/trade/event and client-index
+entry forever, and the snapshot base is that same history as JSON;
+heap growth is linear in total commands (~11 KB/command in-memory
+including journal/ledger) even though the book is bounded.
+Archiving terminal history out of hot state (order/trade/event
+queries would move to the PostgreSQL read models; the memory store
+would need equivalents) is a phase of its own and is the next
+operational lever, recorded with these numbers rather than
+half-done here. PostgreSQL per-command cost is likewise dominated
+by transaction count (journal append + ledger hold/settle/release
++ checkpoint, each its own commit/fsync); batching those is
+recorded, not attempted in V28.
