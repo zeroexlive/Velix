@@ -1022,16 +1022,33 @@ func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, e
 // order exists first.
 func (s *Service) FillsForOrder(ctx context.Context, orderID string) ([]Trade, error) {
 	out := []Trade{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, m := range s.Markets() {
-		trades, _, err := s.RecentTrades(ctx, m.Symbol, 10000)
+		st, err := s.ensureLoaded(ctx, m)
 		if err != nil {
 			return nil, err
 		}
-		for _, tr := range trades {
-			if tr.MakerOrderID == orderID || tr.TakerOrderID == orderID {
-				out = append(out, tr)
+		// Preserve the historical bound exactly: fills are
+		// searched within each market's newest 10,000 trades
+		// (V31 indexed query instead of scanning them).
+		minOrdinal := st.tradeTotal() - 10000
+		if minOrdinal < 0 {
+			minOrdinal = 0
+		}
+		archived, err := s.store.ArchivedFills(ctx, m.Symbol, orderID, minOrdinal)
+		if err != nil {
+			return nil, err
+		}
+		var hot []Trade
+		for i, tr := range st.Trades {
+			if st.TradeBase+int64(i) >= minOrdinal &&
+				(tr.MakerOrderID == orderID || tr.TakerOrderID == orderID) {
+				hot = append(hot, tr)
 			}
 		}
+		merged := mergeTrades(archived, hot)
+		out = append(out, newestTrades(merged, 0)...)
 	}
 	return out, nil
 }
@@ -1096,19 +1113,56 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 		t.LastTrade = m.PriceDecimal(st.Trades[len(st.Trades)-1].PriceTicks)
 	}
 	cutoff := s.Now().Add(-24 * time.Hour)
-	// V29: 24h stats merge archived trades in the window (hot
-	// window may hold fewer than 24h of trades at high volume).
-	archived, err := s.store.ArchivedTradesSince(ctx, m.Symbol, cutoff)
+	// V31: 24h stats aggregate the evicted set in the store
+	// (SQL / archive scan) and merge the bounded hot window,
+	// instead of materialising every trade in the window.
+	stats, ok, err := s.store.ArchivedTickerStats(ctx, m.Symbol, cutoff)
+	mergedAlready := false
 	if err != nil {
 		return Ticker{}, err
 	}
-	trades := mergeTrades(archived, st.Trades)
-	if t.LastTrade == "" && len(trades) > 0 {
-		t.LastTrade = m.PriceDecimal(trades[len(trades)-1].PriceTicks)
+	if !ok {
+		// Unprimed store: fall back to the V29 merge path.
+		archived, err := s.store.ArchivedTradesSince(ctx, m.Symbol, cutoff)
+		if err != nil {
+			return Ticker{}, err
+		}
+		trades := mergeTrades(archived, st.Trades)
+		stats = TickerStats{VolumeBase: ledger.Zero(), VolumeQuote: ledger.Zero()}
+		for _, tr := range trades {
+			stats.LastOverall = tr.PriceTicks
+			if tr.CreatedAt.Before(cutoff) {
+				continue
+			}
+			if stats.Trades == 0 {
+				stats.First, stats.High, stats.Low = tr.PriceTicks, tr.PriceTicks, tr.PriceTicks
+			}
+			if tr.PriceTicks > stats.High {
+				stats.High = tr.PriceTicks
+			}
+			if tr.PriceTicks < stats.Low {
+				stats.Low = tr.PriceTicks
+			}
+			stats.Last = tr.PriceTicks
+			stats.VolumeBase = stats.VolumeBase.Add(tr.BaseAmount)
+			stats.VolumeQuote = stats.VolumeQuote.Add(tr.QuoteAmount)
+			stats.Trades++
+		}
+		// Hot trades are already in stats via the merge; do not
+		// add them again below.
+		mergedAlready = true
 	}
-	var first, high, low int64
-	volBase, volQuote := ledger.Zero(), ledger.Zero()
-	for _, tr := range trades {
+	if t.LastTrade == "" && stats.LastOverall > 0 {
+		t.LastTrade = m.PriceDecimal(stats.LastOverall)
+	}
+	first, high, low, last := stats.First, stats.High, stats.Low, stats.Last
+	volBase, volQuote := stats.VolumeBase, stats.VolumeQuote
+	t.Trades24h = stats.Trades
+	hotTrades := st.Trades
+	if mergedAlready {
+		hotTrades = nil
+	}
+	for _, tr := range hotTrades {
 		if tr.CreatedAt.Before(cutoff) {
 			continue
 		}
@@ -1121,6 +1175,7 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 		if tr.PriceTicks < low {
 			low = tr.PriceTicks
 		}
+		last = tr.PriceTicks
 		volBase = volBase.Add(tr.BaseAmount)
 		volQuote = volQuote.Add(tr.QuoteAmount)
 		t.Trades24h++
@@ -1128,7 +1183,6 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 	if t.Trades24h > 0 {
 		t.High24h = m.PriceDecimal(high)
 		t.Low24h = m.PriceDecimal(low)
-		last := trades[len(trades)-1].PriceTicks
 		change := (last - first) * 10000 / first
 		t.Change24hBps = &change
 		t.VolumeBase24h = formatAtomic(volBase, m.baseDecimals())
@@ -1173,34 +1227,79 @@ func (s *Service) Candles(ctx context.Context, symbol, interval string, limit in
 	if err != nil {
 		return nil, 0, err
 	}
-	type bucket struct {
-		open, high, low, close int64
-		vol                    ledger.Amount
-		trades                 int
+	// V31: archived buckets aggregate in the store (SQL /
+	// maintained aggregates); only the bounded hot window is
+	// bucketed here. Archived trades are the chronological
+	// prefix, so a bucket present on both sides takes its open
+	// from the archive and its close from hot.
+	buckets := map[int64]*CandleBucket{}
+	var keys []int64
+	add := func(key int64, b *CandleBucket) {
+		buckets[key] = b
+		keys = append(keys, key)
 	}
-	archived, err := s.store.ArchivedTrades(ctx, m.Symbol)
+	hotKeys := map[int64]bool{}
+	for _, tr := range st.Trades {
+		hotKeys[tr.CreatedAt.UTC().Truncate(dur).Unix()] = true
+	}
+	fetchLimit := 0
+	if limit > 0 {
+		// Any archived bucket older than the newest
+		// limit+len(hotKeys) cannot reach the final page:
+		// at least limit distinct newer buckets exist.
+		fetchLimit = limit + len(hotKeys)
+	}
+	archived, ok, err := s.store.ArchivedCandleBuckets(ctx, m.Symbol, int64(dur/time.Second), fetchLimit)
 	if err != nil {
 		return nil, 0, err
 	}
-	buckets := map[int64]*bucket{}
-	var keys []int64
-	for _, tr := range mergeTrades(archived, st.Trades) {
-		key := tr.CreatedAt.UTC().Truncate(dur).Unix()
-		b, ok := buckets[key]
-		if !ok {
-			b = &bucket{open: tr.PriceTicks, high: tr.PriceTicks, low: tr.PriceTicks, vol: ledger.Zero()}
-			buckets[key] = b
-			keys = append(keys, key)
+	if !ok {
+		// Unprimed store: fall back to the V29 merge path.
+		all, err := s.store.ArchivedTrades(ctx, m.Symbol)
+		if err != nil {
+			return nil, 0, err
 		}
-		if tr.PriceTicks > b.high {
-			b.high = tr.PriceTicks
+		for _, tr := range mergeTrades(all, st.Trades) {
+			key := tr.CreatedAt.UTC().Truncate(dur).Unix()
+			b := buckets[key]
+			if b == nil {
+				b = &CandleBucket{OpenUnix: key, Open: tr.PriceTicks,
+					High: tr.PriceTicks, Low: tr.PriceTicks, VolumeBase: ledger.Zero()}
+				add(key, b)
+			}
+			if tr.PriceTicks > b.High {
+				b.High = tr.PriceTicks
+			}
+			if tr.PriceTicks < b.Low {
+				b.Low = tr.PriceTicks
+			}
+			b.Close = tr.PriceTicks
+			b.VolumeBase = b.VolumeBase.Add(tr.BaseAmount)
+			b.Trades++
 		}
-		if tr.PriceTicks < b.low {
-			b.low = tr.PriceTicks
+	} else {
+		for i := range archived {
+			b := archived[i]
+			add(b.OpenUnix, &b)
 		}
-		b.close = tr.PriceTicks
-		b.vol = b.vol.Add(tr.BaseAmount)
-		b.trades++
+		for _, tr := range st.Trades {
+			key := tr.CreatedAt.UTC().Truncate(dur).Unix()
+			b := buckets[key]
+			if b == nil {
+				b = &CandleBucket{OpenUnix: key, Open: tr.PriceTicks,
+					High: tr.PriceTicks, Low: tr.PriceTicks, VolumeBase: ledger.Zero()}
+				add(key, b)
+			}
+			if tr.PriceTicks > b.High {
+				b.High = tr.PriceTicks
+			}
+			if tr.PriceTicks < b.Low {
+				b.Low = tr.PriceTicks
+			}
+			b.Close = tr.PriceTicks
+			b.VolumeBase = b.VolumeBase.Add(tr.BaseAmount)
+			b.Trades++
+		}
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	out := []Candle{}
@@ -1208,9 +1307,9 @@ func (s *Service) Candles(ctx context.Context, symbol, interval string, limit in
 		b := buckets[key]
 		out = append(out, Candle{
 			OpenTime: time.Unix(key, 0).UTC(),
-			Open:     m.PriceDecimal(b.open), High: m.PriceDecimal(b.high),
-			Low: m.PriceDecimal(b.low), Close: m.PriceDecimal(b.close),
-			VolumeBase: formatAtomic(b.vol, m.baseDecimals()), Trades: b.trades,
+			Open:     m.PriceDecimal(b.Open), High: m.PriceDecimal(b.High),
+			Low: m.PriceDecimal(b.Low), Close: m.PriceDecimal(b.Close),
+			VolumeBase: formatAtomic(b.VolumeBase, m.baseDecimals()), Trades: b.Trades,
 		})
 	}
 	if limit > 0 && len(out) > limit {
@@ -1261,3 +1360,86 @@ func (s *Service) Commands(ctx context.Context, symbol string) ([]Command, error
 }
 
 func svcNow() time.Time { return time.Now().UTC() }
+
+// OrdersPage returns one page of order history, newest first
+// (created_at desc, id desc tiebreak), with status/date filters.
+// PostgreSQL pushes filter+pagination into SQL over the read
+// model (V31) and hot payloads overlay the page; the memory store
+// pages the merged archive+hot set. hasMore reports whether a
+// further page exists. This replaces loading the full history to
+// slice one page in the handler.
+func (s *Service) OrdersPage(ctx context.Context, symbol, ownerUID, status string, from, to time.Time, limit, offset int) ([]*Order, bool, error) {
+	m, err := s.Market(symbol)
+	if err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		return nil, false, err
+	}
+	page, hasMore, supported, err := s.store.OrdersPage(ctx, m.Symbol, ownerUID, status, from, to, limit, offset)
+	if err != nil {
+		return nil, false, err
+	}
+	if supported {
+		for i, o := range page {
+			if hot, ok := st.Orders[o.ID]; ok {
+				page[i] = hot
+			}
+		}
+		return page, hasMore, nil
+	}
+	archived, err := s.store.ArchivedOrders(ctx, m.Symbol, ownerUID)
+	if err != nil {
+		return nil, false, err
+	}
+	hot := make(map[string]bool, len(st.Orders))
+	var all []*Order
+	for _, o := range st.Orders {
+		hot[o.ID] = true
+		if ownerUID == "" || o.OwnerUID == ownerUID {
+			all = append(all, o)
+		}
+	}
+	for _, o := range archived {
+		if !hot[o.ID] {
+			all = append(all, o)
+		}
+	}
+	var filtered []*Order
+	for _, o := range all {
+		if status != "" && string(o.Status) != status {
+			continue
+		}
+		if !from.IsZero() && o.CreatedAt.Before(from) {
+			continue
+		}
+		if !to.IsZero() && o.CreatedAt.After(to) {
+			continue
+		}
+		filtered = append(filtered, o)
+	}
+	sort.Slice(filtered, func(i, j int) bool {
+		if !filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+			return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
+		}
+		return filtered[i].ID > filtered[j].ID
+	})
+	if offset > len(filtered) {
+		offset = len(filtered)
+	}
+	end := offset + limit
+	hasMore = end < len(filtered)
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return filtered[offset:end], hasMore, nil
+}

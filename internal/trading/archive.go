@@ -2,6 +2,7 @@ package trading
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/zeroexlive/Velix/internal/ledger"
+	"github.com/zeroexlive/Velix/internal/platform/compactindex"
 )
 
 // Hot-state history archival (V29, docs/engine-persistence.md).
@@ -195,14 +200,22 @@ func mergeTrades(archived, hot []Trade) []Trade {
 // --- Memory-store archive ---
 //
 // The memory store has no read models, so evicted records append to
-// a JSON-lines file per symbol in a lazily created temp directory.
-// An in-memory offset index serves order/client lookups; history
-// merges scan the file. Archive lifetime is the store instance,
-// exactly like every other memory-store record. If the temp
-// directory cannot be created the archive falls back to in-memory
-// slices (heap then grows linearly again; documented in
-// docs/engine-persistence.md V29, never silent: archiveFallback is
-// set and tests assert the file path is used).
+// per-kind JSON-lines files per symbol in a lazily created temp
+// directory (V31: per-kind files so a query scans/seeks only its
+// own kind; V29 used one interleaved file and every history query
+// unmarshalled the whole archive, ~1.1 s at 200k commands).
+// Compact hash indexes (16 bytes/entry, internal/platform/
+// compactindex) serve order/client/owner and trade
+// buyer/seller/maker/taker lookups; trade/event offset arrays
+// (8 bytes/record) serve recent-trades and events-after seeks;
+// candle bucket aggregates are maintained at append time (bounded
+// by distinct buckets, i.e. wall time, not record count). Archive
+// lifetime is the store instance, exactly like every other
+// memory-store record. If the temp directory cannot be created
+// the archive falls back to in-memory slices (heap then grows
+// linearly again; documented in docs/engine-persistence.md V29,
+// never silent: archiveFallback is set and tests assert the file
+// path is used).
 
 type archiveRecord struct {
 	Kind       string `json:"kind"` // order | trade | event
@@ -213,18 +226,65 @@ type archiveRecord struct {
 	Event      *Event `json:"event,omitempty"`
 }
 
+// CandleBucket is one archived-trades candle aggregate (V31).
+// Open/close are by trade ordinal (chronological), matching the
+// pre-V31 merge-then-bucket computation exactly.
+type CandleBucket struct {
+	OpenUnix   int64
+	Open       int64
+	High       int64
+	Low        int64
+	Close      int64
+	VolumeBase ledger.Amount
+	Trades     int
+}
+
+// TickerStats is an archived-trades 24h aggregate (V31):
+// first/last by trade ordinal among trades at/after the cutoff.
+type TickerStats struct {
+	Trades      int
+	First       int64
+	High        int64
+	Low         int64
+	Last        int64
+	VolumeBase  ledger.Amount
+	VolumeQuote ledger.Amount
+	// LastOverall is the newest archived trade price regardless
+	// of the cutoff (0 when the archive is empty), for the
+	// ticker's last-trade field when hot state holds no trades.
+	LastOverall int64
+}
+
+var candleIntervalSeconds = []int64{60, 300, 900, 3600, 86400}
+
 type symbolArchive struct {
-	file   *os.File // nil in fallback mode
-	path   string
-	orders map[string]int64 // order id -> file offset (or slice index)
-	client map[string]int64 // owner|client -> offset/index
+	ordersFile, tradesFile, eventsFile *os.File // nil in fallback mode
+	// Compact indexes: key -> offset in the kind file (or slice
+	// index in fallback mode). Verified against the record.
+	orderIx  compactindex.Index // order id
+	clientIx compactindex.Index // owner|client
+	ownerIx  compactindex.Index // owner (multi)
+	buyerIx  compactindex.Index // buyer uid (multi)
+	sellerIx compactindex.Index // seller uid (multi)
+	makerIx  compactindex.Index // maker order id (multi)
+	takerIx  compactindex.Index // taker order id (multi)
+	// Chronological offset arrays; index = ordinal - baseOrdinal
+	// (archived trades/events are a contiguous prefix from 0).
+	tradeOffsets []int64
+	eventOffsets []int64
+	eventSeqs    []int64
 	// Absolute totals archived; appends at/below these are skipped
 	// so a retried compaction after an unknown-outcome failure
 	// never duplicates records.
 	tradeTotal  int64
 	eventTotal  int64
 	maxEventSeq int64
-	records     []archiveRecord // fallback mode only
+	// Maintained candle aggregates per interval seconds.
+	candles map[int64]map[int64]*CandleBucket
+	// Fallback mode only.
+	orderRecs []archiveRecord
+	tradeRecs []archiveRecord
+	eventRecs []archiveRecord
 }
 
 type memoryArchive struct {
@@ -241,7 +301,7 @@ func (a *memoryArchive) symbol(symbol string) (*symbolArchive, error) {
 	if sa, ok := a.bySymbol[symbol]; ok {
 		return sa, nil
 	}
-	sa := &symbolArchive{orders: map[string]int64{}, client: map[string]int64{}}
+	sa := &symbolArchive{candles: map[int64]map[int64]*CandleBucket{}}
 	if !a.fallback {
 		if a.dir == "" {
 			dir, err := os.MkdirTemp("", "velix-archive-")
@@ -252,17 +312,47 @@ func (a *memoryArchive) symbol(symbol string) (*symbolArchive, error) {
 			}
 		}
 		if !a.fallback {
-			sa.path = filepath.Join(a.dir, symbol+".jsonl")
-			f, err := os.OpenFile(sa.path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
-			if err != nil {
-				a.fallback = true
-			} else {
-				sa.file = f
+			open := func(kind string) *os.File {
+				f, err := os.OpenFile(filepath.Join(a.dir, symbol+"-"+kind+".jsonl"),
+					os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
+				if err != nil {
+					a.fallback = true
+					return nil
+				}
+				return f
+			}
+			sa.ordersFile = open("orders")
+			sa.tradesFile = open("trades")
+			sa.eventsFile = open("events")
+			if a.fallback {
+				sa.ordersFile, sa.tradesFile, sa.eventsFile = nil, nil, nil
 			}
 		}
 	}
 	a.bySymbol[symbol] = sa
 	return sa, nil
+}
+
+func (sa *symbolArchive) fileFor(kind string) *os.File {
+	switch kind {
+	case "order":
+		return sa.ordersFile
+	case "trade":
+		return sa.tradesFile
+	default:
+		return sa.eventsFile
+	}
+}
+
+func (sa *symbolArchive) recsFor(kind string) *[]archiveRecord {
+	switch kind {
+	case "order":
+		return &sa.orderRecs
+	case "trade":
+		return &sa.tradeRecs
+	default:
+		return &sa.eventRecs
+	}
 }
 
 // appendEviction durably appends one eviction set. Idempotent:
@@ -276,14 +366,17 @@ func (a *memoryArchive) appendEviction(symbol string, ev *eviction) error {
 	if err != nil {
 		return err
 	}
-	var recs []archiveRecord
+	var orderRecs, tradeRecs, eventRecs []archiveRecord
 	for _, o := range ev.orders {
-		if _, ok := sa.orders[o.ID]; ok {
+		if _, ok := sa.orderIx.Lookup(o.ID, func(off int64) bool {
+			r, ok, err := sa.recordAt("order", off)
+			return err == nil && ok && r.Order.ID == o.ID
+		}); ok {
 			continue
 		}
 		cp := *o
 		key := o.OwnerUID + "|" + o.ClientOrderID
-		recs = append(recs, archiveRecord{Kind: "order", ClientHash: ev.clientHashes[key], Order: &cp})
+		orderRecs = append(orderRecs, archiveRecord{Kind: "order", ClientHash: ev.clientHashes[key], Order: &cp})
 	}
 	for i, tr := range ev.trades {
 		ord := ev.tradeBase + int64(i)
@@ -291,7 +384,7 @@ func (a *memoryArchive) appendEviction(symbol string, ev *eviction) error {
 			continue
 		}
 		cp := tr
-		recs = append(recs, archiveRecord{Kind: "trade", Ordinal: ord, Trade: &cp})
+		tradeRecs = append(tradeRecs, archiveRecord{Kind: "trade", Ordinal: ord, Trade: &cp})
 	}
 	for i, e := range ev.events {
 		ord := ev.eventBase + int64(i)
@@ -299,26 +392,42 @@ func (a *memoryArchive) appendEviction(symbol string, ev *eviction) error {
 			continue
 		}
 		cp := e
-		recs = append(recs, archiveRecord{Kind: "event", Ordinal: ord, Event: &cp})
+		eventRecs = append(eventRecs, archiveRecord{Kind: "event", Ordinal: ord, Event: &cp})
 	}
-	if sa.file == nil {
+	for _, group := range []struct {
+		kind string
+		recs []archiveRecord
+	}{{"order", orderRecs}, {"trade", tradeRecs}, {"event", eventRecs}} {
+		if err := sa.appendKind(group.kind, group.recs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// appendKind appends one kind's records, fsyncs, then indexes:
+// ordering keeps index and file consistent within the process.
+func (sa *symbolArchive) appendKind(kind string, recs []archiveRecord) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	f := sa.fileFor(kind)
+	if f == nil {
+		slice := sa.recsFor(kind)
 		for _, r := range recs {
-			idx := int64(len(sa.records))
-			sa.records = append(sa.records, r)
+			idx := int64(len(*slice))
+			*slice = append(*slice, r)
 			sa.index(r, idx)
 		}
 		return nil
 	}
-	// Append all lines, fsync, then index: a crash before fsync
-	// loses the whole memory store anyway (process lifetime), but
-	// ordering keeps index and file consistent within the process.
-	var buf []byte
-	offsets := make([]int64, len(recs))
-	info, err := sa.file.Stat()
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	pos := info.Size()
+	offsets := make([]int64, len(recs))
+	var buf []byte
 	for i, r := range recs {
 		raw, err := json.Marshal(r)
 		if err != nil {
@@ -329,13 +438,11 @@ func (a *memoryArchive) appendEviction(symbol string, ev *eviction) error {
 		buf = append(buf, '\n')
 		pos += int64(len(raw)) + 1
 	}
-	if len(buf) > 0 {
-		if _, err := sa.file.Write(buf); err != nil {
-			return err
-		}
-		if err := sa.file.Sync(); err != nil {
-			return err
-		}
+	if _, err := f.Write(buf); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
 	}
 	for i, r := range recs {
 		sa.index(r, offsets[i])
@@ -346,13 +453,33 @@ func (a *memoryArchive) appendEviction(symbol string, ev *eviction) error {
 func (sa *symbolArchive) index(r archiveRecord, at int64) {
 	switch r.Kind {
 	case "order":
-		sa.orders[r.Order.ID] = at
-		sa.client[r.Order.OwnerUID+"|"+r.Order.ClientOrderID] = at
+		sa.orderIx.Add(r.Order.ID, at)
+		sa.clientIx.Add(r.Order.OwnerUID+"|"+r.Order.ClientOrderID, at)
+		sa.ownerIx.Add(r.Order.OwnerUID, at)
 	case "trade":
+		sa.buyerIx.Add(r.Trade.BuyerUID, at)
+		sa.sellerIx.Add(r.Trade.SellerUID, at)
+		sa.makerIx.Add(r.Trade.MakerOrderID, at)
+		sa.takerIx.Add(r.Trade.TakerOrderID, at)
+		for int64(len(sa.tradeOffsets)) < r.Ordinal {
+			sa.tradeOffsets = append(sa.tradeOffsets, -1)
+		}
+		if int64(len(sa.tradeOffsets)) == r.Ordinal {
+			sa.tradeOffsets = append(sa.tradeOffsets, at)
+		}
 		if r.Ordinal+1 > sa.tradeTotal {
 			sa.tradeTotal = r.Ordinal + 1
 		}
+		sa.addCandle(*r.Trade)
 	case "event":
+		for int64(len(sa.eventOffsets)) < r.Ordinal {
+			sa.eventOffsets = append(sa.eventOffsets, -1)
+			sa.eventSeqs = append(sa.eventSeqs, -1)
+		}
+		if int64(len(sa.eventOffsets)) == r.Ordinal {
+			sa.eventOffsets = append(sa.eventOffsets, at)
+			sa.eventSeqs = append(sa.eventSeqs, r.Event.Seq)
+		}
 		if r.Ordinal+1 > sa.eventTotal {
 			sa.eventTotal = r.Ordinal + 1
 		}
@@ -362,19 +489,68 @@ func (sa *symbolArchive) index(r archiveRecord, at int64) {
 	}
 }
 
-func (sa *symbolArchive) recordAt(at int64) (archiveRecord, bool, error) {
-	if sa.file == nil {
-		if at < 0 || at >= int64(len(sa.records)) {
+// addCandle folds one archived trade into the maintained bucket
+// aggregates. Archived trades arrive in ordinal order, so the
+// first trade in a bucket is its open and every later one updates
+// the close — identical to bucketing the merged history.
+func (sa *symbolArchive) addCandle(tr Trade) {
+	for _, secs := range candleIntervalSeconds {
+		key := tr.CreatedAt.UTC().Truncate(time.Duration(secs) * time.Second).Unix()
+		buckets := sa.candles[secs]
+		if buckets == nil {
+			buckets = map[int64]*CandleBucket{}
+			sa.candles[secs] = buckets
+		}
+		b := buckets[key]
+		if b == nil {
+			b = &CandleBucket{OpenUnix: key, Open: tr.PriceTicks,
+				High: tr.PriceTicks, Low: tr.PriceTicks, VolumeBase: ledger.Zero()}
+			buckets[key] = b
+		}
+		if tr.PriceTicks > b.High {
+			b.High = tr.PriceTicks
+		}
+		if tr.PriceTicks < b.Low {
+			b.Low = tr.PriceTicks
+		}
+		b.Close = tr.PriceTicks
+		b.VolumeBase = b.VolumeBase.Add(tr.BaseAmount)
+		b.Trades++
+	}
+}
+
+func (sa *symbolArchive) recordAt(kind string, at int64) (archiveRecord, bool, error) {
+	f := sa.fileFor(kind)
+	if f == nil {
+		recs := *sa.recsFor(kind)
+		if at < 0 || at >= int64(len(recs)) {
 			return archiveRecord{}, false, nil
 		}
-		return sa.records[at], true, nil
+		return recs[at], true, nil
 	}
-	if _, err := sa.file.Seek(at, 0); err != nil {
-		return archiveRecord{}, false, err
-	}
-	line, err := bufio.NewReader(sa.file).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return archiveRecord{}, false, err
+	// ReadAt with a stack chunk: seek+bufio per record cost
+	// ~20 us and kilobytes of allocation on indexed queries
+	// returning thousands of records (V31 measure).
+	var buf [8192]byte
+	var line []byte
+	off := at
+	for {
+		n, err := f.ReadAt(buf[:], off)
+		if n > 0 {
+			chunk := buf[:n]
+			if i := bytes.IndexByte(chunk, '\n'); i >= 0 {
+				line = append(line, chunk[:i]...)
+				break
+			}
+			line = append(line, chunk...)
+			off += int64(n)
+		}
+		if err != nil {
+			if len(line) == 0 {
+				return archiveRecord{}, false, err
+			}
+			break
+		}
 	}
 	var r archiveRecord
 	if err := json.Unmarshal(line, &r); err != nil {
@@ -383,18 +559,20 @@ func (sa *symbolArchive) recordAt(at int64) (archiveRecord, bool, error) {
 	return r, true, nil
 }
 
-// scan visits every archived record in append order.
-func (sa *symbolArchive) scan(fn func(archiveRecord)) error {
-	if sa.file == nil {
-		for _, r := range sa.records {
+// scanKind visits every archived record of one kind in append
+// order.
+func (sa *symbolArchive) scanKind(kind string, fn func(archiveRecord)) error {
+	f := sa.fileFor(kind)
+	if f == nil {
+		for _, r := range *sa.recsFor(kind) {
 			fn(r)
 		}
 		return nil
 	}
-	if _, err := sa.file.Seek(0, 0); err != nil {
+	if _, err := f.Seek(0, 0); err != nil {
 		return err
 	}
-	sc := bufio.NewScanner(sa.file)
+	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		var r archiveRecord
@@ -412,14 +590,28 @@ func (a *memoryArchive) orders(symbol, ownerUID string) ([]*Order, error) {
 		return nil, nil
 	}
 	var out []*Order
-	err := sa.scan(func(r archiveRecord) {
-		if r.Kind == "order" && (ownerUID == "" || r.Order.OwnerUID == ownerUID) {
+	if ownerUID != "" {
+		for _, off := range sa.ownerIx.Candidates(ownerUID) {
+			r, found, err := sa.recordAt("order", off)
+			if err != nil {
+				return nil, err
+			}
+			if found && r.Order.OwnerUID == ownerUID {
+				cp := *r.Order
+				out = append(out, &cp)
+			}
+		}
+	} else {
+		err := sa.scanKind("order", func(r archiveRecord) {
 			cp := *r.Order
 			out = append(out, &cp)
+		})
+		if err != nil {
+			return nil, err
 		}
-	})
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
-	return out, err
+	return out, nil
 }
 
 func (a *memoryArchive) order(symbol, orderID string) (*Order, bool, error) {
@@ -427,16 +619,17 @@ func (a *memoryArchive) order(symbol, orderID string) (*Order, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	at, ok := sa.orders[orderID]
-	if !ok {
-		return nil, false, nil
-	}
-	r, ok, err := sa.recordAt(at)
-	if err != nil || !ok {
-		return nil, ok, err
-	}
-	cp := *r.Order
-	return &cp, true, nil
+	var found *Order
+	_, hit := sa.orderIx.Lookup(orderID, func(off int64) bool {
+		r, ok, err := sa.recordAt("order", off)
+		if err == nil && ok && r.Order.ID == orderID {
+			cp := *r.Order
+			found = &cp
+			return true
+		}
+		return false
+	})
+	return found, hit, nil
 }
 
 func (a *memoryArchive) clientOrder(symbol, ownerUID, clientOrderID string) (*Order, string, bool, error) {
@@ -444,16 +637,20 @@ func (a *memoryArchive) clientOrder(symbol, ownerUID, clientOrderID string) (*Or
 	if !ok {
 		return nil, "", false, nil
 	}
-	at, ok := sa.client[ownerUID+"|"+clientOrderID]
-	if !ok {
-		return nil, "", false, nil
-	}
-	r, ok, err := sa.recordAt(at)
-	if err != nil || !ok {
-		return nil, "", ok, err
-	}
-	cp := *r.Order
-	return &cp, r.ClientHash, true, nil
+	var found *Order
+	var hash string
+	_, hit := sa.clientIx.Lookup(ownerUID+"|"+clientOrderID, func(off int64) bool {
+		r, ok, err := sa.recordAt("order", off)
+		if err == nil && ok && r.Order.OwnerUID == ownerUID &&
+			r.Order.ClientOrderID == clientOrderID {
+			cp := *r.Order
+			found = &cp
+			hash = r.ClientHash
+			return true
+		}
+		return false
+	})
+	return found, hash, hit, nil
 }
 
 func (a *memoryArchive) trades(symbol string, keep func(Trade) bool) ([]Trade, error) {
@@ -462,8 +659,8 @@ func (a *memoryArchive) trades(symbol string, keep func(Trade) bool) ([]Trade, e
 		return nil, nil
 	}
 	var out []Trade
-	err := sa.scan(func(r archiveRecord) {
-		if r.Kind == "trade" && (keep == nil || keep(*r.Trade)) {
+	err := sa.scanKind("trade", func(r archiveRecord) {
+		if keep == nil || keep(*r.Trade) {
 			out = append(out, *r.Trade)
 		}
 	})
@@ -471,27 +668,171 @@ func (a *memoryArchive) trades(symbol string, keep func(Trade) bool) ([]Trade, e
 	return out, err
 }
 
+// ownTrades returns the newest limit archived trades for an owner,
+// newest first, via the buyer/seller indexes (no archive scan).
+// limit <= 0 means all.
+func (a *memoryArchive) ownTrades(symbol, ownerUID string, limit int) ([]Trade, error) {
+	sa, ok := a.bySymbol[symbol]
+	if !ok {
+		return nil, nil
+	}
+	seen := map[int64]bool{}
+	var offsets []int64
+	for _, off := range append(sa.buyerIx.Candidates(ownerUID), sa.sellerIx.Candidates(ownerUID)...) {
+		if !seen[off] {
+			seen[off] = true
+			offsets = append(offsets, off)
+		}
+	}
+	sort.Slice(offsets, func(i, j int) bool { return offsets[i] > offsets[j] })
+	var out []Trade
+	for _, off := range offsets {
+		r, found, err := sa.recordAt("trade", off)
+		if err != nil {
+			return nil, err
+		}
+		if !found || (r.Trade.BuyerUID != ownerUID && r.Trade.SellerUID != ownerUID) {
+			continue
+		}
+		out = append(out, *r.Trade)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	// Offset order is append (ordinal) order; newest first above.
+	// Same-seq fill order follows ordinal, matching
+	// sortTradesChronological reversed.
+	return out, nil
+}
+
+// recentTrades returns the newest limit archived trades, newest
+// first, by seeking the offset array tail.
+func (a *memoryArchive) recentTrades(symbol string, limit int) ([]Trade, error) {
+	sa, ok := a.bySymbol[symbol]
+	if !ok {
+		return nil, nil
+	}
+	n := int64(len(sa.tradeOffsets))
+	start := int64(0)
+	if limit > 0 && n > int64(limit) {
+		start = n - int64(limit)
+	}
+	var out []Trade
+	for ord := n - 1; ord >= start; ord-- {
+		r, found, err := sa.recordAt("trade", sa.tradeOffsets[ord])
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			out = append(out, *r.Trade)
+		}
+	}
+	return out, nil
+}
+
+// fills returns archived trades involving orderID with ordinal at
+// or after minOrdinal, chronological, via maker/taker indexes.
+func (a *memoryArchive) fills(symbol, orderID string, minOrdinal int64) ([]Trade, error) {
+	sa, ok := a.bySymbol[symbol]
+	if !ok {
+		return nil, nil
+	}
+	seen := map[int64]bool{}
+	var offsets []int64
+	for _, off := range append(sa.makerIx.Candidates(orderID), sa.takerIx.Candidates(orderID)...) {
+		if !seen[off] {
+			seen[off] = true
+			offsets = append(offsets, off)
+		}
+	}
+	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
+	var out []Trade
+	for _, off := range offsets {
+		r, found, err := sa.recordAt("trade", off)
+		if err != nil {
+			return nil, err
+		}
+		if !found || r.Ordinal < minOrdinal ||
+			(r.Trade.MakerOrderID != orderID && r.Trade.TakerOrderID != orderID) {
+			continue
+		}
+		out = append(out, *r.Trade)
+	}
+	sortTradesChronological(out)
+	return out, nil
+}
+
+// candleBuckets returns the newest limit archived buckets for an
+// interval (limit <= 0 = all), chronological.
+func (a *memoryArchive) candleBuckets(symbol string, intervalSeconds int64, limit int) ([]CandleBucket, error) {
+	sa, ok := a.bySymbol[symbol]
+	if !ok {
+		return nil, nil
+	}
+	buckets := sa.candles[intervalSeconds]
+	keys := make([]int64, 0, len(buckets))
+	for k := range buckets {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	if limit > 0 && len(keys) > limit {
+		keys = keys[len(keys)-limit:]
+	}
+	out := make([]CandleBucket, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, *buckets[k])
+	}
+	return out, nil
+}
+
+// tickerStats aggregates archived trades at/after since by
+// scanning only the trades file (no materialise/merge/sort).
+func (a *memoryArchive) tickerStats(symbol string, since time.Time) (TickerStats, error) {
+	stats := TickerStats{VolumeBase: ledger.Zero(), VolumeQuote: ledger.Zero()}
+	sa, ok := a.bySymbol[symbol]
+	if !ok {
+		return stats, nil
+	}
+	err := sa.scanKind("trade", func(r archiveRecord) {
+		tr := r.Trade
+		stats.LastOverall = tr.PriceTicks
+		if tr.CreatedAt.Before(since) {
+			return
+		}
+		if stats.Trades == 0 {
+			stats.First, stats.High, stats.Low = tr.PriceTicks, tr.PriceTicks, tr.PriceTicks
+		}
+		if tr.PriceTicks > stats.High {
+			stats.High = tr.PriceTicks
+		}
+		if tr.PriceTicks < stats.Low {
+			stats.Low = tr.PriceTicks
+		}
+		stats.Last = tr.PriceTicks
+		stats.VolumeBase = stats.VolumeBase.Add(tr.BaseAmount)
+		stats.VolumeQuote = stats.VolumeQuote.Add(tr.QuoteAmount)
+		stats.Trades++
+	})
+	return stats, err
+}
+
 func (a *memoryArchive) eventsAfter(symbol string, afterSeq int64) ([]Event, error) {
 	sa, ok := a.bySymbol[symbol]
 	if !ok || afterSeq >= sa.maxEventSeq {
 		return nil, nil
 	}
-	type ordEvent struct {
-		ord int64
-		e   Event
-	}
-	var found []ordEvent
-	err := sa.scan(func(r archiveRecord) {
-		if r.Kind == "event" && r.Event.Seq > afterSeq {
-			found = append(found, ordEvent{r.Ordinal, *r.Event})
+	start := sort.Search(len(sa.eventSeqs), func(i int) bool { return sa.eventSeqs[i] > afterSeq })
+	out := make([]Event, 0, len(sa.eventOffsets)-start)
+	for ord := start; ord < len(sa.eventOffsets); ord++ {
+		r, found, err := sa.recordAt("event", sa.eventOffsets[ord])
+		if err != nil {
+			return nil, err
 		}
-	})
-	sort.Slice(found, func(i, j int) bool { return found[i].ord < found[j].ord })
-	out := make([]Event, len(found))
-	for i, f := range found {
-		out[i] = f.e
+		if found && r.Event.Seq > afterSeq {
+			out = append(out, *r.Event)
+		}
 	}
-	return out, err
+	return out, nil
 }
 
 // counts reports archived record totals for one symbol (soak/tests).
@@ -500,5 +841,5 @@ func (a *memoryArchive) counts(symbol string) (orders int, trades, events int64)
 	if !ok {
 		return 0, 0, 0
 	}
-	return len(sa.orders), sa.tradeTotal, sa.eventTotal
+	return sa.orderIx.Len(), sa.tradeTotal, sa.eventTotal
 }

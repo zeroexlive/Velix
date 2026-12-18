@@ -46,7 +46,7 @@ func TestMemoryArchiveBoundedWindowsIdenticalQueries(t *testing.T) {
 	if len(store.state.journals) > 16 {
 		t.Fatalf("hot journals = %d, want bounded near window 8", len(store.state.journals))
 	}
-	if len(store.archive.journals) == 0 {
+	if store.archive.journals.Len() == 0 {
 		t.Fatal("no journals archived")
 	}
 	// Archived journal lookup identical.
@@ -175,7 +175,7 @@ func TestMemoryArchiveHoldsAndRollback(t *testing.T) {
 	if _, err := store.JournalByID(ctx, "jrn_rollback_probe"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("rolled-back journal lookup = %v, want ErrNotFound", err)
 	}
-	if _, ok := store.archive.journals["jrn_rollback_probe"]; ok {
+	if store.archive.hasJournal("jrn_rollback_probe") {
 		t.Fatal("rolled-back journal entered archive index")
 	}
 	// Balances intact after archival churn: 20 holds placed and

@@ -534,7 +534,7 @@ func (t *memTx) InsertJournal(_ context.Context, j Journal) error {
 	if _, ok := t.st.journals[j.ID]; ok {
 		return ErrValidation
 	}
-	if _, ok := t.archive.journals[j.ID]; ok {
+	if t.archive.hasJournal(j.ID) {
 		return ErrValidation
 	}
 	set(t, t.st.journals, j.ID, j)

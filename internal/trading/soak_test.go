@@ -169,7 +169,7 @@ func TestSoakSustainedLoad(t *testing.T) {
 			var parts []string
 			for _, table := range []string{
 				"engine_commands", "engine_snapshots", "engine_snapshot_deltas",
-				"orders", "trades", "market_data_events", "engine_archived_events",
+				"orders", "trades", "engine_archived_events",
 				"journals", "holds",
 			} {
 				var rows int64

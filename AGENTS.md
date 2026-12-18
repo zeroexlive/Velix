@@ -2653,3 +2653,32 @@ merge archive+hot identical): live heap slope
 2.26 -> 0.40 KB/command. Measurements + tradeoffs in
 `docs/engine-persistence.md` (V30). No migration, no OpenAPI
 change, i18n 601/locale, fidelity unchanged 117/4/10.
+
+## V31 — History query scaling + archive index bounding (2026-12-18, branch `v31-history-scaling`, not pushed)
+
+Delivered: measured first at soak scale (env-gated
+`history_measure_test.go`): memory archive queries ~1.7 s /
+~200 MB alloc per call (whole interleaved file unmarshal),
+PG history page 136.8 ms, archive indexes 166/415 B/record,
+duplicate `market_data_events` 1.3 rows/command, zero readers.
+Fixes: compact hash+offset indexes
+(`internal/platform/compactindex`, 16 B/entry, verified
+lookups; trading 48 B/order, ledger 64 B/record-set); memory
+archive per-kind files + owner/buyer/seller/maker/taker
+indexes + offset seeks + append-time candle buckets; migration
+0030 PG history indexes, SQL candle/ticker aggregates over the
+evicted set, maker/taker fills (newest-10,000 bound preserved),
+`OrdersPage` SQL pagination with hot overlay, unprimed exact
+fallback; duplicate write retired, tables dropped. History
+handlers fetch only the needed page. Equivalence vs
+brute-force merged history proven on both stores. After: PG
+page 50 0.75 ms, fills 3.8 ms, ticker 29.3 ms; memory fills
+0.60 ms, candles 9.2 ms, page 170 ms. Soak invariants PASS;
+PG soak rate/recovery worse under shared load (recorded).
+Measurements in `docs/engine-persistence.md` (V31). Migration
+0030, no OpenAPI change, i18n 601/locale, fidelity unchanged
+117/4/10.
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

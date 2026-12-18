@@ -107,7 +107,6 @@ func cleanSymbol(t *testing.T, pool *pgxpool.Pool, symbol string) {
 		`DELETE FROM engine_snapshots WHERE symbol=$1`,
 		`DELETE FROM engine_commands WHERE symbol=$1`,
 		`DELETE FROM engine_archived_events WHERE symbol=$1`,
-		`DELETE FROM market_data_events WHERE symbol=$1`,
 		`DELETE FROM trades WHERE symbol=$1`,
 		`DELETE FROM orders WHERE symbol=$1`,
 	} {

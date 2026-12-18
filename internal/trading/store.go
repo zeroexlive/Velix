@@ -70,6 +70,19 @@ type Store interface {
 	ArchivedRecentTrades(ctx context.Context, symbol string, limit int) ([]Trade, error)        // newest first
 	ArchivedTradesSince(ctx context.Context, symbol string, since time.Time) ([]Trade, error)
 	ArchivedEventsAfter(ctx context.Context, symbol string, afterSeq int64) ([]Event, error)
+	// V31 indexed/aggregate archive queries. Fills are archived
+	// trades involving the order at/after minOrdinal,
+	// chronological. CandleBuckets/TickerStats aggregate the
+	// evicted set only; ok=false means the store cannot prove
+	// the evicted set (unprimed PostgreSQL cache) and the caller
+	// falls back to the merge path. OrdersPage pages the full
+	// order record (archived + hot read model) newest first by
+	// seq with status/date filters pushed down; the service
+	// overlays hot payloads on the returned page.
+	ArchivedFills(ctx context.Context, symbol, orderID string, minOrdinal int64) ([]Trade, error)
+	ArchivedCandleBuckets(ctx context.Context, symbol string, intervalSeconds int64, limit int) ([]CandleBucket, bool, error)
+	ArchivedTickerStats(ctx context.Context, symbol string, since time.Time) (TickerStats, bool, error)
+	OrdersPage(ctx context.Context, symbol, ownerUID, status string, from, to time.Time, limit, offset int) (page []*Order, hasMore, supported bool, err error)
 }
 
 func checksum(raw string) string {
@@ -395,23 +408,41 @@ func (s *MemoryStore) ArchivedTrades(_ context.Context, symbol string) ([]Trade,
 func (s *MemoryStore) ArchivedOwnTrades(_ context.Context, symbol, ownerUID string, limit int) ([]Trade, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	trades, err := s.archive.trades(symbol, func(tr Trade) bool {
-		return tr.BuyerUID == ownerUID || tr.SellerUID == ownerUID
-	})
-	if err != nil {
-		return nil, err
-	}
-	return newestTrades(trades, limit), nil
+	return s.archive.ownTrades(symbol, ownerUID, limit)
 }
 
 func (s *MemoryStore) ArchivedRecentTrades(_ context.Context, symbol string, limit int) ([]Trade, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	trades, err := s.archive.trades(symbol, nil)
-	if err != nil {
-		return nil, err
-	}
-	return newestTrades(trades, limit), nil
+	return s.archive.recentTrades(symbol, limit)
+}
+
+func (s *MemoryStore) ArchivedFills(_ context.Context, symbol, orderID string, minOrdinal int64) ([]Trade, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archive.fills(symbol, orderID, minOrdinal)
+}
+
+func (s *MemoryStore) ArchivedCandleBuckets(_ context.Context, symbol string, intervalSeconds int64, limit int) ([]CandleBucket, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	buckets, err := s.archive.candleBuckets(symbol, intervalSeconds, limit)
+	return buckets, true, err
+}
+
+func (s *MemoryStore) ArchivedTickerStats(_ context.Context, symbol string, since time.Time) (TickerStats, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stats, err := s.archive.tickerStats(symbol, since)
+	return stats, true, err
+}
+
+// OrdersPage is not implemented on the memory store: it has no
+// read model, so the service pages the merged archive+hot set
+// itself (exact evicted set, owner-indexed). ok=false signals
+// that fallback.
+func (s *MemoryStore) OrdersPage(_ context.Context, symbol, ownerUID, status string, from, to time.Time, limit, offset int) ([]*Order, bool, bool, error) {
+	return nil, false, false, nil
 }
 
 func (s *MemoryStore) ArchivedTradesSince(_ context.Context, symbol string, since time.Time) ([]Trade, error) {
