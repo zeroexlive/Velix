@@ -2963,3 +2963,119 @@ load-variance bound. No production claim.
 - No LICENSE added — licence choice is the owner's, still open.
 - PostgreSQL 17 not re-run in V31 (PG16 verified; V23 verified
   PG17). Native-speaker review not done; 601 keys/locale.
+
+## V32 — concurrency verification + fixes (2026-12-18, branch `v32-concurrency`)
+
+Base main `d51fd27` (PR #22) verified fresh. Sandbox only;
+machine 4 vCPU visible, 8 GiB, shared cell (load 0.1–4.9 across
+runs), Go 1.27.5, PostgreSQL 16.16.
+
+### Race detector
+
+- Existing suite, `go test -race ./...` no PG: clean, 0 races
+  (sequential tests do not reach the paths).
+- New adversarial concurrency tests against unfixed code:
+  **39 data-race warnings**, two root causes, both API-reachable:
+  unlocked `Markets`/`Market` map reads vs `ensureLoaded`/
+  `SetHalted` writes; returned `*Order` aliasing live state
+  marshalled after unlock vs concurrent fill/cancel mutation.
+- After fixes: `go test -race ./...` clean (0 races) without PG
+  and with PG16 on a fresh database. A first with-PG race run on
+  the reused test DB failed 3 tests on leftover state (FK /
+  idempotency pollution, 0 races); fresh-DB rerun clean.
+
+### Adversarial tests (default suite, barrier-synchronized)
+
+- Double-spend: balance for exactly 10 buys, 32 racers -> 10
+  placed, 22 `ErrInsufficientFunds`, hold exact, books balanced.
+- Raced client order id: 16 racers -> 1 application, rest
+  replays of the same order; two-payload clash -> one winner,
+  losers `ErrIdempotencyClash`.
+- Cancel-vs-fill: 50 rounds, exactly one outcome each.
+- Cancel-all vs place, halt vs place, concurrent
+  markets/depth/ticker/history reads; journal seqs contiguous.
+- Snapshot reads: returned order/list marshalled during fills
+  stays `FilledLots=0`/`open`; live order fills exactly.
+- 32 parallel HTTP clients (auth/session/CSRF): shared client id
+  applied once, all responses 200/201, trial balance balanced.
+  Per-account 60/min order rate limit bounds order-placing
+  clients in the test (correct behaviour, observed as HTTP 429
+  in the first version).
+
+### Parallel load (env-gated `VELIX_PARALLEL=1`)
+
+Mix per client: 60% crossing buys, 20% resting sells, 10%
+cancel own, 10% history-page + depth + markets queries. 500
+ops/client. Invariants asserted at every client count and store:
+trial balance balanced, no negative balances, book uncrossed,
+journal seqs contiguous, recovery hash identical to live.
+
+| Store | Clients | Ops/s | p50 | p95 | p99 | Max |
+|---|---:|---:|---:|---:|---:|---:|
+| PG (before query fixes) | 8 | 138 | 63.1 ms | 103.5 ms | 164.5 ms | 210.8 ms |
+| PG (before) | 32 | 115 | 263.9 ms | 508.1 ms | 677.2 ms | 892.1 ms |
+| PG (before) | 64 | 128 | 457.3 ms | 992.8 ms | 1.175 s | 1.797 s |
+| PG (after, +104k cmds history, load ~3) | 8 | 67 | 98.9 ms | 220.8 ms | 516.1 ms | 1.603 s |
+| PG (after) | 32 | 72 | 408.5 ms | 839.7 ms | 1.101 s | 4.088 s |
+| PG (after) | 64 | 59 | 1.106 s | 1.880 s | 2.306 s | 3.597 s |
+| Memory (before, 2,000 ops/client) | 8 | 1,130 | 2.081 ms | 40.1 ms | 68.7 ms | 141.6 ms |
+| Memory (before) | 32 | 335 | 60.9 ms | 311.7 ms | 442.8 ms | 848.8 ms |
+| Memory (before) | 64 | did not finish in 13 min (killed) | | | | |
+| Memory (after) | 8 | 2,504 | 111 us | 8.255 ms | 64.5 ms | 80.6 ms |
+| Memory (after) | 32 | 1,120 | 6.926 ms | 98.2 ms | 187.8 ms | 304.9 ms |
+| Memory (after) | 64 | 641 | 78.1 ms | 310.3 ms | 494.1 ms | 667.8 ms |
+
+Contention analysis: PostgreSQL throughput is flat vs client
+count and latency queues linearly — the single writer mutex plus
+one atomic commit per command is the bound; no PG throughput
+improvement is claimed from V32 (the after-run also carried
+104k commands of accumulated history under shared load). Memory
+collapse was query-path pathology: write-locked queries, archive
+I/O under the lock, whole-hot-set clones, whole-book depth
+aggregation. Fixes: shared read lock for pure queries, archive
+queries outside the lock, owner/page-only clones, depth bounded
+at the limit-th level. Per-symbol writer sharding is recorded
+as a future design phase, not done here.
+
+### Benchmark + soak spot-check
+
+Sequential benchmark (`-benchtime 2000x`, 3 runs, medians):
+resting 0.161 ms/op, 6,217/s, p50 30.0 us; crossing 0.596 ms/op,
+1,677/s, p50 70.9 us. V31 recorded 0.074/13,587/23.0 and
+0.256/3,907/63.6; a same-day clean V31 worktree measured
+0.191/5,227/29.0 and 0.654/1,531/80.9 — no regression against
+the same-day baseline; shared-cell variance dominates the mean.
+Soak spot-check: 20,000 commands memory store, invariants PASS,
+recovery 1.898 s.
+
+### Suite verification
+
+- `gofmt -l .` clean; `go vet ./...` pass.
+- `go test ./...`: 209 PASS + 17 SKIP without PG; 222 PASS +
+  4 SKIP with PG16.16 (skips: parallel harness, 2 measure
+  harnesses, soak).
+- Fresh migrate 30/30, second run "no pending migrations".
+- `govulncheck ./...`: no vulnerabilities.
+- `npm run build` pass; `npm test` 25/25.
+- API smoke PG-backed: phase 1 14/14 (healthz, readyz
+  `trade_ready:false`, coverage unchanged 38/1/1, 34/1/0,
+  35/5/0, register/login, maker-checker funding, resting sells,
+  partial crossing fill, cancel), restart phase 2 6/6 (open
+  order identical, canceled stays canceled, history, depth).
+- Locale matrix 1,179/1,179 (131/131 per locale, 0 failures; invalid-locale probes 400, alias probes 200 with correct fallback flags).
+- i18n parity 601/601 across 9 locales; no new keys.
+- Fidelity unchanged 117/4/10; no migration; no OpenAPI change.
+
+### Failed / unrun (honest) — V32
+
+- PostgreSQL parallel throughput remains serialization-bound
+  (one writer mutex, one commit per command); per-symbol
+  sharding not attempted in-phase.
+- Memory-store history page still merges O(owner history) per
+  query (unlocked/parallel now, still CPU); PostgreSQL is the
+  scaled path.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No LICENSE added — owner's choice, still open.
+- PostgreSQL 17 not re-run in V32 (PG16 verified; V23 verified
+  PG17). Native-speaker review not done; 601 keys/locale.

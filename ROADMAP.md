@@ -582,6 +582,29 @@ unchanged. Migration 0030, no OpenAPI change, no new i18n keys
 live (V14 403 stands). No custody, launch-gate, or production
 change.
 
+### V32 — Concurrency verification + fixes (this branch, not pushed)
+
+First parallel-client verification (V24-V31 load work was
+sequential). The existing suite was race-clean but sequential;
+new barrier-synchronized adversarial tests found 39 data-race
+warnings from two API-reachable root causes: `Markets`/`Market`
+read engine maps without the mutex, and returned orders aliased
+live state that handlers marshal after unlocking. Fixes: engine
+`RWMutex` with shared read lock for pure queries, snapshot-clone
+order returns, archive I/O moved outside the lock, `Depth`
+aggregation bounded at the limit-th level. Adversarial tests
+(default suite): same-account double-spend exactness, raced
+client order id applied once, cancel-vs-fill single outcome,
+cancel-all/halt vs place, 32 parallel HTTP clients. Parallel
+harness (env-gated, 8/32/64 clients, invariants at every count):
+PostgreSQL throughput flat vs client count (single writer mutex
++ one commit per command is the bound; latency queues linearly);
+memory store 2,504/1,120/641 ops/s at 8/32/64 after the
+query-lock fixes (64 clients previously did not finish). No
+migration, no OpenAPI change, no new i18n keys (601/locale);
+fidelity unchanged 117/4/10. CI is still not live (V14 403
+stands). No custody, launch-gate, or production change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

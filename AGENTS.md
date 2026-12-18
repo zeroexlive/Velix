@@ -2682,3 +2682,75 @@ Measurements in `docs/engine-persistence.md` (V31). Migration
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V32 — concurrency verification + fixes (branch `v32-concurrency`, not pushed)
+
+Base: main `d51fd27` (PR #22) verified fresh via GitHub
+connector before basing. All V24–V31 load work was sequential;
+V32 is the first parallel-client phase.
+
+Race detector first: full `go test -race ./...` on the existing
+suite (no PG) was clean — but those tests are sequential. New
+barrier-synchronized tests (`internal/trading/concurrency_test.go`,
+`internal/platform/web/concurrency_test.go`) produced 39
+data-race warnings, two root causes, both API-reachable:
+(1) `Markets()`/`Market()` read `states`/`Halted` without the
+engine mutex (races first-load and halt toggles; concurrent map
+access can fatal-crash); (2) returned `*Order` aliased live
+engine state, marshalled by handlers after unlock, racing fills/
+cancels. Fixes in `internal/trading/service.go`/`advanced.go`:
+`sync.RWMutex`; `Markets`/`Market` read-locked with `*Locked`
+internal variants; snapshot clones for `PlaceOrder`/`CancelOrder`/
+`Orders`/`OrderByID`/`OrdersPage` returns; `CreateMarket`
+duplicate recheck under `extraMu`. Default-suite adversarial
+tests: double-spend exactness (32 racers, funds for 10), raced
+client order id (16 racers, one application; clash refused),
+cancel-vs-fill (50 rounds, one outcome), cancel-all/halt/reads
+mix, snapshot reads during fills, 32 parallel HTTP clients
+(shared client id once; per-account order rate limit bounds
+order-placing clients — correct behaviour).
+
+Parallel harness (env-gated `VELIX_PARALLEL=1`, 8/32/64 clients
+x 500 ops, invariants every count: trial balance, non-negative,
+uncrossed, contiguous journal, recovery hash identical):
+PostgreSQL before query fixes 138/115/128 ops/s p50 63/264/457 ms
+— flat throughput, linear queueing latency: single writer mutex
++ one commit/command is the bound. After fixes, same DB with
+104k commands accumulated, load ~3: 67/72/59 ops/s — no PG
+throughput improvement claimed. Memory store collapsed before
+fixes (2,000 ops/client: 1,130 ops/s at 8, 335 at 32, 64
+unfinished in 13 min): queries took the write lock, archive I/O
+held the lock, `OrdersPage` cloned the whole hot set, `Depth`
+aggregated the whole book. Fixes: `lockStateRead` shared read
+lock for pure queries, archive queries outside the lock
+(hot-snapshot merge, dedupe), page/owner-only clones, `Depth`
+stops at limit-th level. After (500 ops/client): 2,504/1,120/641
+ops/s, p50 111 us/6.9 ms/78 ms, invariants PASS. Design and
+numbers in `docs/engine-persistence.md` (V32).
+
+Verified: `gofmt -l .` clean; `go vet ./...` pass; `go test`
+209 PASS + 17 SKIP no PG, 222 PASS + 4 SKIP PG16.16 (V31:
+203+16 / 216+3; +6 concurrency tests, parallel harness SKIP);
+`go test -race ./...` clean, 0 races, no PG and with PG16 on a
+fresh DB (a first PG race run on the reused test DB failed 3
+state-pollution tests with 0 races; fresh DB clean); fresh
+migrate 30/30 then "no pending migrations"; `govulncheck` no
+vulnerabilities; `npm run build` pass, `npm test` 25/25;
+benchmark 2000x medians resting 0.161 ms/op 6,217/s p50 30.0 us,
+crossing 0.596 ms/op 1,677/s p50 70.9 us vs V31 recorded
+0.074/13,587/23.0 and 0.256/3,907/63.6 — same-day clean V31
+worktree measured 0.191/5,227/29.0 and 0.654/1,531/80.9, so no
+regression vs same-day baseline, cell variance dominates means;
+soak spot-check 20,000 commands memory, invariants PASS,
+recovery 1.898 s; API smoke PG-backed phase 1 14/14, restart
+phase 2 6/6 (coverage unchanged); locale matrix 1,179/1,179;
+i18n parity 601/601 x 9. No migration, no OpenAPI change,
+fidelity unchanged 117/4/10. Screenshots fresh 1440x900 in
+`~/workspace/your_files/velix-v32-screenshots/` (6): home en/fa
+(RTL), markets, faq, trader spot + Orders & history after the
+restart smoke (partially_filled 40% + canceled, signed in,
+visually verified). No pack preview images.
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

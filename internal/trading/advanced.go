@@ -311,12 +311,11 @@ func (s *Service) LastTradeTicks(ctx context.Context, symbol string) (int64, boo
 	if err != nil {
 		return 0, false, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return 0, false, err
 	}
+	defer unlock()
 	ticks, ok := lastTradeTicks(st)
 	return ticks, ok, nil
 }
