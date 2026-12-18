@@ -30,11 +30,12 @@ import (
 type PostgresStore struct {
 	Pool *pgxpool.Pool
 
-	mu          sync.Mutex
-	orderHashes map[string]map[string]string // unprimed fallback diff only
-	tradeHashes map[string]map[string]string // unprimed fallback diff only
-	caches      map[string]snapshotCache
-	epochs      map[string]int64 // last claimed epoch per symbol
+	// V33: cache state sharded per symbol; SaveState holds only
+	// its symbol's shard lock across the transaction body, so
+	// checkpoints on different symbols no longer serialize.
+	// regMu guards only the shard map.
+	regMu   sync.RWMutex
+	symbols map[string]*pgSymbol
 	// journalRetention is the retained command-journal window
 	// behind the snapshot tip (V28; tests shrink it). The floor
 	// itself is durable in engine_writers.journal_floor.
@@ -45,18 +46,40 @@ type PostgresStore struct {
 	hotEventWindow int64
 }
 
+// pgSymbol is one symbol's PostgreSQL-store shard.
+type pgSymbol struct {
+	mu          sync.Mutex
+	orderHashes map[string]string // unprimed fallback diff only
+	tradeHashes map[string]string // unprimed fallback diff only
+	cache       snapshotCache
+	epoch       int64 // last claimed epoch
+}
+
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{
 		Pool:             pool,
-		orderHashes:      map[string]map[string]string{},
-		tradeHashes:      map[string]map[string]string{},
-		caches:           map[string]snapshotCache{},
-		epochs:           map[string]int64{},
+		symbols:          map[string]*pgSymbol{},
 		journalRetention: defaultJournalRetention,
 		hotOrderWindow:   defaultHotOrderWindow,
 		hotTradeWindow:   defaultHotTradeWindow,
 		hotEventWindow:   defaultHotEventWindow,
 	}
+}
+
+func (s *PostgresStore) shard(symbol string) *pgSymbol {
+	s.regMu.RLock()
+	ps := s.symbols[symbol]
+	s.regMu.RUnlock()
+	if ps != nil {
+		return ps
+	}
+	s.regMu.Lock()
+	defer s.regMu.Unlock()
+	if ps = s.symbols[symbol]; ps == nil {
+		ps = &pgSymbol{}
+		s.symbols[symbol] = ps
+	}
+	return ps
 }
 
 func (s *PostgresStore) Ping(ctx context.Context) error { return s.Pool.Ping(ctx) }
@@ -82,9 +105,10 @@ func (s *PostgresStore) ClaimWriter(ctx context.Context, symbol, token string) (
 			SET epoch = engine_writers.epoch + 1, token = EXCLUDED.token, updated_at = now()
 		RETURNING epoch`, symbol, token).Scan(&epoch)
 	if err == nil {
-		s.mu.Lock()
-		s.epochs[symbol] = epoch
-		s.mu.Unlock()
+		ps := s.shard(symbol)
+		ps.mu.Lock()
+		ps.epoch = epoch
+		ps.mu.Unlock()
 	}
 	return epoch, err
 }
@@ -250,17 +274,18 @@ func flushBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch) error {
 // The command journal, appended before apply, is what recovery
 // replays between compactions.
 func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
-	s.mu.Lock()
+	ps := s.shard(symbol)
+	ps.mu.Lock()
 	locked := true
 	defer func() {
 		if locked {
-			s.mu.Unlock()
+			ps.mu.Unlock()
 		}
 	}()
 	if tx, ok := uow.Tx(ctx, s.Pool); ok {
 		// V30: join the ambient unit of work; cache refresh and
 		// eviction undo are deferred to its commit/rollback.
-		onCommit, onRollback, err := s.saveStateTx(ctx, tx, symbol, epoch, st, now)
+		onCommit, onRollback, err := s.saveStateTx(ctx, tx, ps, symbol, epoch, st, now)
 		if err != nil {
 			return err
 		}
@@ -273,7 +298,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		return err
 	}
 	defer tx.Rollback(ctx)
-	onCommit, onRollback, err := s.saveStateTx(ctx, tx, symbol, epoch, st, now)
+	onCommit, onRollback, err := s.saveStateTx(ctx, tx, ps, symbol, epoch, st, now)
 	if err != nil {
 		return err
 	}
@@ -286,7 +311,7 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 		return err
 	}
 	locked = false
-	s.mu.Unlock()
+	ps.mu.Unlock()
 	onCommit()
 	return nil
 }
@@ -297,11 +322,11 @@ func (s *PostgresStore) SaveState(ctx context.Context, symbol string, epoch int6
 // (snapshot-cache refresh, dirty-flag clearing) and to undo if it
 // does not (hot-state eviction). Statement errors undo eviction
 // immediately and return no callbacks.
-func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol string, epoch int64, st *engineState, now time.Time) (onCommit, onRollback func(), err error) {
+func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, ps *pgSymbol, symbol string, epoch int64, st *engineState, now time.Time) (onCommit, onRollback func(), err error) {
 	if _, err := s.checkEpoch(ctx, tx, symbol, epoch); err != nil {
 		return nil, nil, err
 	}
-	cache := s.caches[symbol]
+	cache := ps.cache
 	primed := cache.primed && cache.epoch == epoch && !cache.countsRegressed(st) &&
 		st.tradeTotal() >= cache.savedTradeCount && st.eventTotal() >= cache.savedEventCount &&
 		cache.savedTradeCount >= st.TradeBase && cache.savedEventCount >= st.EventBase
@@ -327,7 +352,7 @@ func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol strin
 		}
 	} else {
 		// Unprimed fallback (V25): hash-diff every row once.
-		knownOrders := s.orderHashes[symbol]
+		knownOrders := ps.orderHashes
 		for _, id := range st.OrderIDs {
 			o := st.Orders[id]
 			payload, _ := json.Marshal(o)
@@ -338,7 +363,7 @@ func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol strin
 			pendingOrders[id] = hash
 			queueUpsertOrder(batch, o)
 		}
-		knownTrades := s.tradeHashes[symbol]
+		knownTrades := ps.tradeHashes
 		for i, tr := range st.Trades {
 			payload, _ := json.Marshal(tr)
 			hash := checksum(string(payload))
@@ -479,19 +504,19 @@ func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol strin
 	onCommit = func() {
 		// Runs after commit, outside SaveState's lock (ambient
 		// unit of work) or after the wrapper unlocks (own tx).
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.orderHashes[symbol] == nil {
-			s.orderHashes[symbol] = map[string]string{}
+		ps.mu.Lock()
+		defer ps.mu.Unlock()
+		if ps.orderHashes == nil {
+			ps.orderHashes = map[string]string{}
 		}
 		for id, hash := range pendingOrders {
-			s.orderHashes[symbol][id] = hash
+			ps.orderHashes[id] = hash
 		}
-		if s.tradeHashes[symbol] == nil {
-			s.tradeHashes[symbol] = map[string]string{}
+		if ps.tradeHashes == nil {
+			ps.tradeHashes = map[string]string{}
 		}
 		for id, hash := range pendingTrades {
-			s.tradeHashes[symbol][id] = hash
+			ps.tradeHashes[id] = hash
 		}
 		// Refresh the cache to the persisted state. When no compaction
 		// ran the snapshot tip/counts stay; read-model counts advance.
@@ -500,13 +525,13 @@ func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol strin
 			if rebased {
 				baseSeq = st.Seq
 			}
-			s.caches[symbol] = primeCache(epoch, baseSeq, chain, st)
+			ps.cache = primeCache(epoch, baseSeq, chain, st)
 			st.dirtyDelta, st.dirtySave = nil, nil
 		} else {
 			if primed {
 				cache.savedTradeCount = st.tradeTotal()
 				cache.savedEventCount = st.eventTotal()
-				s.caches[symbol] = cache
+				ps.cache = cache
 			}
 			st.dirtySave = nil
 		}
@@ -533,8 +558,8 @@ func sortOrdersBySeq(orders []*Order) {
 // normalizes whitespace/key order) plus every delta segment in
 // chain order (each checksum and prev_seq verified). A V26 base
 // with no deltas loads unchanged. Primes the snapshot cache for
-// this writer. Caller holds s.mu.
-func (s *PostgresStore) loadState(ctx context.Context, symbol string) (*engineState, time.Time, bool, error) {
+// this writer. Caller holds ps.mu.
+func (s *PostgresStore) loadState(ctx context.Context, ps *pgSymbol, symbol string) (*engineState, time.Time, bool, error) {
 	var snap Snapshot
 	var state []byte
 	err := s.Pool.QueryRow(ctx, `SELECT symbol, seq, state, checksum, updated_at
@@ -597,7 +622,7 @@ func (s *PostgresStore) loadState(ctx context.Context, symbol string) (*engineSt
 			return nil, time.Time{}, false, err
 		}
 	}
-	s.caches[symbol] = primeCache(s.epochs[symbol], snap.Seq, len(deltas), st)
+	ps.cache = primeCache(ps.epoch, snap.Seq, len(deltas), st)
 	updated := snap.UpdatedAt
 	if len(deltas) > 0 {
 		updated = deltas[len(deltas)-1].UpdatedAt
@@ -608,18 +633,20 @@ func (s *PostgresStore) loadState(ctx context.Context, symbol string) (*engineSt
 // LoadState is the recovery fast path (V28): the reconstructed
 // snapshot tip without LoadSnapshot's canonical-JSON round trip.
 func (s *PostgresStore) LoadState(ctx context.Context, symbol string) (*engineState, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, _, ok, err := s.loadState(ctx, symbol)
+	ps := s.shard(symbol)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	st, _, ok, err := s.loadState(ctx, ps, symbol)
 	return st, ok, err
 }
 
 // LoadSnapshot reconstructs the snapshot tip and returns it as
 // canonical full-state JSON (see loadState for verification).
 func (s *PostgresStore) LoadSnapshot(ctx context.Context, symbol string) (Snapshot, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, updated, ok, err := s.loadState(ctx, symbol)
+	ps := s.shard(symbol)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	st, updated, ok, err := s.loadState(ctx, ps, symbol)
 	if err != nil || !ok {
 		return Snapshot{}, ok, err
 	}
@@ -714,9 +741,10 @@ func (s *PostgresStore) archiveEvictionTx(ctx context.Context, tx pgx.Tx, symbol
 // been evicted yet, so archive queries can skip the database
 // (PlaceOrder idempotency checks this on every order).
 func (s *PostgresStore) archiveEmpty(symbol string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cache := s.caches[symbol]
+	ps := s.shard(symbol)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	cache := ps.cache
 	return cache.primed && cache.orderIDBase == 0 && cache.tradeBase == 0 && cache.eventBase == 0
 }
 
@@ -840,9 +868,10 @@ func (s *PostgresStore) ArchivedTradesSince(ctx context.Context, symbol string, 
 // evicted set so LIMIT is exact; unprimed it fetches all matches
 // and the caller limits after merging (correct, just larger).
 func (s *PostgresStore) archivedTradesLimited(ctx context.Context, symbol, filter string, filterArgs []any, limit int) ([]Trade, error) {
-	s.mu.Lock()
-	cache := s.caches[symbol]
-	s.mu.Unlock()
+	ps := s.shard(symbol)
+	ps.mu.Lock()
+	cache := ps.cache
+	ps.mu.Unlock()
 	args := []any{symbol}
 	args = append(args, filterArgs...)
 	query := `SELECT payload FROM trades WHERE symbol=$1` + filter
@@ -901,9 +930,10 @@ func (s *PostgresStore) ArchivedEventsAfter(ctx context.Context, symbol string, 
 // ok=false and the service falls back to the merge path.
 
 func (s *PostgresStore) archiveBase(symbol string) (tradeBase int64, primed bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cache := s.caches[symbol]
+	ps := s.shard(symbol)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	cache := ps.cache
 	return cache.tradeBase, cache.primed
 }
 

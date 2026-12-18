@@ -141,8 +141,8 @@ func (s *Service) cancelSibling(ctx context.Context, st *engineState, o *Order, 
 // the loop is bounded by the pending count. Halted markets do not
 // trigger (orders stay pending). Post-only/FOK conditions are re-checked
 // at trigger time; failure cancels the order and releases its hold.
-func (s *Service) processTriggers(ctx context.Context, m Market, st *engineState, now time.Time) error {
-	if st.Halted || s.Halted[m.Symbol] {
+func (s *Service) processTriggers(ctx context.Context, sh *symbolShard, m Market, st *engineState, now time.Time) error {
+	if st.Halted || sh.halted.Load() {
 		return nil
 	}
 	for {
@@ -225,24 +225,28 @@ func (s *Service) CancelAllForOwner(ctx context.Context, symbol, ownerUID string
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	sh := s.shardFor(m.Symbol)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, sh, m)
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
-	err = s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+	err = s.runCommand(ctx, sh, func(ctx context.Context) error {
 		var err error
-		ids, err = s.cancelAllForOwner(ctx, m, st, ownerUID)
+		ids, err = s.cancelAllForOwner(ctx, sh, m, st, ownerUID)
 		return err
 	})
 	return ids, err
 }
 
 // cancelAllForOwner is CancelAllForOwner's body inside the command
-// unit of work (s.mu held, state loaded).
-func (s *Service) cancelAllForOwner(ctx context.Context, m Market, st *engineState, ownerUID string) ([]string, error) {
+// unit of work (shard write lock held, state loaded). One durable
+// command for this symbol; the all-symbols API form loops symbols
+// sequentially and was never atomic across symbols (V33,
+// documented + test-pinned).
+func (s *Service) cancelAllForOwner(ctx context.Context, sh *symbolShard, m Market, st *engineState, ownerUID string) ([]string, error) {
 	now := s.Now()
 	if err := s.processExpiries(ctx, st, now); err != nil {
 		return nil, err
@@ -259,14 +263,14 @@ func (s *Service) cancelAllForOwner(ctx context.Context, m Market, st *engineSta
 	cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "cancel_all",
 		OwnerUID: ownerUID, CreatedAt: now}
 	cmd.Hash = commandHash(cmd)
-	if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+	if err := s.store.AppendCommand(ctx, cmd, sh.epoch); err != nil {
 		return nil, err
 	}
 	st.Seq = cmd.Seq
 	if err := s.applyCancelAll(ctx, st, ownerUID, cmd.Seq, now); err != nil {
 		return nil, err
 	}
-	if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+	if err := s.store.SaveState(ctx, m.Symbol, sh.epoch, st, now); err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -293,16 +297,19 @@ func (s *Service) applyCancelAll(ctx context.Context, st *engineState, ownerUID 
 // SetFeeOverride installs/clears an MM programme fee tier for an owner.
 // Existing orders keep their placement-time snapshot.
 func (s *Service) SetFeeOverride(ownerUID string, makerBps, takerBps int64, active bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.FeeOverrides == nil {
-		s.FeeOverrides = map[string][2]int64{}
+	s.feeMu.Lock()
+	defer s.feeMu.Unlock()
+	next := make(map[string][2]int64, len(s.FeeOverrides)+1)
+	for k, v := range s.FeeOverrides {
+		next[k] = v
 	}
 	if active {
-		s.FeeOverrides[ownerUID] = [2]int64{makerBps, takerBps}
+		next[ownerUID] = [2]int64{makerBps, takerBps}
 	} else {
-		delete(s.FeeOverrides, ownerUID)
+		delete(next, ownerUID)
 	}
+	s.FeeOverrides = next
+	s.feeOverrides.Store(&next)
 }
 
 // LastTradeTicks exposes the local last trade (0,false when empty market).

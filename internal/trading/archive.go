@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zeroexlive/Velix/internal/ledger"
@@ -258,6 +259,10 @@ type TickerStats struct {
 var candleIntervalSeconds = []int64{60, 300, 900, 3600, 86400}
 
 type symbolArchive struct {
+	// mu guards this symbol's archive files/indexes (V33):
+	// appends take the write lock, queries the read lock, so
+	// one symbol's archival no longer serializes another's.
+	mu                                 sync.RWMutex
 	ordersFile, tradesFile, eventsFile *os.File // nil in fallback mode
 	// Compact indexes: key -> offset in the kind file (or slice
 	// index in fallback mode). Verified against the record.
@@ -288,6 +293,9 @@ type symbolArchive struct {
 }
 
 type memoryArchive struct {
+	// mu guards dir/fallback/bySymbol only; per-symbol data is
+	// guarded by symbolArchive.mu (V33).
+	mu       sync.Mutex
 	dir      string
 	fallback bool
 	bySymbol map[string]*symbolArchive
@@ -298,6 +306,8 @@ func newMemoryArchive() *memoryArchive {
 }
 
 func (a *memoryArchive) symbol(symbol string) (*symbolArchive, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if sa, ok := a.bySymbol[symbol]; ok {
 		return sa, nil
 	}
@@ -333,6 +343,15 @@ func (a *memoryArchive) symbol(symbol string) (*symbolArchive, error) {
 	return sa, nil
 }
 
+// lookup returns the symbol archive if it exists (queries never
+// create one). Caller locks sa.mu for data access.
+func (a *memoryArchive) lookup(symbol string) (*symbolArchive, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sa, ok := a.bySymbol[symbol]
+	return sa, ok
+}
+
 func (sa *symbolArchive) fileFor(kind string) *os.File {
 	switch kind {
 	case "order":
@@ -366,6 +385,8 @@ func (a *memoryArchive) appendEviction(symbol string, ev *eviction) error {
 	if err != nil {
 		return err
 	}
+	sa.mu.Lock()
+	defer sa.mu.Unlock()
 	var orderRecs, tradeRecs, eventRecs []archiveRecord
 	for _, o := range ev.orders {
 		if _, ok := sa.orderIx.Lookup(o.ID, func(off int64) bool {
@@ -585,10 +606,12 @@ func (sa *symbolArchive) scanKind(kind string, fn func(archiveRecord)) error {
 }
 
 func (a *memoryArchive) orders(symbol, ownerUID string) ([]*Order, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	var out []*Order
 	if ownerUID != "" {
 		for _, off := range sa.ownerIx.Candidates(ownerUID) {
@@ -615,10 +638,12 @@ func (a *memoryArchive) orders(symbol, ownerUID string) ([]*Order, error) {
 }
 
 func (a *memoryArchive) order(symbol, orderID string) (*Order, bool, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, false, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	var found *Order
 	_, hit := sa.orderIx.Lookup(orderID, func(off int64) bool {
 		r, ok, err := sa.recordAt("order", off)
@@ -633,10 +658,12 @@ func (a *memoryArchive) order(symbol, orderID string) (*Order, bool, error) {
 }
 
 func (a *memoryArchive) clientOrder(symbol, ownerUID, clientOrderID string) (*Order, string, bool, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, "", false, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	var found *Order
 	var hash string
 	_, hit := sa.clientIx.Lookup(ownerUID+"|"+clientOrderID, func(off int64) bool {
@@ -654,10 +681,12 @@ func (a *memoryArchive) clientOrder(symbol, ownerUID, clientOrderID string) (*Or
 }
 
 func (a *memoryArchive) trades(symbol string, keep func(Trade) bool) ([]Trade, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	var out []Trade
 	err := sa.scanKind("trade", func(r archiveRecord) {
 		if keep == nil || keep(*r.Trade) {
@@ -672,10 +701,12 @@ func (a *memoryArchive) trades(symbol string, keep func(Trade) bool) ([]Trade, e
 // newest first, via the buyer/seller indexes (no archive scan).
 // limit <= 0 means all.
 func (a *memoryArchive) ownTrades(symbol, ownerUID string, limit int) ([]Trade, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	seen := map[int64]bool{}
 	var offsets []int64
 	for _, off := range append(sa.buyerIx.Candidates(ownerUID), sa.sellerIx.Candidates(ownerUID)...) {
@@ -708,10 +739,12 @@ func (a *memoryArchive) ownTrades(symbol, ownerUID string, limit int) ([]Trade, 
 // recentTrades returns the newest limit archived trades, newest
 // first, by seeking the offset array tail.
 func (a *memoryArchive) recentTrades(symbol string, limit int) ([]Trade, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	n := int64(len(sa.tradeOffsets))
 	start := int64(0)
 	if limit > 0 && n > int64(limit) {
@@ -733,10 +766,12 @@ func (a *memoryArchive) recentTrades(symbol string, limit int) ([]Trade, error) 
 // fills returns archived trades involving orderID with ordinal at
 // or after minOrdinal, chronological, via maker/taker indexes.
 func (a *memoryArchive) fills(symbol, orderID string, minOrdinal int64) ([]Trade, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	seen := map[int64]bool{}
 	var offsets []int64
 	for _, off := range append(sa.makerIx.Candidates(orderID), sa.takerIx.Candidates(orderID)...) {
@@ -765,10 +800,12 @@ func (a *memoryArchive) fills(symbol, orderID string, minOrdinal int64) ([]Trade
 // candleBuckets returns the newest limit archived buckets for an
 // interval (limit <= 0 = all), chronological.
 func (a *memoryArchive) candleBuckets(symbol string, intervalSeconds int64, limit int) ([]CandleBucket, error) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return nil, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	buckets := sa.candles[intervalSeconds]
 	keys := make([]int64, 0, len(buckets))
 	for k := range buckets {
@@ -789,10 +826,12 @@ func (a *memoryArchive) candleBuckets(symbol string, intervalSeconds int64, limi
 // scanning only the trades file (no materialise/merge/sort).
 func (a *memoryArchive) tickerStats(symbol string, since time.Time) (TickerStats, error) {
 	stats := TickerStats{VolumeBase: ledger.Zero(), VolumeQuote: ledger.Zero()}
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return stats, nil
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	err := sa.scanKind("trade", func(r archiveRecord) {
 		tr := r.Trade
 		stats.LastOverall = tr.PriceTicks
@@ -817,8 +856,13 @@ func (a *memoryArchive) tickerStats(symbol string, since time.Time) (TickerStats
 }
 
 func (a *memoryArchive) eventsAfter(symbol string, afterSeq int64) ([]Event, error) {
-	sa, ok := a.bySymbol[symbol]
-	if !ok || afterSeq >= sa.maxEventSeq {
+	sa, ok := a.lookup(symbol)
+	if !ok {
+		return nil, nil
+	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
+	if afterSeq >= sa.maxEventSeq {
 		return nil, nil
 	}
 	start := sort.Search(len(sa.eventSeqs), func(i int) bool { return sa.eventSeqs[i] > afterSeq })
@@ -837,9 +881,11 @@ func (a *memoryArchive) eventsAfter(symbol string, afterSeq int64) ([]Event, err
 
 // counts reports archived record totals for one symbol (soak/tests).
 func (a *memoryArchive) counts(symbol string) (orders int, trades, events int64) {
-	sa, ok := a.bySymbol[symbol]
+	sa, ok := a.lookup(symbol)
 	if !ok {
 		return 0, 0, 0
 	}
+	sa.mu.RLock()
+	defer sa.mu.RUnlock()
 	return sa.orderIx.Len(), sa.tradeTotal, sa.eventTotal
 }

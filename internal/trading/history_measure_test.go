@@ -139,7 +139,7 @@ func TestHistoryMeasure(t *testing.T) {
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	st := svc.states["ETHUSDT"]
+	st := svc.liveState("ETHUSDT")
 	fmt.Printf("MEASURE seeded commands=%d elapsed=%s rate=%.0f/s heap_alloc=%.0fMB rss=%.0fMB "+
 		"eth_seq=%d hot_orders=%d hot_trades=%d hot_events=%d trade_base=%d event_base=%d\n",
 		commands, seedElapsed.Round(time.Millisecond),
@@ -163,12 +163,10 @@ func TestHistoryMeasure(t *testing.T) {
 		}
 	} else {
 		memStore := store.(*MemoryStore)
-		memStore.mu.Lock()
 		for _, sym := range symbols {
 			ao, at, ae := memStore.archive.counts(sym)
 			fmt.Printf("MEASURE archive %s orders=%d trades=%d events=%d\n", sym, ao, at, ae)
 		}
-		memStore.mu.Unlock()
 	}
 
 	owner := accounts[0]

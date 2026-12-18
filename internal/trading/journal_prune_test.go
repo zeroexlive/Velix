@@ -34,14 +34,15 @@ func TestV28JournalPruningRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store.mu.Lock()
-	retained := len(store.commands["ETHUSDT"])
-	floor := store.journalFloor["ETHUSDT"]
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	retained := len(ms.commands)
+	floor := ms.journalFloor
 	var minSeq int64
 	if retained > 0 {
-		minSeq = store.commands["ETHUSDT"][0].Seq
+		minSeq = ms.commands[0].Seq
 	}
-	store.mu.Unlock()
+	ms.mu.Unlock()
 	// Bound: retention window + at most one compaction interval of
 	// uncompacted tail.
 	if retained > 100+snapshotEvery {
@@ -97,9 +98,10 @@ func TestV28JournalFloorContinuity(t *testing.T) {
 	}
 	// First save compacts (first base) and prunes seq 1 entirely.
 	appendAndSave(1)
-	store.mu.Lock()
-	retained, floor := len(store.commands["ETHUSDT"]), store.journalFloor["ETHUSDT"]
-	store.mu.Unlock()
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	retained, floor := len(ms.commands), ms.journalFloor
+	ms.mu.Unlock()
 	if retained != 0 || floor != 1 {
 		t.Fatalf("after prune-all: retained=%d floor=%d, want 0/1", retained, floor)
 	}
@@ -113,9 +115,9 @@ func TestV28JournalFloorContinuity(t *testing.T) {
 	for seq := int64(3); seq <= 257; seq++ {
 		appendAndSave(seq)
 	}
-	store.mu.Lock()
-	retained, floor = len(store.commands["ETHUSDT"]), store.journalFloor["ETHUSDT"]
-	store.mu.Unlock()
+	ms.mu.Lock()
+	retained, floor = len(ms.commands), ms.journalFloor
+	ms.mu.Unlock()
 	if retained != 0 || floor != 257 {
 		t.Fatalf("after second prune-all: retained=%d floor=%d, want 0/257", retained, floor)
 	}
@@ -135,9 +137,9 @@ func TestV28JournalFloorContinuity(t *testing.T) {
 	if err := store.SaveState(ctx, "ETHUSDT", epoch+99, st, svcNow()); !errors.Is(err, ErrFenced) {
 		t.Fatalf("stale epoch save: %v, want ErrFenced", err)
 	}
-	store.mu.Lock()
-	retained, floor = len(store.commands["ETHUSDT"]), store.journalFloor["ETHUSDT"]
-	store.mu.Unlock()
+	ms.mu.Lock()
+	retained, floor = len(ms.commands), ms.journalFloor
+	ms.mu.Unlock()
 	if retained != 1 || floor != 257 {
 		t.Fatalf("stale writer pruned: retained=%d floor=%d, want 1/257", retained, floor)
 	}

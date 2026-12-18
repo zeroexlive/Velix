@@ -3079,3 +3079,132 @@ recovery 1.898 s.
 - No LICENSE added — owner's choice, still open.
 - PostgreSQL 17 not re-run in V32 (PG16 verified; V23 verified
   PG17). Native-speaker review not done; 601 keys/locale.
+
+## V33 — per-symbol writer sharding (2026-12-18, branch `v33-writer-sharding`)
+
+Base main `243b184` (PR #23) verified fresh. Sandbox only;
+machine 4 vCPU visible, 8 GiB, shared cell (load 0.25–4.8
+across runs), Go 1.27.5, PostgreSQL 16.16. Design written in
+`docs/engine-persistence.md` (V33) before implementation.
+
+### Design summary
+
+Already per-symbol, unchanged, no migration: engine state/book,
+journal seq, writer epoch fencing, halt, snapshot/delta chain,
+archival, cancel-all command. Sharded in V33: service writer
+lock (one RWMutex shard per symbol), state/epoch maps, halted
+status (atomic mirror + startup seed), fee overrides
+(copy-on-write), PostgreSQL store cache lock, memory store lock,
+memory archive locks (per symbol archive). No path holds two
+shard locks; multi-symbol operations process symbols
+sequentially in sorted order. Lock order: registry (brief) ->
+shard -> store shard -> ledger row locks (sorted balances, then
+holds). Cross-symbol same-account exactness rests on the ledger.
+
+Guarantees changed (exact): `FillsForOrder` is a union of
+per-symbol snapshots taken sequentially (was one global-lock
+snapshot); `Markets()`/`Market()` statuses may be as of slightly
+different instants across symbols; all-symbols cancel-all
+remains sequential per-symbol commands, never atomic across
+symbols (unchanged in fact, now documented + test-pinned).
+Single-symbol API/order semantics byte-identical; per-command
+atomicity/durability (V30) preserved.
+
+### Adversarial tests (default suite, barrier-synchronized)
+
+- Overlap proof: blocking store parks ETHUSDT's writer inside
+  `AppendCommand`; SOLUSDT command completes, same-symbol
+  command still serializes; both directions.
+- Cross-symbol double-spend: funds for exactly 10 buys, 16
+  racers per symbol -> exactly 10 placed, 22 insufficient,
+  hold exact.
+- Halt isolation: ETH halted rejects, SOL trades, statuses
+  exact, resume restores.
+- Cancel-all per symbol: ETH cancel-all leaves 3 SOL orders
+  resting; SOL cancel-all removes exactly those; idempotent.
+- Reversed orderings: opposite buyer/seller + symbol parity,
+  16 goroutines x 25 rounds, no deadlock (60 s guard).
+- Parallel two-symbol load -> restart recovery byte-identical
+  per symbol, journal seqs contiguous per symbol.
+
+### Parallel load (env-gated, before vs after)
+
+Harness extended: `VELIX_PARALLEL_SYMBOLS=2` splits clients
+across ETHUSDT/SOLUSDT; PG pool `MaxConns=32` explicit
+(`cmd/api` defaults recorded as a bound). 500 ops/client, V32
+mix, invariants at every count/store/symbol count. PG database
+accumulated history across runs; shared-cell load noted in
+`docs/engine-persistence.md`.
+
+| Store | Symbols | Clients | Before ops/s | After ops/s | Before p50 | After p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| Memory | 1 | 8 | 1,844 | 4,076 | 148 us | 527 us |
+| Memory | 1 | 32 | 925 | 2,223 | 8.475 ms | 5.469 ms |
+| Memory | 1 | 64 | 748 | 1,542 | 73.064 ms | 19.491 ms |
+| Memory | 2 | 8 | 2,894 | 5,869 | 119 us | 102 us |
+| Memory | 2 | 32 | 1,936 | 4,013 | 5.256 ms | 2.558 ms |
+| Memory | 2 | 64 | 802 | 2,303 | 62.523 ms | 7.587 ms |
+| PG | 1 | 8 | 111 | 135 | 80.8 ms | 57.4 ms |
+| PG | 1 | 32 | 95 | 224 | 317.7 ms | 140.2 ms |
+| PG | 1 | 64 | 75 | 147 | 874.9 ms | 462.7 ms |
+| PG | 2 | 8 | 79 | 121 | 93.9 ms | 68.6 ms |
+| PG | 2 | 32 | 75 | 126 | 404.0 ms | 208.9 ms |
+| PG | 2 | 64 | 66 | 94 | 909.4 ms | 679.1 ms |
+
+Two-symbol PG after is still slower than one-symbol PG after:
+settlements lock the shared fee-income balance rows for the
+whole command transaction, serializing cross-symbol settlement
+in the ledger. Per-symbol fee accounts are an account-taxonomy
+change, recorded as the next lever, not done here.
+
+### Benchmark + soak spot-check
+
+Sequential benchmark (`-benchtime 2000x`, 3 runs, medians):
+resting 0.158 ms/op, 6,344/s, p50 30.5 us; crossing 0.744 ms/op,
+1,344/s, p50 96.3 us. Same-day clean V32 worktree: resting
+0.145/6,887/26.4, crossing 0.649/1,542/68.7. Means swing ±30%
+run-to-run on the shared cell; no clear sequential regression
+beyond variance. Soak spot-check: 20,000 commands PG-backed,
+invariants PASS, recovery 2.995 s.
+
+### Suite verification
+
+- `gofmt -l .` clean; `go vet ./...` pass.
+- `go test ./...`: 215 PASS + 17 SKIP without PG; 228 PASS +
+  4 SKIP with PG16.16 on a fresh database (V32: 209+17 /
+  222+4; +6 sharding tests; skips: parallel harness, 2 measure
+  harnesses, soak).
+- `go test -race ./...`: clean, 0 races, without PG and with
+  PG16 on a fresh database.
+- Fresh migrate 30/30, second run "no pending migrations".
+  No new migration (design needs none).
+- `govulncheck ./...`: no vulnerabilities.
+- `npm run build` pass; `npm test` 25/25 (i18n parity 601/601
+  across 9 locales; no new keys).
+- API smoke PG-backed, both markets sandbox-enabled: phase 1
+  23/23 (healthz, readyz `trade_ready:false`, coverage
+  unchanged 38/1/1, 34/1/0, 35/5/0, register/login,
+  maker-checker funding ETH+SOL+USDT, ETH resting sells +
+  partial crossing fill + cancel, SOL resting sell + crossing
+  fill, admin halt SOL -> SOL place rejected while ETH place
+  succeeds, resume), restart phase 2 7/7 (ETH open order
+  identical, canceled stays canceled, history, depth, SOL open
+  order survives).
+- Locale matrix 1,179/1,179 (131/131 per locale, 0 failures; invalid-locale probes 400, alias probes 200 with correct fallback flags). Resumed from checkpoint at 651 cells after a VM restart killed API/Vite/PostgreSQL mid-run; 3 empty-DOM cells from the death window re-run to pass; resumed leg ran against the in-memory API.
+- Fidelity unchanged 117/4/10; no OpenAPI change.
+
+### Failed / unrun (honest) — V33
+
+- Cross-symbol PG settlement still serializes on shared
+  fee-income balance rows (above); per-symbol fee accounts not
+  attempted in-phase.
+- `cmd/api` pgxpool default sizing becomes a bound under
+  parallel clients now that writers shard; sizing is an
+  operations decision, recorded, not changed.
+- Ledger memory-store mutex stays global per posting; memory
+  history page still O(owner history) CPU (V31/V32).
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No LICENSE added — owner's choice, still open.
+- PostgreSQL 17 not re-run in V33 (PG16 verified; V23 verified
+  PG17). Native-speaker review not done; 601 keys/locale.

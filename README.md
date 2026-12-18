@@ -253,6 +253,26 @@ bound honestly (PostgreSQL throughput flat — one writer mutex +
 one commit per command; memory 2,504/1,120/641 ops/s). Design
 and measurements in `docs/engine-persistence.md`. No migration,
 no OpenAPI change; fidelity unchanged 117/4/10.
+V33 (branch `v33-writer-sharding`, not pushed yet) shards the
+engine writer per symbol: each symbol has its own shard lock,
+state and epoch (journal seq, epoch fencing and halt were
+already per-symbol), store checkpoint/archive locks shard the
+same way, and no code path holds two shard locks at once.
+Cross-symbol commands now run concurrently — proven by a
+blocking-store overlap test, not just rates — while same-symbol
+ordering and per-command atomicity are unchanged. Two-symbol
+parallel throughput rises ~1.4-1.7x on PostgreSQL and ~2-2.9x
+on the memory store (8/32/64 clients, invariants at every
+count); the remaining cross-symbol serialization is the shared
+fee-income balance rows in the ledger, recorded as the next
+design lever. Guarantee changes are exact and documented:
+`FillsForOrder` is a union of per-symbol snapshots, market
+statuses may be as of slightly different instants across
+symbols, and all-symbols cancel-all remains sequential
+per-symbol commands (never atomic across symbols, now
+test-pinned). Design and measurements in
+`docs/engine-persistence.md`. No migration, no OpenAPI change;
+fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

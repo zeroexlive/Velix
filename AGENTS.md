@@ -2754,3 +2754,56 @@ visually verified). No pack preview images.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V33 — Per-symbol writer sharding (2026-12-18, branch `v33-writer-sharding`, local only, not pushed)
+Design first in `docs/engine-persistence.md` (V33). Already
+per-symbol (unchanged, no migration): state/book, journal seq,
+epoch fencing, halt, snapshot/delta/archive, cancel-all command.
+Sharded: service writer lock (RWMutex shard per symbol),
+state/epoch maps, halted status (atomic mirror + startup seed),
+fee overrides (copy-on-write), PG store cache lock, memory store
+lock, memory archive locks per symbol. No path holds two shard
+locks; multi-symbol ops sequential in sorted order; lock order
+registry (brief) -> shard -> store shard -> ledger rows (sorted
+balances, then holds). Cross-symbol same-account exactness rests
+on the ledger. Guarantee changes exact: `FillsForOrder` union of
+per-symbol snapshots; cross-symbol market statuses may differ in
+instant; all-symbols cancel-all sequential per-symbol commands,
+never atomic across symbols (unchanged in fact, now test-pinned).
+Tests (+6, default suite): blocking-store overlap proof both
+directions (other symbol completes, same symbol serializes),
+cross-symbol double-spend exact (10/32), halt isolation,
+per-symbol cancel-all, reversed orderings no deadlock, parallel
+two-symbol recovery byte-identical + contiguous seqs.
+Parallel harness extended (`VELIX_PARALLEL_SYMBOLS=2`, PG pool
+MaxConns=32 explicit; `cmd/api` pool defaults recorded as bound):
+two-symbol PG 79/75/66 -> 121/126/94 ops/s at 8/32/64 clients,
+memory 2,894/1,936/802 -> 5,869/4,013/2,303; one-symbol also up
+(lock-free status reads, per-symbol store locks). Remaining
+cross-symbol bound: shared fee-income balance rows locked whole
+settlement transaction — per-symbol fee accounts are an
+account-taxonomy change, recorded as next lever, not done.
+Benchmark 2000x medians resting 0.158 ms/op 6,344/s p50 30.5 us,
+crossing 0.744/1,344/96.3 vs same-day V32 worktree
+0.145/6,887/26.4, 0.649/1,542/68.7 — cell variance dominates, no
+clear sequential regression. Soak spot-check 20,000 PG commands
+invariants PASS, recovery 2.995 s.
+Verified: `gofmt -l .` clean; `go vet ./...` pass; `go test`
+215 PASS + 17 SKIP no PG, 228 PASS + 4 SKIP PG16.16 fresh DB
+(V32: 209+17 / 222+4); `go test -race ./...` clean 0 races
+no PG and PG16 fresh DB; fresh migrate 30/30 then "no pending
+migrations"; `govulncheck` no vulnerabilities; `npm run build`
+pass, `npm test` 25/25; API smoke PG-backed both markets
+phase 1 23/23 (incl. SOL cross, admin halt SOL -> SOL rejected
+while ETH trades, resume), restart phase 2 7/7; locale matrix 1,179/1,179 (resumed from checkpoint at 651 after VM restart killed API/Vite/PG; 3 empty-DOM cells re-run);
+i18n parity 601/601 x 9. No migration, no OpenAPI change,
+fidelity unchanged 117/4/10. Screenshots fresh 1440x900 in
+`~/workspace/your_files/velix-v33-screenshots/` (6): home en/fa
+(RTL), markets, faq, trader spot (ETH+SOL enabled_sandbox) +
+Orders & history after restart (ETH partially_filled 40%, SOL
+partially_filled 40%, canceled, signed in, visually verified).
+No pack preview images.
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).

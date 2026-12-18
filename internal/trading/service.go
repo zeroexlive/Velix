@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeroexlive/Velix/internal/identity"
@@ -18,40 +19,118 @@ import (
 	"github.com/zeroexlive/Velix/internal/rbac"
 )
 
-// Service orchestrates markets, matching and settlement. A single mutex
-// serializes commands (single writer per symbol; the store epoch fences
-// other processes). Ledger settlement is idempotent by trade id, holds by
-// order id, so crash-after-command recovery replays safely.
+// Service orchestrates markets, matching and settlement. V33:
+// the writer is sharded per symbol — each symbol has its own
+// shard lock, state and epoch, so commands on different symbols
+// run concurrently while same-symbol commands serialize exactly
+// as before (journal seq, epoch fencing and halt were already
+// per-symbol; docs/engine-persistence.md V33). Ledger settlement
+// is idempotent by trade id, holds by order id, so
+// crash-after-command recovery replays safely. Cross-symbol
+// same-account exactness rests on the ledger (balance-row locks
+// on PostgreSQL), not on an engine mutex.
+
+// symbolShard is one symbol's writer shard. mu serializes
+// commands and state access for this symbol only; pure reads
+// take the read lock. halted mirrors state.Halted (and the
+// startup seed) for lock-free status reads.
+type symbolShard struct {
+	mu     sync.RWMutex
+	state  *engineState // nil until loaded / after command error
+	epoch  int64
+	halted atomic.Bool
+}
+
 type Service struct {
 	store  Store
 	ledger *ledger.Service
 	actor  identity.Principal // service principal for ledger ops
 
-	// EnabledSandbox lists symbols explicitly enabled for sandbox trading
-	// by operator config. Empty = all markets disabled (default).
+	// EnabledSandbox lists symbols explicitly enabled for sandbox
+	// trading by operator config. Empty = all markets disabled
+	// (default). Set before use; never mutated at runtime.
 	EnabledSandbox map[string]bool
-	Halted         map[string]bool
+	// Halted is the startup halt seed: symbols halted before first
+	// load. SetHalted/LoadHalts keep it in sync with shard state.
+	// Guarded by regMu after construction.
+	Halted map[string]bool
 	// FeeOverrides maps owner UID -> {makerBps, takerBps} (Phase 8 MM
 	// programme). Snapshotted onto each order at placement.
+	// Copy-on-write via feeOverrides (V33): placement reads the
+	// atomic pointer, SetFeeOverride publishes a fresh map.
 	FeeOverrides map[string][2]int64
 	Now          func() time.Time
 
-	// mu serializes commands and state access. Markets/Market take
-	// the read lock (V32: they previously read states/Halted
-	// unlocked, racing ensureLoaded/SetHalted under parallel API
-	// clients); internal callers already holding mu use the
-	// *Locked variants.
-	mu     sync.RWMutex
-	states map[string]*engineState
-	epochs map[string]int64
+	feeMu        sync.Mutex
+	feeOverrides atomic.Pointer[map[string][2]int64]
+	// regMu guards the shard map and the Halted seed only. It is
+	// never held during a command, and no path holds two shard
+	// locks at once (multi-symbol operations process symbols
+	// sequentially), so lock order is acyclic: regMu (brief) ->
+	// shard -> store shard -> ledger row locks.
+	regMu  sync.RWMutex
+	shards map[string]*symbolShard
 	token  string
 
 	// extra holds runtime-created markets (V21 admin create). They are
 	// DISABLED on creation and never added to EnabledSandbox; enabling
 	// stays operator sandbox config. Guarded by extraMu so Markets()
-	// can read without the engine mutex.
+	// can read without any shard lock.
 	extraMu sync.RWMutex
 	extra   []Market
+}
+
+// shardFor returns the symbol's shard, creating it on first use.
+func (s *Service) shardFor(symbol string) *symbolShard {
+	s.regMu.RLock()
+	sh := s.shards[symbol]
+	s.regMu.RUnlock()
+	if sh != nil {
+		return sh
+	}
+	s.regMu.Lock()
+	defer s.regMu.Unlock()
+	if sh = s.shards[symbol]; sh == nil {
+		sh = &symbolShard{}
+		if s.Halted[symbol] {
+			sh.halted.Store(true)
+		}
+		s.shards[symbol] = sh
+	}
+	return sh
+}
+
+// haltSeed reports the startup halt seed for a symbol.
+func (s *Service) haltSeed(symbol string) bool {
+	s.regMu.RLock()
+	defer s.regMu.RUnlock()
+	return s.Halted[symbol]
+}
+
+func (s *Service) setHaltSeed(symbol string, halted bool) {
+	s.regMu.Lock()
+	defer s.regMu.Unlock()
+	if s.Halted == nil {
+		s.Halted = map[string]bool{}
+	}
+	s.Halted[symbol] = halted
+}
+
+// liveState returns the loaded hot state, or nil. Test/inspection
+// helper: callers must not mutate it and must quiesce writers.
+func (s *Service) liveState(symbol string) *engineState {
+	sh := s.shardFor(symbol)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	return sh.state
+}
+
+// epochOf returns the claimed writer epoch for a symbol (tests).
+func (s *Service) epochOf(symbol string) int64 {
+	sh := s.shardFor(symbol)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	return sh.epoch
 }
 
 func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Service {
@@ -66,8 +145,8 @@ func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Serv
 		actor:          identity.Principal{ID: "svc_matching", Realm: identity.RealmService},
 		EnabledSandbox: enabled, Halted: map[string]bool{},
 		Now:    func() time.Time { return time.Now().UTC() },
-		states: map[string]*engineState{}, epochs: map[string]int64{},
-		token: hex.EncodeToString(b[:]),
+		shards: map[string]*symbolShard{},
+		token:  hex.EncodeToString(b[:]),
 	}
 }
 
@@ -76,13 +155,14 @@ func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Serv
 // network asset variants stay disabled and no deposit/withdrawal path
 // is implied.
 func (s *Service) Markets() []Market {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.marketsLocked()
+	return s.marketsList()
 }
 
-// marketsLocked is Markets for callers already holding s.mu.
-func (s *Service) marketsLocked() []Market {
+// marketsList is the registry plus runtime markets with status.
+// V33: per-symbol status reads the shard's atomic halted mirror,
+// so statuses may be as of slightly different instants across
+// symbols (single-symbol status is exact as of the read).
+func (s *Service) marketsList() []Market {
 	out := append([]Market(nil), registry...)
 	s.extraMu.RLock()
 	out = append(out, s.extra...)
@@ -187,10 +267,13 @@ func (s *Service) LoadMarkets(ctx context.Context) error {
 }
 
 func (s *Service) marketStatus(symbol string) MarketStatus {
-	if st, ok := s.states[symbol]; ok && st.Halted {
-		return MarketHalted
-	}
-	if s.Halted[symbol] {
+	// Read-only shard lookup (status reads must not create
+	// shards or take the registry write lock on the hot path).
+	s.regMu.RLock()
+	sh := s.shards[symbol]
+	seed := s.Halted[symbol]
+	s.regMu.RUnlock()
+	if seed || (sh != nil && sh.halted.Load()) {
 		return MarketHalted
 	}
 	if s.EnabledSandbox[symbol] {
@@ -211,47 +294,48 @@ func (s *Service) SetHalted(ctx context.Context, symbol string, halted bool) (Ma
 	if err != nil {
 		return Market{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	sh := s.shardFor(m.Symbol)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, sh, m)
 	if err != nil {
 		return Market{}, err
 	}
 	if st.Halted != halted {
-		if err := s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+		if err := s.runCommand(ctx, sh, func(ctx context.Context) error {
 			now := s.Now()
 			cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "halt", Halted: &halted, CreatedAt: now}
 			cmd.Hash = commandHash(cmd)
-			if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+			if err := s.store.AppendCommand(ctx, cmd, sh.epoch); err != nil {
 				return err
 			}
 			st.Seq = cmd.Seq
 			st.Halted = halted
-			return s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now)
+			return s.store.SaveState(ctx, m.Symbol, sh.epoch, st, now)
 		}); err != nil {
 			return Market{}, err
 		}
 	}
-	if s.Halted == nil {
-		s.Halted = map[string]bool{}
-	}
-	s.Halted[m.Symbol] = halted
-	return s.marketLocked(symbol)
+	sh.halted.Store(halted)
+	s.setHaltSeed(m.Symbol, halted)
+	return s.marketStatusOf(m), nil
 }
 
 // LoadHalts loads persisted halt state for every market (startup/read).
+// Symbols load sequentially, one shard lock at a time (V33).
 func (s *Service) LoadHalts(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, m := range s.marketsLocked() {
-		st, err := s.ensureLoaded(ctx, m)
+	for _, m := range s.marketsList() {
+		sh := s.shardFor(m.Symbol)
+		sh.mu.Lock()
+		st, err := s.ensureLoaded(ctx, sh, m)
+		if err == nil {
+			sh.halted.Store(st.Halted)
+			s.setHaltSeed(m.Symbol, st.Halted)
+		}
+		sh.mu.Unlock()
 		if err != nil {
 			return err
 		}
-		if s.Halted == nil {
-			s.Halted = map[string]bool{}
-		}
-		s.Halted[m.Symbol] = st.Halted
 	}
 	return nil
 }
@@ -275,33 +359,32 @@ func (s *Service) AllTrades(ctx context.Context, limit int) ([]Trade, error) {
 }
 
 func (s *Service) Market(symbol string) (Market, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.marketLocked(symbol)
-}
-
-// marketLocked is Market for callers already holding s.mu.
-func (s *Service) marketLocked(symbol string) (Market, error) {
 	m, ok := s.lookupMarket(strings.ToUpper(symbol))
 	if !ok {
 		return Market{}, ErrUnknownMarket
 	}
+	return s.marketStatusOf(m), nil
+}
+
+// marketStatusOf fills in the effective status of a market.
+func (s *Service) marketStatusOf(m Market) Market {
 	m.Status = s.marketStatus(m.Symbol)
-	return m, nil
+	return m
 }
 
 // ensureLoaded claims the writer epoch and rebuilds state from snapshot +
 // command replay. Replay settles fills/releases idempotently, which is
-// also the crash-after-commit-before-apply recovery path.
-func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, error) {
-	if st, ok := s.states[m.Symbol]; ok {
-		return st, nil
+// also the crash-after-commit-before-apply recovery path. Caller
+// holds the shard write lock; other symbols load concurrently.
+func (s *Service) ensureLoaded(ctx context.Context, sh *symbolShard, m Market) (*engineState, error) {
+	if sh.state != nil {
+		return sh.state, nil
 	}
 	epoch, err := s.store.ClaimWriter(ctx, m.Symbol, s.token)
 	if err != nil {
 		return nil, err
 	}
-	s.epochs[m.Symbol] = epoch
+	sh.epoch = epoch
 	st := newEngineState(m.Symbol)
 	if loaded, ok, err := s.store.LoadState(ctx, m.Symbol); err != nil {
 		return nil, err
@@ -312,48 +395,51 @@ func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, err
 	if err != nil {
 		return nil, err
 	}
-	s.states[m.Symbol] = st
+	sh.state = st
 	for _, cmd := range cmds {
 		if cmd.Seq != st.Seq+1 {
+			sh.state = nil
 			return nil, fmt.Errorf("%w: replay seq %d after %d", ErrSequenceGap, cmd.Seq, st.Seq)
 		}
-		if err := s.replayCommand(ctx, m, st, cmd); err != nil {
+		if err := s.replayCommand(ctx, sh, m, st, cmd); err != nil {
+			sh.state = nil
 			return nil, err
 		}
 		st.Seq = cmd.Seq
 	}
 	if len(cmds) > 0 {
 		if err := s.store.SaveState(ctx, m.Symbol, epoch, st, s.Now()); err != nil {
+			sh.state = nil
 			return nil, err
 		}
 	}
-	if s.Halted == nil {
-		s.Halted = map[string]bool{}
-	}
-	st.Halted = st.Halted || s.Halted[m.Symbol]
-	s.Halted[m.Symbol] = st.Halted
+	st.Halted = st.Halted || s.haltSeed(m.Symbol)
+	sh.halted.Store(st.Halted)
+	s.setHaltSeed(m.Symbol, st.Halted)
 	return st, nil
 }
 
-// lockStateRead locks for a pure read of engine state (V32).
-// Already-loaded state is read under the shared read lock, so
-// concurrent history/market queries no longer serialize against
-// each other behind the command mutex; writers still exclude all
-// readers. First load takes the write lock (ensureLoaded claims
-// the epoch and replays). Callers must not mutate st.
+// lockStateRead locks the symbol's shard for a pure read of
+// engine state (V32; per-symbol since V33). Already-loaded state
+// is read under the shared read lock, so concurrent queries do
+// not serialize against each other or against other symbols'
+// writers; this symbol's writer still excludes readers. First
+// load takes the write lock (ensureLoaded claims the epoch and
+// replays). Callers must not mutate st.
 func (s *Service) lockStateRead(ctx context.Context, m Market) (*engineState, func(), error) {
-	s.mu.RLock()
-	if st, ok := s.states[m.Symbol]; ok {
-		return st, s.mu.RUnlock, nil
+	sh := s.shardFor(m.Symbol)
+	sh.mu.RLock()
+	if sh.state != nil {
+		return sh.state, sh.mu.RUnlock, nil
 	}
-	s.mu.RUnlock()
-	s.mu.Lock()
-	st, err := s.ensureLoaded(ctx, m)
+	sh.mu.RUnlock()
+	sh.mu.Lock()
+	st, err := s.ensureLoaded(ctx, sh, m)
 	if err != nil {
-		s.mu.Unlock()
+		sh.mu.Unlock()
 		return nil, nil, err
 	}
-	return st, s.mu.Unlock, nil
+	return st, sh.mu.Unlock, nil
 }
 
 // unitOfWorkStore is implemented by stores that can run a command
@@ -368,13 +454,14 @@ type unitOfWorkStore interface {
 // halt) in a single unit of work when the store supports it: journal
 // append, ledger holds/settlements and the checkpoint/read-model
 // save commit exactly once, atomically, instead of 3-7 separate
-// commits. On any error the cached engine state is dropped: it may
-// have mutated ahead of a rolled-back transaction, and the next
-// command must reload from snapshot + journal tail (replay is
-// idempotent) rather than continue on diverged state. Caller holds
-// s.mu and has already ensureLoaded (writer-epoch claims commit
-// independently, outside the unit of work).
-func (s *Service) runCommand(ctx context.Context, symbol string, fn func(ctx context.Context) error) error {
+// commits. On any error the shard's cached engine state is
+// dropped: it may have mutated ahead of a rolled-back
+// transaction, and the next command must reload from snapshot +
+// journal tail (replay is idempotent) rather than continue on
+// diverged state. Caller holds the shard write lock and has
+// already ensureLoaded (writer-epoch claims commit independently,
+// outside the unit of work).
+func (s *Service) runCommand(ctx context.Context, sh *symbolShard, fn func(ctx context.Context) error) error {
 	var err error
 	if u, ok := s.store.(unitOfWorkStore); ok {
 		err = u.UnitOfWork(ctx, fn)
@@ -382,12 +469,12 @@ func (s *Service) runCommand(ctx context.Context, symbol string, fn func(ctx con
 		err = fn(ctx)
 	}
 	if err != nil {
-		delete(s.states, symbol)
+		sh.state = nil
 	}
 	return err
 }
 
-func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, cmd Command) error {
+func (s *Service) replayCommand(ctx context.Context, sh *symbolShard, m Market, st *engineState, cmd Command) error {
 	st.Seq = cmd.Seq
 	if err := s.processExpiries(ctx, st, cmd.CreatedAt); err != nil {
 		return err
@@ -438,7 +525,7 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 		if err := s.afterFills(ctx, st, fills, cmd.Seq, cmd.CreatedAt); err != nil {
 			return err
 		}
-		return s.processTriggers(ctx, m, st, cmd.CreatedAt)
+		return s.processTriggers(ctx, sh, m, st, cmd.CreatedAt)
 	case "cancel":
 		order, ok := applyCancelAny(st, cmd.OrderID, cmd.Seq, cmd.CreatedAt)
 		if ok && order.HoldRemaining.Sign() > 0 {
@@ -459,7 +546,7 @@ func (s *Service) replayCommand(ctx context.Context, m Market, st *engineState, 
 		if !st.Halted {
 			// Resume: triggers that became due while halted fire now,
 			// deterministically at the resume command time.
-			return s.processTriggers(ctx, m, st, cmd.CreatedAt)
+			return s.processTriggers(ctx, sh, m, st, cmd.CreatedAt)
 		}
 		return nil
 	default:
@@ -625,7 +712,7 @@ func holdFor(m Market, req PlaceRequest) (asset string, amount ledger.Amount) {
 }
 
 // cloneOrder detaches an order from live engine state (V32).
-// Returned orders are read by handlers after s.mu is released;
+// Returned orders are read by handlers after the shard lock is released;
 // without a clone they race concurrent fills/cancels mutating the
 // live order. Amounts are immutable values, so a struct copy plus
 // fresh time pointers is a full snapshot.
@@ -676,25 +763,26 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 	if err := s.validatePlace(m, req); err != nil {
 		return nil, false, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	sh := s.shardFor(m.Symbol)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, sh, m)
 	if err != nil {
 		return nil, false, err
 	}
 	var order *Order
 	var replayed bool
-	err = s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+	err = s.runCommand(ctx, sh, func(ctx context.Context) error {
 		var err error
-		order, replayed, err = s.placeOrder(ctx, principal, m, st, req)
+		order, replayed, err = s.placeOrder(ctx, sh, principal, m, st, req)
 		return err
 	})
 	return cloneOrder(order), replayed, err
 }
 
 // placeOrder is PlaceOrder's body inside the command unit of work
-// (s.mu held, state loaded).
-func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, m Market, st *engineState, req PlaceRequest) (*Order, bool, error) {
+// (shard write lock held, state loaded).
+func (s *Service) placeOrder(ctx context.Context, sh *symbolShard, principal identity.Principal, m Market, st *engineState, req PlaceRequest) (*Order, bool, error) {
 	now := s.Now()
 	if err := s.processExpiries(ctx, st, now); err != nil {
 		return nil, false, err
@@ -719,7 +807,7 @@ func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, 
 		}
 		return archived, true, nil
 	}
-	if st.Halted || s.Halted[m.Symbol] {
+	if st.Halted || sh.halted.Load() {
 		return nil, false, ErrMarketHalted
 	}
 	if !s.EnabledSandbox[m.Symbol] {
@@ -748,8 +836,10 @@ func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, 
 		return nil, false, fmt.Errorf("%w: trailing stop requires a local last trade", ErrValidation)
 	}
 	makerBps, takerBps := m.MakerFeeBps, m.TakerFeeBps
-	if override, ok := s.FeeOverrides[principal.ID]; ok {
-		makerBps, takerBps = override[0], override[1]
+	if overrides := s.feeOverrides.Load(); overrides != nil {
+		if override, ok := (*overrides)[principal.ID]; ok {
+			makerBps, takerBps = override[0], override[1]
+		}
 	}
 	order := &Order{
 		ID: orderIDFor(principal.ID, req.ClientOrderID), ClientOrderID: req.ClientOrderID,
@@ -800,14 +890,14 @@ func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, 
 		order.RejectReason = reject
 		cmd := Command{Symbol: m.Symbol, Seq: order.Seq, Kind: "place", Order: order, CreatedAt: now}
 		cmd.Hash = hash
-		if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+		if err := s.store.AppendCommand(ctx, cmd, sh.epoch); err != nil {
 			return nil, false, err
 		}
 		st.Seq = order.Seq
 		st.addOrder(order)
 		st.ClientIndex[clientKey] = order.ID
 		st.ClientHash[clientKey] = hash
-		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+		if err := s.store.SaveState(ctx, m.Symbol, sh.epoch, st, now); err != nil {
 			return nil, false, err
 		}
 		return order, false, nil
@@ -825,7 +915,7 @@ func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, 
 	cmdOrder := *order
 	cmd := Command{Symbol: m.Symbol, Seq: order.Seq, Kind: "place", Order: &cmdOrder, CreatedAt: now}
 	cmd.Hash = hash
-	if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+	if err := s.store.AppendCommand(ctx, cmd, sh.epoch); err != nil {
 		// Fenced/sequence failure: release the reservation, record nothing.
 		_, _, _ = s.ledger.ReleaseHold(ctx, s.actor, hold.ID, holdAmount,
 			releaseKey(order.ID, order.Seq))
@@ -837,7 +927,7 @@ func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, 
 		order.Status = OrderPendingTrigger
 		st.addOrder(order)
 		st.ClientIndex[clientKey] = order.ID
-		if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+		if err := s.store.SaveState(ctx, m.Symbol, sh.epoch, st, now); err != nil {
 			return nil, false, err
 		}
 		return order, false, nil
@@ -854,10 +944,10 @@ func (s *Service) placeOrder(ctx context.Context, principal identity.Principal, 
 	if err := s.afterFills(ctx, st, fills, order.Seq, now); err != nil {
 		return nil, false, err
 	}
-	if err := s.processTriggers(ctx, m, st, now); err != nil {
+	if err := s.processTriggers(ctx, sh, m, st, now); err != nil {
 		return nil, false, err
 	}
-	if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+	if err := s.store.SaveState(ctx, m.Symbol, sh.epoch, st, now); err != nil {
 		return nil, false, err
 	}
 	return order, false, nil
@@ -872,24 +962,25 @@ func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal,
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	sh := s.shardFor(m.Symbol)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, err := s.ensureLoaded(ctx, sh, m)
 	if err != nil {
 		return nil, err
 	}
 	var canceled *Order
-	err = s.runCommand(ctx, m.Symbol, func(ctx context.Context) error {
+	err = s.runCommand(ctx, sh, func(ctx context.Context) error {
 		var err error
-		canceled, err = s.cancelOrder(ctx, principal, m, st, orderID)
+		canceled, err = s.cancelOrder(ctx, sh, principal, m, st, orderID)
 		return err
 	})
 	return cloneOrder(canceled), err
 }
 
 // cancelOrder is CancelOrder's body inside the command unit of
-// work (s.mu held, state loaded).
-func (s *Service) cancelOrder(ctx context.Context, principal identity.Principal, m Market, st *engineState, orderID string) (*Order, error) {
+// work (shard write lock held, state loaded).
+func (s *Service) cancelOrder(ctx context.Context, sh *symbolShard, principal identity.Principal, m Market, st *engineState, orderID string) (*Order, error) {
 	now := s.Now()
 	if err := s.processExpiries(ctx, st, now); err != nil {
 		return nil, err
@@ -916,7 +1007,7 @@ func (s *Service) cancelOrder(ctx context.Context, principal identity.Principal,
 	cmd := Command{Symbol: m.Symbol, Seq: st.Seq + 1, Kind: "cancel",
 		OrderID: orderID, OwnerUID: principal.ID, CreatedAt: now}
 	cmd.Hash = commandHash(cmd)
-	if err := s.store.AppendCommand(ctx, cmd, s.epochs[m.Symbol]); err != nil {
+	if err := s.store.AppendCommand(ctx, cmd, sh.epoch); err != nil {
 		return nil, err
 	}
 	st.Seq = cmd.Seq
@@ -928,7 +1019,7 @@ func (s *Service) cancelOrder(ctx context.Context, principal identity.Principal,
 		}
 		canceled.HoldRemaining = ledger.Zero()
 	}
-	if err := s.store.SaveState(ctx, m.Symbol, s.epochs[m.Symbol], st, now); err != nil {
+	if err := s.store.SaveState(ctx, m.Symbol, sh.epoch, st, now); err != nil {
 		return nil, err
 	}
 	return canceled, nil
@@ -1108,10 +1199,12 @@ func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, e
 // order exists first.
 func (s *Service) FillsForOrder(ctx context.Context, orderID string) ([]Trade, error) {
 	out := []Trade{}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, m := range s.marketsLocked() {
-		st, err := s.ensureLoaded(ctx, m)
+	// V33: per-symbol snapshots taken sequentially (one shard
+	// read lock at a time), not one global-lock snapshot across
+	// markets. A fill landing on a later symbol during the read
+	// may or may not appear; see docs/engine-persistence.md V33.
+	for _, m := range s.marketsList() {
+		st, unlock, err := s.lockStateRead(ctx, m)
 		if err != nil {
 			return nil, err
 		}
@@ -1122,16 +1215,17 @@ func (s *Service) FillsForOrder(ctx context.Context, orderID string) ([]Trade, e
 		if minOrdinal < 0 {
 			minOrdinal = 0
 		}
-		archived, err := s.store.ArchivedFills(ctx, m.Symbol, orderID, minOrdinal)
-		if err != nil {
-			return nil, err
-		}
 		var hot []Trade
 		for i, tr := range st.Trades {
 			if st.TradeBase+int64(i) >= minOrdinal &&
 				(tr.MakerOrderID == orderID || tr.TakerOrderID == orderID) {
 				hot = append(hot, tr)
 			}
+		}
+		unlock()
+		archived, err := s.store.ArchivedFills(ctx, m.Symbol, orderID, minOrdinal)
+		if err != nil {
+			return nil, err
 		}
 		merged := mergeTrades(archived, hot)
 		out = append(out, newestTrades(merged, 0)...)
