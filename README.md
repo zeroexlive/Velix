@@ -238,6 +238,21 @@ pagination (page 50: 136.8 -> 0.75 ms), and drops the duplicate
 against brute-force merged history on both stores. Design and
 measurements in `docs/engine-persistence.md`. No OpenAPI change;
 fidelity unchanged 117/4/10.
+V32 (branch `v32-concurrency`, not pushed yet) verifies parallel
+clients for the first time: the sequential suite was race-clean,
+but new adversarial concurrency tests found 39 data-race warnings
+from two API-reachable causes (unlocked market reads; returned
+orders aliasing live state). Fixes: engine RWMutex with shared
+read lock for queries, snapshot-clone order returns, archive I/O
+outside the lock, bounded depth aggregation. Double-spend,
+raced client order id, cancel-vs-fill, cancel-all/halt vs place
+and 32 parallel HTTP clients are asserted in the default suite;
+an env-gated parallel harness (8/32/64 clients, both stores)
+asserts invariants at every count and records the contention
+bound honestly (PostgreSQL throughput flat — one writer mutex +
+one commit per command; memory 2,504/1,120/641 ops/s). Design
+and measurements in `docs/engine-persistence.md`. No migration,
+no OpenAPI change; fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

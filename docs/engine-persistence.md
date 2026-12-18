@@ -675,3 +675,89 @@ handler-equivalent full-owner fetch is retained for comparison
   would change the API contract and were not introduced.
 - Delta-chain payloads (~87 MB bounded) not compressed;
   segmented base rewrite still open.
+
+## V32: concurrency verification + fixes (2026-12-18)
+
+All V24–V31 load work was sequential single-client. V32 verifies
+parallel clients: race detector, adversarial concurrency tests in
+the default suite, and an env-gated parallel harness
+(`VELIX_PARALLEL=1`, `internal/trading/concurrency_test.go`).
+
+### Race findings (reproduced before fixing)
+
+The pre-existing suite was race-clean (`go test -race ./...`, no
+PG) — its tests are sequential and never triggered the paths.
+New barrier-synchronized concurrency tests produced **39 data-race
+warnings from two root causes**, both API-reachable:
+
+1. `Markets()`/`Market()` read `states`/`Halted` maps without the
+   engine mutex, racing `ensureLoaded`/`SetHalted` writes. Every
+   order placement calls `Market()` first, so parallel clients
+   raced on the first load and on every halt toggle; concurrent
+   map read/write can also fatal-crash the process.
+2. Returned `*Order` values aliased live engine state.
+   Handlers marshal them after the mutex is released, racing
+   concurrent fills/cancels mutating `FilledLots`/`Status`/
+   `HoldRemaining` (including inside `Amount` JSON encoding).
+
+Fixes: engine mutex is now an `RWMutex`; `Markets`/`Market` take
+the read lock (internal locked callers use `*Locked` variants);
+returned orders are snapshot clones (`PlaceOrder`, `CancelOrder`,
+`Orders`, `OrderByID`, `OrdersPage`; amounts are immutable, time
+pointers are copied). `CreateMarket` rechecks duplicates under
+`extraMu` (LoadMarkets interleaving). Adversarial tests assert:
+same-account double-spend (balance for exactly 10 buys, 32 racers
+-> 10 placed / 22 insufficient, funds conserved), raced client
+order id (16 racers, one application, rest replays; payload clash
+refused), cancel-vs-fill (50 rounds, exactly one outcome),
+cancel-all vs place, halt vs place, concurrent market/history
+reads, snapshot reads during fills, and 32 parallel HTTP clients
+(auth/CSRF/order/history; shared client id applied once; the
+per-account 60/min order rate limit is correct behaviour and
+bounds order-placing clients in that test).
+
+### Contention (measured, sandbox only)
+
+Parallel harness: 8/32/64 clients x 500 ops (60% crossing buys,
+20% resting sells, 10% cancels, 10% history/depth/markets
+queries), invariants asserted at every client count (trial
+balance, non-negative, uncrossed, contiguous journal, recovery
+hash identical). PostgreSQL, before the query-path fixes:
+138/115/128 ops/s at 8/32/64 clients, p50 63/264/457 ms —
+throughput flat, latency linear in client count: the single
+writer mutex plus one PG commit per command (~7 ms) is the bound,
+clients queue. After fixes, on the same database with 104k
+commands of accumulated history and shared-cell load ~3:
+67/72/59 ops/s, p50 99/409/1106 ms. No throughput improvement is
+claimed on PG; the bound is serialization, recorded below.
+
+Memory store exposed a worse pathology: at 2,000 ops/client,
+8 clients ran 1,130 ops/s, 32 clients collapsed to 335 ops/s and
+64 did not finish in 13 minutes. Causes, in order: history/depth
+queries took the write lock (serializing against commands and
+each other), `Orders`/`OrdersPage` held the lock across archive
+file I/O, `OrdersPage` cloned the whole hot set per query, and
+`Depth` aggregated the whole book with a big-int decimal
+conversion per order. Fixes: pure reads take the shared read
+lock once state is loaded (`lockStateRead`); `Orders`/
+`OrdersPage` snapshot hot orders under the lock and run archive
+queries unlocked (merge dedupes, hot wins, as-of snapshot);
+`OrdersPage` clones only the owner's/page's orders; `Depth`
+stops at the limit-th level and formats once per level. After,
+500 ops/client: 8 clients 2,504 ops/s p50 111 us, 32 clients
+1,120 ops/s p50 6.9 ms, 64 clients 641 ops/s p50 78 ms,
+invariants PASS at every count (32k commands at 64 clients runs
+compaction/archival under parallel load).
+
+### Remaining levers (recorded, not done in V32)
+
+- One writer mutex for all symbols: PG throughput is capped by
+  serialized command + commit latency regardless of clients.
+  Per-symbol sharding changes epoch fencing, cross-symbol ledger
+  ordering and halt semantics; it is its own design phase.
+- Memory-store `OrdersPage` still merges O(owner history) per
+  query (now unlocked and parallel, still CPU); PostgreSQL is
+  the scaled path (V31).
+- Balance-row locks are held for the whole command transaction
+  (V30 recorded); same-account parallel orders serialize there
+  too, which the double-spend test relies on for exactness.

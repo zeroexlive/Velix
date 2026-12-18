@@ -36,7 +36,12 @@ type Service struct {
 	FeeOverrides map[string][2]int64
 	Now          func() time.Time
 
-	mu     sync.Mutex
+	// mu serializes commands and state access. Markets/Market take
+	// the read lock (V32: they previously read states/Halted
+	// unlocked, racing ensureLoaded/SetHalted under parallel API
+	// clients); internal callers already holding mu use the
+	// *Locked variants.
+	mu     sync.RWMutex
 	states map[string]*engineState
 	epochs map[string]int64
 	token  string
@@ -71,6 +76,13 @@ func NewService(store Store, led *ledger.Service, enabledSandbox []string) *Serv
 // network asset variants stay disabled and no deposit/withdrawal path
 // is implied.
 func (s *Service) Markets() []Market {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.marketsLocked()
+}
+
+// marketsLocked is Markets for callers already holding s.mu.
+func (s *Service) marketsLocked() []Market {
 	out := append([]Market(nil), registry...)
 	s.extraMu.RLock()
 	out = append(out, s.extra...)
@@ -133,7 +145,15 @@ func (s *Service) CreateMarket(ctx context.Context, m Market) (Market, error) {
 		return Market{}, err
 	}
 	s.extraMu.Lock()
-	s.extra = append(s.extra, m)
+	duplicate := false
+	for _, e := range s.extra {
+		if e.Symbol == m.Symbol {
+			duplicate = true
+		}
+	}
+	if !duplicate {
+		s.extra = append(s.extra, m)
+	}
 	s.extraMu.Unlock()
 	return s.Market(m.Symbol)
 }
@@ -216,14 +236,14 @@ func (s *Service) SetHalted(ctx context.Context, symbol string, halted bool) (Ma
 		s.Halted = map[string]bool{}
 	}
 	s.Halted[m.Symbol] = halted
-	return s.Market(symbol)
+	return s.marketLocked(symbol)
 }
 
 // LoadHalts loads persisted halt state for every market (startup/read).
 func (s *Service) LoadHalts(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, m := range s.Markets() {
+	for _, m := range s.marketsLocked() {
 		st, err := s.ensureLoaded(ctx, m)
 		if err != nil {
 			return err
@@ -255,6 +275,13 @@ func (s *Service) AllTrades(ctx context.Context, limit int) ([]Trade, error) {
 }
 
 func (s *Service) Market(symbol string) (Market, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.marketLocked(symbol)
+}
+
+// marketLocked is Market for callers already holding s.mu.
+func (s *Service) marketLocked(symbol string) (Market, error) {
 	m, ok := s.lookupMarket(strings.ToUpper(symbol))
 	if !ok {
 		return Market{}, ErrUnknownMarket
@@ -306,6 +333,27 @@ func (s *Service) ensureLoaded(ctx context.Context, m Market) (*engineState, err
 	st.Halted = st.Halted || s.Halted[m.Symbol]
 	s.Halted[m.Symbol] = st.Halted
 	return st, nil
+}
+
+// lockStateRead locks for a pure read of engine state (V32).
+// Already-loaded state is read under the shared read lock, so
+// concurrent history/market queries no longer serialize against
+// each other behind the command mutex; writers still exclude all
+// readers. First load takes the write lock (ensureLoaded claims
+// the epoch and replays). Callers must not mutate st.
+func (s *Service) lockStateRead(ctx context.Context, m Market) (*engineState, func(), error) {
+	s.mu.RLock()
+	if st, ok := s.states[m.Symbol]; ok {
+		return st, s.mu.RUnlock, nil
+	}
+	s.mu.RUnlock()
+	s.mu.Lock()
+	st, err := s.ensureLoaded(ctx, m)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, nil, err
+	}
+	return st, s.mu.Unlock, nil
 }
 
 // unitOfWorkStore is implemented by stores that can run a command
@@ -576,6 +624,38 @@ func holdFor(m Market, req PlaceRequest) (asset string, amount ledger.Amount) {
 	return m.BaseAsset, m.BaseAmount(req.QtyLots)
 }
 
+// cloneOrder detaches an order from live engine state (V32).
+// Returned orders are read by handlers after s.mu is released;
+// without a clone they race concurrent fills/cancels mutating the
+// live order. Amounts are immutable values, so a struct copy plus
+// fresh time pointers is a full snapshot.
+func cloneOrder(o *Order) *Order {
+	if o == nil {
+		return nil
+	}
+	c := *o
+	if o.ExpiresAt != nil {
+		t := *o.ExpiresAt
+		c.ExpiresAt = &t
+	}
+	if o.TriggeredAt != nil {
+		t := *o.TriggeredAt
+		c.TriggeredAt = &t
+	}
+	return &c
+}
+
+func cloneOrders(in []*Order) []*Order {
+	if in == nil {
+		return nil
+	}
+	out := make([]*Order, len(in))
+	for i, o := range in {
+		out[i] = cloneOrder(o)
+	}
+	return out
+}
+
 // PlaceOrder validates, reserves the hold, appends the durable command,
 // matches, settles fills atomically per fill, and persists state.
 // Duplicate client order id + same payload replays the original order.
@@ -609,7 +689,7 @@ func (s *Service) PlaceOrder(ctx context.Context, principal identity.Principal, 
 		order, replayed, err = s.placeOrder(ctx, principal, m, st, req)
 		return err
 	})
-	return order, replayed, err
+	return cloneOrder(order), replayed, err
 }
 
 // placeOrder is PlaceOrder's body inside the command unit of work
@@ -804,7 +884,7 @@ func (s *Service) CancelOrder(ctx context.Context, principal identity.Principal,
 		canceled, err = s.cancelOrder(ctx, principal, m, st, orderID)
 		return err
 	})
-	return canceled, err
+	return cloneOrder(canceled), err
 }
 
 // cancelOrder is CancelOrder's body inside the command unit of
@@ -875,18 +955,17 @@ func (s *Service) ReplaceOrder(ctx context.Context, principal identity.Principal
 // Orders returns full order history for a symbol (optionally one
 // owner), placement order: archived (V29) merged with hot, hot
 // winning on overlap. Identical to the pre-archival response.
+// Hot orders are snapshotted under the read lock and the archive
+// query runs unlocked (V32): holding the lock across archive I/O
+// serialized every writer behind history reads under parallel
+// load. The merge dedupes by id (hot wins), so an order evicted
+// between snapshot and archive read appears once, as of snapshot.
 func (s *Service) Orders(ctx context.Context, symbol, ownerUID string) ([]*Order, error) {
 	m, err := s.Market(symbol)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
-	if err != nil {
-		return nil, err
-	}
-	archived, err := s.store.ArchivedOrders(ctx, m.Symbol, ownerUID)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -895,8 +974,13 @@ func (s *Service) Orders(ctx context.Context, symbol, ownerUID string) ([]*Order
 	for _, o := range st.Orders {
 		hot[o.ID] = true
 		if ownerUID == "" || o.OwnerUID == ownerUID {
-			out = append(out, o)
+			out = append(out, cloneOrder(o))
 		}
+	}
+	unlock()
+	archived, err := s.store.ArchivedOrders(ctx, m.Symbol, ownerUID)
+	if err != nil {
+		return nil, err
 	}
 	for _, o := range archived {
 		if !hot[o.ID] {
@@ -912,15 +996,14 @@ func (s *Service) OrderByID(ctx context.Context, symbol, ownerUID, orderID strin
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	if o, ok := st.Orders[orderID]; ok {
 		if ownerUID == "" || o.OwnerUID == ownerUID {
-			return o, nil
+			return cloneOrder(o), nil
 		}
 		return nil, ErrNotFound
 	}
@@ -940,12 +1023,11 @@ func (s *Service) OwnTrades(ctx context.Context, symbol, ownerUID string, limit 
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	var hot []Trade
 	for _, tr := range st.Trades {
 		if tr.BuyerUID == ownerUID || tr.SellerUID == ownerUID {
@@ -987,27 +1069,31 @@ func (s *Service) Depth(ctx context.Context, symbol string, limit int) (Depth, e
 	if err != nil {
 		return Depth{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return Depth{}, err
 	}
+	defer unlock()
 	aggregate := func(side Side) []DepthLevel {
+		// V32: stop at the limit-th level and format quantities
+		// once per level. The previous form aggregated the whole
+		// book and ran a big-int decimal conversion per order,
+		// so depth cost grew with book size under parallel load.
 		levels := []DepthLevel{}
 		for _, o := range st.bookView(side) {
 			if n := len(levels); n > 0 && levels[n-1].PriceTicks == o.PriceTicks {
 				levels[n-1].QtyLots += displayLots(o)
 				levels[n-1].Orders++
-				levels[n-1].Quantity = m.QtyDecimal(levels[n-1].QtyLots)
 				continue
 			}
+			if limit > 0 && len(levels) >= limit {
+				break
+			}
 			levels = append(levels, DepthLevel{PriceTicks: o.PriceTicks,
-				Price: m.PriceDecimal(o.PriceTicks), QtyLots: displayLots(o),
-				Quantity: m.QtyDecimal(displayLots(o)), Orders: 1})
+				Price: m.PriceDecimal(o.PriceTicks), QtyLots: displayLots(o), Orders: 1})
 		}
-		if limit > 0 && len(levels) > limit {
-			levels = levels[:limit]
+		for i := range levels {
+			levels[i].Quantity = m.QtyDecimal(levels[i].QtyLots)
 		}
 		return levels
 	}
@@ -1024,7 +1110,7 @@ func (s *Service) FillsForOrder(ctx context.Context, orderID string) ([]Trade, e
 	out := []Trade{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, m := range s.Markets() {
+	for _, m := range s.marketsLocked() {
 		st, err := s.ensureLoaded(ctx, m)
 		if err != nil {
 			return nil, err
@@ -1058,12 +1144,11 @@ func (s *Service) RecentTrades(ctx context.Context, symbol string, limit int) ([
 	if err != nil {
 		return nil, 0, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlock()
 	if limit > 0 && len(st.Trades) >= limit {
 		return newestTrades(st.Trades, limit), st.Seq, nil
 	}
@@ -1095,12 +1180,11 @@ func (s *Service) Ticker(ctx context.Context, symbol string) (Ticker, error) {
 	if err != nil {
 		return Ticker{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return Ticker{}, err
 	}
+	defer unlock()
 	t := Ticker{Symbol: m.Symbol, Seq: st.Seq, Source: "internal_execution", Status: m.Status,
 		VolumeBase24h: "0", VolumeQuote24h: "0"}
 	if best := st.bestResting(Buy); best != nil {
@@ -1221,12 +1305,11 @@ func (s *Service) Candles(ctx context.Context, symbol, interval string, limit in
 	if !ok {
 		return nil, 0, fmt.Errorf("%w: interval 1m|5m|15m|1h|1d", ErrValidation)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlock()
 	// V31: archived buckets aggregate in the store (SQL /
 	// maintained aggregates); only the bounded hot window is
 	// bucketed here. Archived trades are the chronological
@@ -1324,12 +1407,11 @@ func (s *Service) EventsAfter(ctx context.Context, symbol string, afterSeq int64
 	if err != nil {
 		return nil, 0, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
+	st, unlock, err := s.lockStateRead(ctx, m)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer unlock()
 	archived, err := s.store.ArchivedEventsAfter(ctx, m.Symbol, afterSeq)
 	if err != nil {
 		return nil, 0, err
@@ -1367,7 +1449,8 @@ func svcNow() time.Time { return time.Now().UTC() }
 // model (V31) and hot payloads overlay the page; the memory store
 // pages the merged archive+hot set. hasMore reports whether a
 // further page exists. This replaces loading the full history to
-// slice one page in the handler.
+// slice one page in the handler. Hot orders are snapshotted under
+// the read lock; store queries run unlocked (V32, see Orders).
 func (s *Service) OrdersPage(ctx context.Context, symbol, ownerUID, status string, from, to time.Time, limit, offset int) ([]*Order, bool, error) {
 	m, err := s.Market(symbol)
 	if err != nil {
@@ -1379,38 +1462,43 @@ func (s *Service) OrdersPage(ctx context.Context, symbol, ownerUID, status strin
 	if offset < 0 {
 		offset = 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.ensureLoaded(ctx, m)
-	if err != nil {
-		return nil, false, err
-	}
 	page, hasMore, supported, err := s.store.OrdersPage(ctx, m.Symbol, ownerUID, status, from, to, limit, offset)
 	if err != nil {
 		return nil, false, err
 	}
 	if supported {
+		st, unlock, err := s.lockStateRead(ctx, m)
+		if err != nil {
+			return nil, false, err
+		}
 		for i, o := range page {
-			if hot, ok := st.Orders[o.ID]; ok {
-				page[i] = hot
+			if h, ok := st.Orders[o.ID]; ok {
+				page[i] = cloneOrder(h)
 			}
 		}
+		unlock()
 		return page, hasMore, nil
 	}
+	st, unlock, err := s.lockStateRead(ctx, m)
+	if err != nil {
+		return nil, false, err
+	}
+	hotIDs := make(map[string]bool, len(st.Orders))
+	var hot []*Order
+	for _, o := range st.Orders {
+		hotIDs[o.ID] = true
+		if ownerUID == "" || o.OwnerUID == ownerUID {
+			hot = append(hot, cloneOrder(o))
+		}
+	}
+	unlock()
 	archived, err := s.store.ArchivedOrders(ctx, m.Symbol, ownerUID)
 	if err != nil {
 		return nil, false, err
 	}
-	hot := make(map[string]bool, len(st.Orders))
-	var all []*Order
-	for _, o := range st.Orders {
-		hot[o.ID] = true
-		if ownerUID == "" || o.OwnerUID == ownerUID {
-			all = append(all, o)
-		}
-	}
+	all := hot
 	for _, o := range archived {
-		if !hot[o.ID] {
+		if !hotIDs[o.ID] {
 			all = append(all, o)
 		}
 	}
