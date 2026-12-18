@@ -562,6 +562,7 @@ func releaseKey(orderID string, seq int64) string {
 func (s *Service) settleFills(ctx context.Context, m Market, st *engineState, fills []fill, taker *Order) error {
 	for _, f := range fills {
 		journal, _, err := s.ledger.SettleTrade(ctx, s.actor, ledger.TradeSettlement{
+			Symbol:   m.Symbol,
 			BuyerUID: f.trade.BuyerUID, SellerUID: f.trade.SellerUID,
 			BaseAsset: m.BaseAsset, QuoteAsset: m.QuoteAsset,
 			BaseAmount: f.trade.BaseAmount, QuoteAmount: f.trade.QuoteAmount,

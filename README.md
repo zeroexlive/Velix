@@ -273,6 +273,21 @@ per-symbol commands (never atomic across symbols, now
 test-pinned). Design and measurements in
 `docs/engine-persistence.md`. No migration, no OpenAPI change;
 fidelity unchanged 117/4/10.
+V34 (branch `v34-fee-accounts`, not pushed yet) splits settlement
+fee income per symbol (`fee_income:velix:<SYMBOL>:<asset>`),
+removing the last cross-symbol settlement serialization point
+V33 recorded: settlements on different symbols no longer queue
+on the shared quote-asset fee row. The legacy shared account
+keeps non-symbol fees (transfer/withdrawal) and its pre-V34
+balance — nothing is moved; every fee-income total aggregates
+by account kind, so totals are identical for the same trade
+sequence, and referral payouts allocate across legacy +
+per-symbol accounts deterministically. PostgreSQL two-symbol
+parallel throughput now beats one-symbol by ~1.9-3.3x
+(162/253/199 vs 87/76/82 ops/s at 8/32/64 clients, invariants
+at every count; before 76/91/82). Design, inventory, and
+measurements in `docs/engine-persistence.md`. No migration, no
+OpenAPI change; fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

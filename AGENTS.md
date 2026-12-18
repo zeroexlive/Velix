@@ -2807,3 +2807,92 @@ No pack preview images.
 Snapshot push delta only; verify PR file list matches the
 intended delta exactly. Not pushed; push/merge awaits user
 approval (one commit, push, merge).
+
+## V34 — Per-symbol fee accounts (2026-12-18, branch `v34-fee-accounts`, local only, not pushed)
+
+Delivered: settlement fees post to per-symbol fee-income
+accounts (`fee_income:velix:<SYMBOL>:<asset>`), removing the
+shared quote-asset fee row that serialized cross-symbol
+settlement on PostgreSQL (V33's recorded bound). Inventory +
+taxonomy written first in `docs/engine-persistence.md` (V34):
+settlement was the only symbol-scoped fee writer; transfer and
+withdrawal fees stay in the legacy `fee_income:velix:<asset>`
+account, whose pre-V34 balance is never moved. Every fee-income
+total reader (reconciliation, treasury three-way, trial
+balance) aggregates by account kind, so totals are identical
+for the same trade sequence; referral accrual verification is
+kind-based and unchanged. Referral payout allocates its debit
+across legacy + per-symbol accounts (legacy first, then
+account-ID order) in one balanced journal; insufficient total
+still fails nonnegative; replay returns the original journal.
+Settlement with an empty symbol is a validation error (no
+silent legacy fallback); the settlement idempotency hash
+deliberately excludes the symbol so pre-V34 journals replay
+cleanly during command-log recovery. No migration (accounts
+created lazily by the posting path, demo schema shares the
+code), no OpenAPI/i18n change, fidelity unchanged 117/4/10.
+
+Verified (exact):
+- `gofmt -l .` clean; `go vet ./...` pass.
+- `go test ./...`: 218 PASS + 17 SKIP without PG; 231 PASS +
+  4 SKIP with PostgreSQL 16.16 on a fresh DB (V33: 215+17 /
+  228+4; +3 new V34 tests). An earlier PG run on a polluted
+  test DB failed 3 state-dependent tests; fresh-DB rerun clean.
+- `go test -race ./...`: clean, 0 races, without PG and with
+  PG16 on a fresh DB.
+- Fresh migrate 30/30, second run "no pending migrations".
+  No new migration.
+- `govulncheck ./...`: no vulnerabilities. `npm run build`
+  pass; `npm test` 25/25 (i18n parity 601/601 x 9).
+- Parallel harness before/after (8/32/64 clients x 500 ops,
+  invariants PASS every count/store/symbol count; shared cell
+  load ~0.2-4.9, PG database accumulated across runs):
+  PG two-symbol 76/91/82 -> 162/253/199 ops/s, p50
+  96.9/312.7/713.3ms -> 28.3/115.9/277.6ms — now ~1.9-3.3x
+  one-symbol after (87/76/82), where before it was slower or
+  level. Memory two-symbol 2,812/1,888/1,140 ->
+  2,847/1,798/1,214 (unchanged within variance; ledger memory
+  mutex still global). Sequential benchmark medians resting
+  0.043 ms/op 23,194/s p50 21.8us, crossing 0.155/6,443/62.4
+  vs same-day clean V33 worktree 0.044/22,844/22.4 and
+  0.160/6,259/62.6 — no regression. Sandbox only, no
+  production claim.
+- API smoke PG-backed, both markets sandbox-enabled: phase 1
+  25/25 (healthz, readyz `trade_ready:false`, coverage
+  unchanged 38/1/1, 34/1/0, 35/5/0, maker-checker funding
+  ETH+SOL+USDT, ETH cross/cancel, SOL cross, halt isolation,
+  admin reconciliation USDT `fee_income_atomic` > 0, DB rows
+  show `fee_income:velix:ETHUSDT:USDT` and
+  `fee_income:velix:SOLUSDT:USDT` credited with legacy
+  absent), restart phase 2 7/7.
+- Locale matrix 1,179/1,179 (131/131 per locale; resumed from
+  checkpoint at 721 after a VM restart killed API/Vite/
+  PostgreSQL mid-run, resumed leg against in-memory API;
+  invalid-locale probes 400, alias probes 200).
+- Screenshots fresh from the running app (1440x900,
+  `~/workspace/your_files/velix-v34-screenshots/`): home en/fa
+  (RTL), markets, faq, trader spot, trader orders — orders
+  visually verified (ETH partially_filled 40% + SOL
+  partially_filled 40% + canceled after restart), spot shows
+  ETH+SOL `enabled_sandbox`, last trades 3000/150. No pack
+  preview images.
+**Push caution:** no `.github/workflows/ci.yml` in this commit.
+Snapshot push delta only; verify PR file list matches the
+intended delta exactly. Not pushed; push/merge awaits user
+approval (one commit, push, merge).
+
+Failed / unrun (honest) — V34:
+- One-symbol PG after slower than before at 8/32 clients
+  (database growth + cell load); same-symbol settlement still
+  serializes on its own fee row inside the writer shard, by
+  design.
+- `cmd/api` pgxpool default sizing is now a likelier parallel
+  bound than any engine/ledger row; operations decision,
+  recorded, not changed.
+- Ledger memory-store mutex stays global per posting; memory
+  history page still O(owner history) CPU (V31/V32).
+- GitHub CI not run (still not live — V14 403 stands).
+- No LICENSE added — owner's choice, still open.
+- PostgreSQL 17 not re-run in V34 (PG16 verified; V23 verified
+  PG17). Native-speaker review not done; 601 keys/locale.
+- Gates BLOCKED, pilot NO-GO, `trade_ready:false` unchanged.
