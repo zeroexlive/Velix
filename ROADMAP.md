@@ -561,6 +561,27 @@ no OpenAPI change, no new i18n keys (601/locale); fidelity
 unchanged 117/4/10. CI is still not live (V14 403 stands). No
 custody, launch-gate, or production change.
 
+### V31 — History query scaling + archive index bounding (this branch, not pushed)
+
+Measured at soak scale first: memory archive queries
+unmarshalled the whole interleaved archive file per call
+(~1.7 s, ~200 MB alloc; fills 3.35 s), PostgreSQL history page
+50 cost 136.8 ms/9.1 MB, archive indexes 166 (trading) / 415
+(ledger) bytes per record, duplicate `market_data_events`
+1.3 rows/command with zero readers. Fixes: compact
+hash+offset archive indexes (16 B/entry, verified lookups;
+48/64 bytes per record), per-kind memory archive with
+owner/buyer/seller/maker/taker indexes + candle buckets,
+migration 0030 PostgreSQL history indexes + SQL aggregates +
+indexed fills + SQL order-history pagination (page 50
+136.8 -> 0.75 ms), duplicate write retired and tables dropped.
+Equivalence vs brute-force merged history test-proven on both
+stores. Soak invariants PASS both stores; benchmark p50
+unchanged. Migration 0030, no OpenAPI change, no new i18n keys
+(601/locale); fidelity unchanged 117/4/10. CI is still not
+live (V14 403 stands). No custody, launch-gate, or production
+change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

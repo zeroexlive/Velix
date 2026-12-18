@@ -2844,3 +2844,122 @@ regression; means load-variance bound. No production claim.
 - No LICENSE added — licence choice is the owner's, still open.
 - PostgreSQL 17 not re-run in V30 (PG16 verified; V23 verified
   PG17). Native-speaker review not done; 601 keys/locale.
+
+## V31 — History query scaling + archive index bounding (2026-12-18, branch `v31-history-scaling`, not pushed)
+
+Measured first at soak scale (env-gated harness
+`internal/trading/history_measure_test.go`, same deterministic
+mix as the soak; in-memory 200,000 commands, PostgreSQL 16
+100,000 commands, sandbox cell, shared load). Full tables in
+`docs/engine-persistence.md` (V31). Headlines: every
+archive-touching memory query unmarshalled the whole interleaved
+archive file (~1.7 s, ~200 MB alloc per call regardless of result
+size; fills 3.35 s/396 MB, history page 50 2.50 s); PostgreSQL
+history page 50 cost 136.8 ms/9.1 MB to slice 50 rows, fills
+304.1 ms/50.4 MB, ticker 334.1 ms, candles ~327 ms; archive
+index heap 166 bytes/archived order (trading maps) and 415
+bytes/record-set (ledger maps); duplicate `market_data_events`
+1.3 rows/command, 130,000 rows/41.6 MB at 100k commands, with
+zero readers (consumer inventory: insert + soak listing + one
+test cleanup only).
+
+### Fixed
+
+- Compact archive indexes (`internal/platform/compactindex`,
+  sorted hash+offset pairs, 16 bytes/entry, verified lookups):
+  trading 166 -> **48 bytes/archived order**, ledger 415 ->
+  **64 bytes/record-set**. Still linear, now bounded/documented.
+- Memory archive split per kind with owner/buyer/seller/maker/
+  taker indexes, trade/event offset seeks, append-time candle
+  buckets; PostgreSQL migration 0030 history indexes + SQL
+  aggregates for candles/ticker, maker/taker fills with the
+  historical newest-10,000 bound, `OrdersPage` filter+paginate
+  in SQL with hot overlay; unprimed fallback to the exact V29
+  merge. History handlers fetch only the needed page.
+- Duplicate `market_data_events` write retired; migration 0030
+  drops both tables (rows were duplicate payloads; events serve
+  from hot state + `engine_archived_events`).
+- Equivalence test-proven vs brute-force merged history on both
+  stores (candles all intervals x limits, ticker, fills,
+  own/recent trades, order pages x status/date filters x page
+  edges incl. beyond-end, events-after slices); PG test asserts
+  `market_data_events` is gone. Order pages order
+  `created_at DESC, id DESC` (deterministic tiebreak; old
+  handler sort was unstable on ties).
+
+### Re-measured (same harness/volumes)
+
+Memory: history page 2.50 s -> 170 ms, fills 3.35 s -> 0.60 ms,
+candles 1.78 s -> 9.2 ms, ticker 1.73 s -> 275 ms, own-trades
+full 2.45 s -> 80 ms, heap after seeding 314 -> 256 MB.
+PostgreSQL: history page 136.8 ms -> **0.75 ms** (alloc
+9.1 MB -> 88 KB), fills 304.1 -> 3.8 ms, ticker 334.1 ->
+29.3 ms, candles ~327 -> ~39/35 ms, own-trades-50 3.19 ->
+0.55 ms. Full-history exports remain O(result). PG
+own-trades-full after-run (133.8 ms vs 35.5 ms) overlapped a
+concurrent suite; allocation identical — recorded as contention.
+
+Soak re-run: in-memory 200k invariants PASS, merged
+completeness 80,000/80,000 per symbol, recovery 3.98 ->
+**3.05 s**, p50 ~37 us, rate 2,609 cmd/s (V30 3,312; shared
+cell + index appends). PostgreSQL 100k invariants PASS,
+recovery 10.90 s (V30 5.89 s), rate 166 cmd/s (V30 195) —
+new history indexes add write cost and the cell was loaded;
+recorded honestly, no command-path claim made. Storage:
+`market_data_events` absent; orders 181.2 MB / trades 60.4 MB
+include new indexes; journal/delta/archived-event rows
+identical to V30 (32,926 / 390 / 113,410).
+
+Benchmark (2000x, 3 runs, medians, load avg ~2.5): resting
+0.074 ms/op, 13,587/sec, p50 23.0 us (V30 0.064, 15,712,
+22.1 us); crossing 0.256 ms/op, 3,907/sec, p50 63.6 us
+(V30 0.277, 3,611, 62.6 us). No p50 regression; means
+load-variance bound. No production claim.
+
+### Verified (exact)
+
+- `gofmt -l .` clean; `go vet ./...` pass (Go 1.27.5).
+- `go test ./...` without PG: **203 PASS + 16 SKIP, 0 FAIL**.
+  With live PostgreSQL 16 (fresh DB): **216 PASS + 3 SKIP**
+  (soak + 2 measure harnesses), 0 FAIL.
+- Fresh migrate: **30/30 applied** (incl. 0030), second run
+  "no pending migrations".
+- `govulncheck ./...`: **No vulnerabilities found.**
+- `npm run build` pass; `npm test` **25/25**.
+- API smoke PG-backed (strategies on, ETHUSDT sandbox,
+  explorer template): phase 1 **14/14**, API restarted,
+  phase 2 **6/6** (open order survives identical, canceled
+  stays canceled, history partial+canceled, depth correct;
+  coverage unchanged 38/1/1, 34/1/0, 35/5/0;
+  `trade_ready:false`).
+- Locale matrix: **1,179/1,179, 131/131 every locale, 0
+  failures** (resumed from checkpoint at 724 after a runtime
+  restart killed API/Vite/PostgreSQL mid-run; public API cells
+  ran pre-restart, admin/CS cells are browser-only); key
+  parity 601/601; invalid-locale probes 400. Alias probes
+  (`zh`, `en-US`) returned 500 live because PostgreSQL was
+  down after the restart (connection refused in API log);
+  alias normalisation is unit-tested green in the suite.
+- Screenshots via Chrome Headless Shell in
+  `~/workspace/your_files/velix-v31-screenshots/` (1440x900):
+  standard 4 views (home en, home fa RTL, markets, FAQ) plus
+  trader spot and Orders & history after the restart smoke
+  (partially_filled sell at 40% + canceled sell, signed in,
+  visually verified). No pack preview images used.
+
+### Failed / unrun (honest) — V31
+
+- Archive indexes still linear (bounded 16 B/entry/index);
+  memory-store history page/ticker still scan owner orders /
+  trades file (170/275 ms at soak scale); ledger history
+  list/outbox archive scans remain O(archive); deep offset
+  pagination O(offset); delta-chain payloads (~87 MB bounded)
+  not compressed.
+- PostgreSQL soak rate/recovery worse than V30 this run
+  (166 vs 195 cmd/s, 10.90 vs 5.89 s recovery) under shared
+  load with added index write cost; not isolated further.
+- GitHub CI not run (still not live — V14 403 stands;
+  `.github/workflows/ci.yml` deliberately not in this commit).
+- No LICENSE added — licence choice is the owner's, still open.
+- PostgreSQL 17 not re-run in V31 (PG16 verified; V23 verified
+  PG17). Native-speaker review not done; 601 keys/locale.

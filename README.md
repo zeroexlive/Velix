@@ -222,6 +222,22 @@ an append-only file with offset indexes and identical queries
 (slope 0.40 KB/command, indexes only). Design and measurements
 in `docs/engine-persistence.md`. No migration, no OpenAPI
 change; fidelity unchanged 117/4/10.
+V31 (branch `v31-history-scaling`, not pushed yet) scales history
+queries and bounds archive index memory, measured first at soak
+scale (memory archive queries ~1.7 s/200 MB alloc per call;
+PostgreSQL history page 136.8 ms to slice 50 rows; archive
+indexes 166/415 bytes per record; duplicate `market_data_events`
+1.3 rows/command with zero readers). Compact hash+offset indexes
+(16 bytes/entry, verified lookups) cut index heap to 48/64 bytes
+per record; the memory archive splits per kind with
+owner/buyer/seller/maker/taker indexes and append-time candle
+buckets; migration 0030 adds PostgreSQL history indexes, SQL
+candle/ticker aggregates, indexed fills and SQL order-history
+pagination (page 50: 136.8 -> 0.75 ms), and drops the duplicate
+`market_data_events` tables. Responses are equivalence-tested
+against brute-force merged history on both stores. Design and
+measurements in `docs/engine-persistence.md`. No OpenAPI change;
+fidelity unchanged 117/4/10.
 Everything left open needs external evidence — KYC/AML decision,
 Custodium reserve evidence, legal approval, signed native builds
 — and is recorded with its blocker in `docs/coverage-tranche1.md`). Email

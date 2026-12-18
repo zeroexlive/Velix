@@ -25,6 +25,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/zeroexlive/Velix/internal/platform/compactindex"
 )
 
 const (
@@ -44,13 +46,15 @@ type ledgerArchiveRecord struct {
 }
 
 type ledgerArchive struct {
-	dir      string
-	file     *os.File // nil in fallback mode
-	failed   bool
-	journals map[string]int64 // journal id -> offset (or slice index)
-	holds    map[string]int64 // hold id -> offset/index
-	holdJrn  map[string]int64 // journal id -> hold record offset/index
-	idem     map[string]int64 // idempotency key -> offset/index
+	dir    string
+	file   *os.File // nil in fallback mode
+	failed bool
+	// Compact hash indexes (V31, 16 bytes/entry vs ~83 for a
+	// map entry): key -> offset (or slice index in fallback).
+	journals compactindex.Index // journal id
+	holds    compactindex.Index // hold id
+	holdJrn  compactindex.Index // journal id -> hold record
+	idem     compactindex.Index // idempotency key
 	// archivedPublished holds ids of outbox events marked published
 	// after archival. It stays small when the consumer drains
 	// within the hot window (events then evict already-published);
@@ -61,10 +65,6 @@ type ledgerArchive struct {
 
 func newLedgerArchive() *ledgerArchive {
 	return &ledgerArchive{
-		journals:          map[string]int64{},
-		holds:             map[string]int64{},
-		holdJrn:           map[string]int64{},
-		idem:              map[string]int64{},
 		archivedPublished: map[string]bool{},
 	}
 }
@@ -91,12 +91,12 @@ func (a *ledgerArchive) ensureFile() {
 func (a *ledgerArchive) index(rec ledgerArchiveRecord, at int64) {
 	switch rec.Kind {
 	case "journal":
-		a.journals[rec.Journal.ID] = at
+		a.journals.Add(rec.Journal.ID, at)
 	case "hold":
-		a.holds[rec.Hold.ID] = at
-		a.holdJrn[rec.Hold.JournalID] = at
+		a.holds.Add(rec.Hold.ID, at)
+		a.holdJrn.Add(rec.Hold.JournalID, at)
 	case "idem":
-		a.idem[rec.Key] = at
+		a.idem.Add(rec.Key, at)
 	}
 }
 
@@ -208,49 +208,59 @@ func (a *ledgerArchive) scan(fn func(ledgerArchiveRecord)) error {
 }
 
 func (a *ledgerArchive) journal(id string) (Journal, bool, error) {
-	at, ok := a.journals[id]
-	if !ok {
-		return Journal{}, false, nil
-	}
-	rec, err := a.readAt(at)
-	if err != nil {
-		return Journal{}, false, err
-	}
-	return *rec.Journal, true, nil
+	var out Journal
+	_, ok := a.journals.Lookup(id, func(at int64) bool {
+		rec, err := a.readAt(at)
+		if err == nil && rec.Kind == "journal" && rec.Journal.ID == id {
+			out = *rec.Journal
+			return true
+		}
+		return false
+	})
+	return out, ok, nil
+}
+
+// hasJournal reports whether a journal id is archived (duplicate
+// insert guard).
+func (a *ledgerArchive) hasJournal(id string) bool {
+	_, ok, _ := a.journal(id)
+	return ok
 }
 
 func (a *ledgerArchive) hold(id string) (Hold, bool, error) {
-	at, ok := a.holds[id]
-	if !ok {
-		return Hold{}, false, nil
-	}
-	rec, err := a.readAt(at)
-	if err != nil {
-		return Hold{}, false, err
-	}
-	return *rec.Hold, true, nil
+	var out Hold
+	_, ok := a.holds.Lookup(id, func(at int64) bool {
+		rec, err := a.readAt(at)
+		if err == nil && rec.Kind == "hold" && rec.Hold.ID == id {
+			out = *rec.Hold
+			return true
+		}
+		return false
+	})
+	return out, ok, nil
 }
 
 func (a *ledgerArchive) holdByJournal(journalID string) (Hold, bool, error) {
-	at, ok := a.holdJrn[journalID]
-	if !ok {
-		return Hold{}, false, nil
-	}
-	rec, err := a.readAt(at)
-	if err != nil {
-		return Hold{}, false, err
-	}
-	return *rec.Hold, true, nil
+	var out Hold
+	_, ok := a.holdJrn.Lookup(journalID, func(at int64) bool {
+		rec, err := a.readAt(at)
+		if err == nil && rec.Kind == "hold" && rec.Hold.JournalID == journalID {
+			out = *rec.Hold
+			return true
+		}
+		return false
+	})
+	return out, ok, nil
 }
 
 func (a *ledgerArchive) idempotency(key string) (hash, journalID string, found bool, err error) {
-	at, ok := a.idem[key]
-	if !ok {
-		return "", "", false, nil
-	}
-	rec, err := a.readAt(at)
-	if err != nil {
-		return "", "", false, err
-	}
-	return rec.Hash, rec.JournalID, true, nil
+	_, ok := a.idem.Lookup(key, func(at int64) bool {
+		rec, err := a.readAt(at)
+		if err == nil && rec.Kind == "idem" && rec.Key == key {
+			hash, journalID = rec.Hash, rec.JournalID
+			return true
+		}
+		return false
+	})
+	return hash, journalID, ok, nil
 }

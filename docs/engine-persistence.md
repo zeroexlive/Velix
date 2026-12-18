@@ -519,3 +519,159 @@ marshal+fsync batches plus cell contention; p50 unchanged
 ~35 us). Delta-chain payload compression (~87 MB bounded) and
 trading archive-index compaction are recorded next levers, not
 slope.
+
+## V31: history query scaling + archive index bounding (2026-12-18)
+
+V30 left three recorded levers: archive offset indexes growing
+unbounded in memory (~0.40 KB/command slope), history merges
+O(history) per query, and the duplicate `market_data_events`
+write. V31 measures all three at soak scale first
+(`internal/trading/history_measure_test.go`, env-gated
+`VELIX_MEASURE=1`, same deterministic mix as the soak), then
+fixes them in measured order. Sandbox numbers only.
+
+### Measured first (baseline, V30 code)
+
+In-memory, 200,000 commands seeded (archive/symbol: 73,319
+orders, 21,760 trades, 121,601 events; hot window 8,192):
+
+| Query | Results | Avg | Alloc/op |
+|---|---:|---:|---:|
+| orders (one owner) | 10,000 | 1.65 s | 171 MB |
+| orders (all) | 80,000 | 1.74 s | 203 MB |
+| history page 50 (handler-equivalent) | 50 | 2.50 s | 171 MB |
+| order detail (archived) | 1 | 21 us | 6 KB |
+| own trades limit 50 | 50 | 0.69 ms | 1 MB |
+| own trades limit 100,000 | 5,000 | 2.45 s | 173 MB |
+| recent trades limit 50 | 50 | 66 us | 1.5 MB |
+| fills (archived order) | 0 | 3.35 s | 396 MB |
+| ticker 24h | 30,000 | 1.73 s | 209 MB |
+| candles 1m/1d limit 100 | 2/1 | 1.78/1.67 s | 201 MB |
+| events after tip-1000 | 1,300 | 47 us | 0.3 MB |
+| events after 0 | 130,000 | 1.72 s | 242 MB |
+
+Every archive-touching query unmarshalled the whole interleaved
+archive file (orders+trades+events in one JSON-lines file):
+~1.7 s and ~200 MB of allocation per call, independent of
+result size. Queries answered from the hot window alone (own/
+recent trades limit 50, recent events) were already fast.
+Archive index heap: trading orders+client maps **166
+bytes/archived order**, ledger five maps **415
+bytes/record-set** — the V30 heap slope.
+
+### Design
+
+**Compact archive indexes** (`internal/platform/compactindex`):
+sorted (hash, offset) pairs, 16 bytes/entry, keys not stored;
+lookups verify candidates against the archived record, so hash
+collisions cost reads, never correctness. Replaces every archive
+`map[string]int64`: trading order/client/owner and trade
+buyer/seller/maker/taker indexes measure **48 bytes/archived
+order** (three indexes; was 166 for two maps), ledger
+journal/hold/hold-journal/idempotency **64 bytes/record-set**
+(was 415). Index growth is still linear in archived records but
+bounded at 16 bytes/entry/index — the documented bound.
+
+**Memory archive**: per-kind JSON-lines files (orders/trades/
+events) so a query touches only its kind; trade/event offset
+arrays (8 bytes/record) seek recent-trades and events-after;
+owner/buyer/seller/maker/taker compact indexes answer orders,
+own-trades and fills without scanning; candle bucket aggregates
+are maintained at append time (bounded by distinct buckets —
+wall time, not record count); ticker aggregates scan only the
+trades file without materialising/merging/sorting.
+
+**PostgreSQL**: migration 0030 adds the history indexes
+(orders symbol+owner+created, trades maker/taker+ordinal,
+symbol+buyer/seller+ordinal, symbol+created) and drops
+`market_data_events`. Candles aggregate in SQL (`date_bin` on
+UTC wall time = Go UTC truncation for the supported intervals;
+open/close by ordinal) over the evicted set, fetching only the
+newest limit+hot-buckets; ticker aggregates in SQL over the
+evicted set; fills query maker/taker indexes with the historical
+newest-10,000-trades bound preserved as an ordinal floor; order
+history pages filter+paginate in SQL (`OrdersPage`, hot payloads
+overlay the page) instead of loading full history to slice 50.
+Unprimed stores fall back to the V29 merge path, exact either
+way. Equivalence is test-proven against brute-force merged
+history (all intervals/limits, filters, page edges, archived+
+hot mixes) on both stores.
+
+**Duplicate write retired**: consumer inventory proved nothing
+reads `market_data_events` (only the insert, soak storage
+listing and a test cleanup referenced it; events serve from hot
+state + `engine_archived_events`). The write stops and migration
+0030 drops both tables; existing rows were duplicate payloads,
+no history is lost. It cost 1.3 rows/command.
+
+Ordering note: order-history pages order `created_at DESC, id
+DESC` — the endpoint's previous ordering with a deterministic
+tiebreak (the old in-handler sort was unstable on ties).
+
+### Measured after (same harness, same volumes)
+
+In-memory 200,000 commands (heap after seeding 314 -> 256 MB):
+
+| Query | Before | After | Alloc before -> after |
+|---|---:|---:|---:|
+| orders (one owner, 10,000) | 1.65 s | 167 ms | 171 -> 22 MB |
+| orders (all, 80,000) | 1.74 s | 992 ms | 203 -> 127 MB |
+| history page 50 | 2.50 s | 170 ms | 171 -> 22 MB |
+| order detail (archived) | 21 us | 16 us | 6 -> 2 KB |
+| own trades limit 50 | 0.69 ms | 0.27 ms | 1 MB |
+| own trades limit 100,000 (5,000) | 2.45 s | 80 ms | 173 -> 12 MB |
+| recent trades limit 50 | 66 us | 103 us | 1.5 MB |
+| fills (archived order) | 3.35 s | 0.60 ms | 396 MB -> 3 KB |
+| ticker 24h (30,000) | 1.73 s | 275 ms | 209 -> 39 MB |
+| candles 1m/1d limit 100 | 1.78/1.67 s | 9.2/8.8 ms | 201 -> 1.7 MB |
+| events after tip-1000 | 47 us | 50 us | 0.3 MB |
+| events after 0 (130,000) | 1.72 s | 938 ms | 242 -> 107 MB |
+
+The memory store's history page still materialises the owner's
+archived orders to filter/sort/slice (170 ms at 10,000 owner
+orders, down from 2.50 s); PostgreSQL pushes the page into SQL.
+Full-history exports (orders all, events after 0) remain
+proportional to result size, as they must.
+
+PostgreSQL 100,000 commands (baseline tables: orders 80,000
+rows/147.2 MB, trades 30,000/44.0 MB, `market_data_events`
+130,000/41.6 MB duplicate, archived events 113,410/30.9 MB;
+after: orders 167.6 MB and trades 59.6 MB include the new
+history indexes, `market_data_events` gone):
+
+| Query | Before | After | Alloc before -> after |
+|---|---:|---:|---:|
+| orders (one owner, 5,000) | 117.7 ms | 116.4 ms | 9.1 MB |
+| orders (all, 40,000) | 1.047 s | 1.062 s | 78.7 MB |
+| history page 50 | 136.8 ms | 0.75 ms | 9.1 MB -> 88 KB |
+| history page 50 (filled only) | — | 1.09 ms | 95 KB |
+| order detail (archived) | 102 us | 71 us | 2 KB |
+| own trades limit 50 | 3.19 ms | 0.55 ms | 1 MB |
+| own trades limit 100,000 (2,500) | 35.5 ms | 133.8 ms* | 4.7 MB |
+| recent trades limit 50 | 811 us | 553 us | 1.5 MB |
+| fills (archived order) | 304.1 ms | 3.8 ms | 50.4 MB -> 1 KB |
+| ticker 24h (15,000) | 334.1 ms | 29.3 ms | 51.6 -> 3.8 MB |
+| candles 1m/1d limit 100 | 326.8/320.1 ms | 39.1/35.2 ms | 47 -> 1.3/1.7 MB |
+| events after tip-1000 | 246 us | 363 us | 0.3 MB |
+| events after 0 (65,000) | 134.0 ms | 112.0 ms | 42.2 MB |
+
+*own-trades full-history after-run overlapped a concurrent test
+suite on the shared cell; allocation identical, treat as
+contention, not regression. The history-page handler now takes
+the `OrdersPage` SQL path (0.75 ms); the harness's
+handler-equivalent full-owner fetch is retained for comparison
+(90.7 ms).
+
+### Remaining levers (recorded, not done in V31)
+
+- Archive indexes still grow linearly, now bounded at
+  16 bytes/entry/index (trading 48 B/archived order, ledger
+  64 B/record-set); a disk-backed index is the next step if
+  archive scale outgrows that bound.
+- Memory-store order-history pages and ticker still scan the
+  owner's orders / trades file; PostgreSQL is the scaled path.
+- Ledger history list/outbox archive scans remain O(archive).
+- Deep offset pagination is O(offset) in SQL; keyset cursors
+  would change the API contract and were not introduced.
+- Delta-chain payloads (~87 MB bounded) not compressed;
+  segmented base rewrite still open.

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/zeroexlive/Velix/internal/ledger"
 	"github.com/zeroexlive/Velix/internal/platform/uow"
 )
 
@@ -348,20 +349,13 @@ func (s *PostgresStore) saveStateTx(ctx context.Context, tx pgx.Tx, symbol strin
 			queueUpsertTrade(batch, tr, st.TradeBase+int64(i))
 		}
 	}
-	// Events are append-only; insert only the unpersisted tail.
-	eventFrom := int64(0)
-	if primed {
-		eventFrom = cache.savedEventCount - st.EventBase
-	}
-	for _, e := range st.Events[eventFrom:] {
-		payload := e.Payload
-		if payload == "" {
-			payload = "{}"
-		}
-		batch.Queue(`INSERT INTO market_data_events (symbol, seq, type, payload, created_at)
-			VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT DO NOTHING`,
-			e.Symbol, e.Seq, e.Type, payload, e.CreatedAt)
-	}
+	// V31: the duplicate market_data_events write is retired
+	// (migration 0030 drops the table). Consumer inventory proved
+	// nothing read it: events are served from hot state plus
+	// engine_archived_events (the complete ordinal record, V29),
+	// and its (symbol, seq, type, created_at) key silently dropped
+	// same-seq same-type events. It cost 1.3 rows/command of
+	// duplicate storage (41.6 MB at 100k soak commands).
 	if err := flushBatch(ctx, tx, batch); err != nil {
 		return nil, nil, err
 	}
@@ -899,4 +893,183 @@ func (s *PostgresStore) ArchivedEventsAfter(ctx context.Context, symbol string, 
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// V31 indexed/aggregate archive queries. Aggregates restrict to
+// the evicted set (ordinal below the primed archive base) so the
+// service merges exactly archived + hot; unprimed stores report
+// ok=false and the service falls back to the merge path.
+
+func (s *PostgresStore) archiveBase(symbol string) (tradeBase int64, primed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cache := s.caches[symbol]
+	return cache.tradeBase, cache.primed
+}
+
+func (s *PostgresStore) ArchivedFills(ctx context.Context, symbol, orderID string, minOrdinal int64) ([]Trade, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, nil
+	}
+	return s.archivedTradesQuery(ctx,
+		`SELECT payload FROM trades WHERE symbol=$1
+		 AND (maker_order_id=$2 OR taker_order_id=$2)
+		 AND ordinal IS NOT NULL AND ordinal>=$3
+		 ORDER BY ordinal`, symbol, orderID, minOrdinal)
+}
+
+func (s *PostgresStore) ArchivedCandleBuckets(ctx context.Context, symbol string, intervalSeconds int64, limit int) ([]CandleBucket, bool, error) {
+	if s.archiveEmpty(symbol) {
+		return nil, true, nil
+	}
+	tradeBase, primed := s.archiveBase(symbol)
+	if !primed {
+		return nil, false, nil
+	}
+	// date_bin on UTC wall time matches Go's UTC Truncate for the
+	// supported intervals (all divide a day; origin at UTC
+	// midnight). Open/close by ordinal = chronological.
+	query := `SELECT extract(epoch FROM bucket)::bigint,
+		(array_agg(price_ticks ORDER BY ordinal))[1],
+		MAX(price_ticks), MIN(price_ticks),
+		(array_agg(price_ticks ORDER BY ordinal DESC))[1],
+		SUM(base_amount)::text, COUNT(*)
+		FROM (
+			SELECT date_bin(make_interval(secs => $3::int),
+				created_at AT TIME ZONE 'UTC',
+				TIMESTAMP '2000-01-01 00:00:00') AS bucket,
+				price_ticks, base_amount, ordinal
+			FROM trades
+			WHERE symbol=$1 AND ordinal IS NOT NULL AND ordinal<$2
+		) t
+		GROUP BY bucket ORDER BY bucket DESC`
+	args := []any{symbol, tradeBase, intervalSeconds}
+	if limit > 0 {
+		query += ` LIMIT $4`
+		args = append(args, limit)
+	}
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var out []CandleBucket
+	for rows.Next() {
+		var b CandleBucket
+		var vol string
+		if err := rows.Scan(&b.OpenUnix, &b.Open, &b.High, &b.Low, &b.Close, &vol, &b.Trades); err != nil {
+			return nil, false, err
+		}
+		amt, err := ledger.ParseAtomic(vol)
+		if err != nil {
+			return nil, false, err
+		}
+		b.VolumeBase = amt
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	// Fetched newest-first for the LIMIT; return chronological.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, true, nil
+}
+
+func (s *PostgresStore) ArchivedTickerStats(ctx context.Context, symbol string, since time.Time) (TickerStats, bool, error) {
+	stats := TickerStats{VolumeBase: ledger.Zero(), VolumeQuote: ledger.Zero()}
+	if s.archiveEmpty(symbol) {
+		return stats, true, nil
+	}
+	tradeBase, primed := s.archiveBase(symbol)
+	if !primed {
+		return stats, false, nil
+	}
+	var first, high, low, last, lastOverall *int64
+	var volBase, volQuote *string
+	err := s.Pool.QueryRow(ctx,
+		`SELECT COUNT(*),
+			(array_agg(price_ticks ORDER BY ordinal))[1],
+			MAX(price_ticks), MIN(price_ticks),
+			(array_agg(price_ticks ORDER BY ordinal DESC))[1],
+			SUM(base_amount)::text, SUM(quote_amount)::text,
+			(SELECT price_ticks FROM trades
+			 WHERE symbol=$1 AND ordinal IS NOT NULL AND ordinal<$2
+			 ORDER BY ordinal DESC LIMIT 1)
+		 FROM trades
+		 WHERE symbol=$1 AND ordinal IS NOT NULL AND ordinal<$2
+		   AND created_at>=$3`,
+		symbol, tradeBase, since).Scan(
+		&stats.Trades, &first, &high, &low, &last, &volBase, &volQuote, &lastOverall)
+	if err != nil {
+		return stats, false, err
+	}
+	if lastOverall != nil {
+		stats.LastOverall = *lastOverall
+	}
+	if stats.Trades > 0 {
+		stats.First, stats.High, stats.Low, stats.Last = *first, *high, *low, *last
+		if stats.VolumeBase, err = ledger.ParseAtomic(*volBase); err != nil {
+			return stats, false, err
+		}
+		if stats.VolumeQuote, err = ledger.ParseAtomic(*volQuote); err != nil {
+			return stats, false, err
+		}
+	}
+	return stats, true, nil
+}
+
+// OrdersPage pages the orders read model (archived + hot rows,
+// kept current by every checkpoint upsert) with filters and
+// pagination in SQL, newest first (created_at desc, id desc —
+// the history endpoint's ordering, with a deterministic tiebreak).
+// The service overlays
+// hot payloads on the page, preserving hot-wins semantics.
+func (s *PostgresStore) OrdersPage(ctx context.Context, symbol, ownerUID, status string, from, to time.Time, limit, offset int) ([]*Order, bool, bool, error) {
+	query := `SELECT payload FROM orders WHERE symbol=$1`
+	args := []any{symbol}
+	if ownerUID != "" {
+		args = append(args, ownerUID)
+		query += fmt.Sprintf(` AND owner_uid=$%d`, len(args))
+	}
+	if status != "" {
+		args = append(args, status)
+		query += fmt.Sprintf(` AND status=$%d`, len(args))
+	}
+	if !from.IsZero() {
+		args = append(args, from)
+		query += fmt.Sprintf(` AND created_at>=$%d`, len(args))
+	}
+	if !to.IsZero() {
+		args = append(args, to)
+		query += fmt.Sprintf(` AND created_at<=$%d`, len(args))
+	}
+	args = append(args, limit+1, offset)
+	query += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, false, true, err
+	}
+	defer rows.Close()
+	var out []*Order
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, false, true, err
+		}
+		var o Order
+		if err := json.Unmarshal(payload, &o); err != nil {
+			return nil, false, true, err
+		}
+		out = append(out, &o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, true, err
+	}
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	return out, hasMore, true, nil
 }

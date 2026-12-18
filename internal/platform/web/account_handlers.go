@@ -297,62 +297,77 @@ func (s *Server) handleHistoryOrders(w http.ResponseWriter, r *http.Request) {
 		}
 		to = t
 	}
-	var orders []*trading.Order
+	// V31: filter + pagination push down (SQL on PostgreSQL);
+	// cross-market fetches only offset+limit+1 per market.
+	limit, offset := pageParams(r)
+	var page []*trading.Order
+	var hasMore bool
 	var err error
 	if symbol != "" {
-		orders, err = s.trading.Orders(r.Context(), symbol, ac.Account.UID)
-		if err == nil {
-			sort.Slice(orders, func(i, j int) bool { return orders[i].CreatedAt.After(orders[j].CreatedAt) })
-		}
+		page, hasMore, err = s.trading.OrdersPage(r.Context(), symbol, ac.Account.UID, status, from, to, limit, offset)
 	} else {
-		orders, err = s.ownOrdersAll(r.Context(), ac.Account.UID)
+		var merged []*trading.Order
+		for _, m := range s.trading.Markets() {
+			part, _, err := s.trading.OrdersPage(r.Context(), m.Symbol, ac.Account.UID, status, from, to, offset+limit+1, 0)
+			if err != nil {
+				s.tradingError(w, r, err)
+				return
+			}
+			merged = append(merged, part...)
+		}
+		sort.Slice(merged, func(i, j int) bool {
+			if !merged[i].CreatedAt.Equal(merged[j].CreatedAt) {
+				return merged[i].CreatedAt.After(merged[j].CreatedAt)
+			}
+			return merged[i].ID > merged[j].ID
+		})
+		page, _ = pageSlice(merged, limit, offset)
+		hasMore = len(merged) > offset+limit
 	}
 	if err != nil {
 		s.tradingError(w, r, err)
 		return
 	}
-	if status != "" {
-		var filtered []*trading.Order
-		for _, o := range orders {
-			if string(o.Status) == status {
-				filtered = append(filtered, o)
-			}
-		}
-		orders = filtered
+	if page == nil {
+		page = []*trading.Order{}
 	}
-	if !from.IsZero() || !to.IsZero() {
-		var filtered []*trading.Order
-		for _, o := range orders {
-			if !from.IsZero() && o.CreatedAt.Before(from) {
-				continue
-			}
-			if !to.IsZero() && o.CreatedAt.After(to) {
-				continue
-			}
-			filtered = append(filtered, o)
-		}
-		orders = filtered
+	next := ""
+	if hasMore {
+		next = strconv.Itoa(offset + limit)
 	}
-	limit, offset := pageParams(r)
-	page, next := pageSlice(orders, limit, offset)
 	writeJSON(w, http.StatusOK, map[string]any{"orders": page, "next_cursor": next})
 }
 
 func (s *Server) handleHistoryTrades(w http.ResponseWriter, r *http.Request) {
 	ac := authFrom(r)
 	symbol := strings.ToUpper(r.URL.Query().Get("symbol"))
+	// V31: fetch only offset+limit+1 newest (indexed archive
+	// query) instead of up to 100,000 trades to slice one page.
+	limit, offset := pageParams(r)
 	var trades []trading.Trade
 	var err error
 	if symbol != "" {
-		trades, err = s.trading.OwnTrades(r.Context(), symbol, ac.Account.UID, 100000)
+		trades, err = s.trading.OwnTrades(r.Context(), symbol, ac.Account.UID, offset+limit+1)
 	} else {
-		trades, err = s.ownTradesAll(r.Context(), ac.Account.UID)
+		for _, m := range s.trading.Markets() {
+			part, err := s.trading.OwnTrades(r.Context(), m.Symbol, ac.Account.UID, offset+limit+1)
+			if err != nil {
+				s.tradingError(w, r, err)
+				return
+			}
+			trades = append(trades, part...)
+		}
+		sort.Slice(trades, func(i, j int) bool {
+			if !trades[i].CreatedAt.Equal(trades[j].CreatedAt) {
+				return trades[i].CreatedAt.After(trades[j].CreatedAt)
+			}
+			return trades[i].ID > trades[j].ID
+		})
 	}
 	if err != nil {
 		s.tradingError(w, r, err)
 		return
 	}
-	limit, offset := pageParams(r)
 	page, next := pageSlice(trades, limit, offset)
 	writeJSON(w, http.StatusOK, map[string]any{"trades": page, "next_cursor": next})
 }
