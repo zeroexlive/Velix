@@ -288,12 +288,12 @@ func TestUnitOfWorkAtomicityFaultInjection(t *testing.T) {
 		t.Fatalf("trades after retry: %d, %v; want exactly 1", len(trades), err)
 	}
 	// Restart recovery reconstructs identical hot state.
-	before := soakStateHash(svc.states["SOLUSDT"])
+	before := soakStateHash(svc.liveState("SOLUSDT"))
 	svc2 := NewService(NewPostgresStore(pool), led, []string{"SOLUSDT"})
 	if _, err := svc2.Depth(ctx, "SOLUSDT", 5); err != nil {
 		t.Fatal(err)
 	}
-	if after := soakStateHash(svc2.states["SOLUSDT"]); after != before {
+	if after := soakStateHash(svc2.liveState("SOLUSDT")); after != before {
 		t.Fatalf("recovery hash mismatch: %s vs %s", before, after)
 	}
 	assertBooks(t, led)

@@ -91,39 +91,43 @@ func checksum(raw string) string {
 }
 
 // MemoryStore is the in-memory Store (sandbox dev/tests).
+// V33: state is sharded per symbol (memSymbol.mu), so one
+// symbol's checkpoint marshal/archive append no longer
+// serializes another symbol's commands. regMu guards only the
+// shard/markets maps.
 type MemoryStore struct {
-	mu        sync.Mutex
-	epochs    map[string]int64
-	tokens    map[string]string
-	commands  map[string][]Command
-	snapshots map[string]Snapshot // base snapshot per symbol
-	deltas    map[string][]storedDelta
-	caches    map[string]snapshotCache
-	// checkpoints is the last seq SaveState accepted per symbol; it
-	// may run ahead of the snapshot seq by up to snapshotEvery-1.
-	checkpoints map[string]int64
-	markets     map[string]Market // runtime-created markets (V21); modelled registry not stored here
-	// journalFloor is the highest pruned command seq per symbol
-	// (V28); journalRetention is the retained window behind the
-	// snapshot tip (tests shrink it).
-	journalFloor     map[string]int64
+	regMu   sync.RWMutex
+	symbols map[string]*memSymbol
+	markets map[string]Market // runtime-created markets (V21); modelled registry not stored here
+	// journalRetention is the retained window behind the snapshot
+	// tip (tests shrink it). Hot-state archival windows likewise.
 	journalRetention int64
-	// Hot-state archival (V29): archive of evicted records and the
-	// hot windows (tests shrink them).
-	archive        *memoryArchive
-	hotOrderWindow int64
-	hotTradeWindow int64
-	hotEventWindow int64
+	archive          *memoryArchive
+	hotOrderWindow   int64
+	hotTradeWindow   int64
+	hotEventWindow   int64
+}
+
+// memSymbol is one symbol's memory-store shard.
+type memSymbol struct {
+	mu         sync.Mutex
+	epoch      int64
+	token      string
+	commands   []Command
+	snapshot   Snapshot // base snapshot
+	hasBase    bool
+	deltas     []storedDelta
+	cache      snapshotCache
+	checkpoint int64 // last seq SaveState accepted; may run ahead of snapshot tip
+	hasCheck   bool
+	// journalFloor is the highest pruned command seq (V28).
+	journalFloor int64
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		epochs: map[string]int64{}, tokens: map[string]string{},
-		commands: map[string][]Command{}, snapshots: map[string]Snapshot{},
-		deltas: map[string][]storedDelta{}, caches: map[string]snapshotCache{},
-		checkpoints:      map[string]int64{},
+		symbols:          map[string]*memSymbol{},
 		markets:          map[string]Market{},
-		journalFloor:     map[string]int64{},
 		journalRetention: defaultJournalRetention,
 		archive:          newMemoryArchive(),
 		hotOrderWindow:   defaultHotOrderWindow,
@@ -132,63 +136,80 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
+func (s *MemoryStore) shard(symbol string) *memSymbol {
+	s.regMu.RLock()
+	ms := s.symbols[symbol]
+	s.regMu.RUnlock()
+	if ms != nil {
+		return ms
+	}
+	s.regMu.Lock()
+	defer s.regMu.Unlock()
+	if ms = s.symbols[symbol]; ms == nil {
+		ms = &memSymbol{}
+		s.symbols[symbol] = ms
+	}
+	return ms
+}
+
 func (s *MemoryStore) Ping(context.Context) error { return nil }
 
 func (s *MemoryStore) ClaimWriter(_ context.Context, symbol, token string) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.epochs[symbol]++
-	s.tokens[symbol] = token
-	return s.epochs[symbol], nil
+	ms := s.shard(symbol)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	ms.epoch++
+	ms.token = token
+	return ms.epoch, nil
 }
 
 func (s *MemoryStore) AppendCommand(_ context.Context, cmd Command, epoch int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if epoch != s.epochs[cmd.Symbol] {
+	ms := s.shard(cmd.Symbol)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if epoch != ms.epoch {
 		return ErrFenced
 	}
-	cmds := s.commands[cmd.Symbol]
-	last := s.journalFloor[cmd.Symbol]
-	if len(cmds) > 0 && cmds[len(cmds)-1].Seq > last {
-		last = cmds[len(cmds)-1].Seq
+	last := ms.journalFloor
+	if n := len(ms.commands); n > 0 && ms.commands[n-1].Seq > last {
+		last = ms.commands[n-1].Seq
 	}
 	if cmd.Seq != last+1 {
 		return fmt.Errorf("%w: want seq %d got %d", ErrSequenceGap, last+1, cmd.Seq)
 	}
-	s.commands[cmd.Symbol] = append(cmds, cmd)
+	ms.commands = append(ms.commands, cmd)
 	return nil
 }
 
 func (s *MemoryStore) CommandsAfter(_ context.Context, symbol string, afterSeq int64) ([]Command, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	ms := s.shard(symbol)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
 	// Retained commands are in seq order (append-only, pruned from
 	// the front); binary-search the tail instead of scanning and
 	// re-sorting total retained history on every recovery.
-	cmds := s.commands[symbol]
-	from := sort.Search(len(cmds), func(i int) bool { return cmds[i].Seq > afterSeq })
-	out := append([]Command(nil), cmds[from:]...)
+	from := sort.Search(len(ms.commands), func(i int) bool { return ms.commands[i].Seq > afterSeq })
+	out := append([]Command(nil), ms.commands[from:]...)
 	return out, nil
 }
 
 // pruneJournalLocked drops retained commands at or below
-// tip-journalRetention and records the floor. Caller holds s.mu and
-// has just durably written the snapshot tip in the same locked
-// section, so pruning and covering snapshot are atomic here.
-func (s *MemoryStore) pruneJournalLocked(symbol string, tip int64) {
+// tip-journalRetention and records the floor. Caller holds ms.mu
+// and has just durably written the snapshot tip in the same
+// locked section, so pruning and covering snapshot are atomic
+// here.
+func (s *MemoryStore) pruneJournalLocked(ms *memSymbol, tip int64) {
 	through := tip - s.journalRetention
-	if through <= s.journalFloor[symbol] {
+	if through <= ms.journalFloor {
 		return
 	}
-	cmds := s.commands[symbol]
-	from := sort.Search(len(cmds), func(i int) bool { return cmds[i].Seq > through })
+	from := sort.Search(len(ms.commands), func(i int) bool { return ms.commands[i].Seq > through })
 	if from > 0 {
 		// Copy the retained tail so the pruned prefix's backing
 		// array (and the order copies in it) can be GC'd.
-		s.commands[symbol] = append([]Command(nil), cmds[from:]...)
+		ms.commands = append([]Command(nil), ms.commands[from:]...)
 	}
-	s.journalFloor[symbol] = through
+	ms.journalFloor = through
 }
 
 // SaveState is a checkpoint (V25/V27): the journal is already
@@ -200,23 +221,24 @@ func (s *MemoryStore) pruneJournalLocked(symbol string, tip int64) {
 // trusted for this writer/state. Epoch fencing and seq-regression
 // checks run on every call.
 func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, st *engineState, now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if epoch != s.epochs[symbol] {
+	ms := s.shard(symbol)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if epoch != ms.epoch {
 		return ErrFenced
 	}
-	if last, ok := s.checkpoints[symbol]; ok && st.Seq < last {
+	if ms.hasCheck && st.Seq < ms.checkpoint {
 		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
 	}
-	base, hasBase := s.snapshots[symbol]
+	base, hasBase := ms.snapshot, ms.hasBase
 	tip := base.Seq
-	if ds := s.deltas[symbol]; len(ds) > 0 {
-		tip = ds[len(ds)-1].Seq
+	if n := len(ms.deltas); n > 0 {
+		tip = ms.deltas[n-1].Seq
 	}
 	if hasBase && tip > st.Seq {
 		return fmt.Errorf("%w: snapshot seq regresses", ErrSequenceGap)
 	}
-	s.checkpoints[symbol] = st.Seq
+	ms.checkpoint, ms.hasCheck = st.Seq, true
 	if hasBase && st.Seq-tip < snapshotEvery {
 		st.dirtySave = nil
 		return nil // journal tail covers recovery; no marshal
@@ -232,7 +254,7 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 		ev.undo(st)
 		return err
 	}
-	cache := s.caches[symbol]
+	cache := ms.cache
 	if hasBase && cache.primed && cache.epoch == epoch && cache.seq == tip &&
 		cache.chain < maxDeltaChain && !cache.countsRegressed(st) {
 		// Delta compaction: changed records only.
@@ -241,7 +263,7 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 			ev.undo(st)
 			return err
 		}
-		s.deltas[symbol] = append(s.deltas[symbol], storedDelta{
+		ms.deltas = append(ms.deltas, storedDelta{
 			Seq: st.Seq, PrevSeq: tip, Payload: raw,
 			Checksum: checksum(raw), UpdatedAt: now,
 		})
@@ -252,7 +274,7 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 		cache.orderIDCount = st.orderIDTotal()
 		cache.savedTradeCount = st.tradeTotal()
 		cache.savedEventCount = st.eventTotal()
-		s.caches[symbol] = cache
+		ms.cache = cache
 	} else {
 		// First snapshot or rebase: full base, chain dropped, in one
 		// locked swap so base and chain can never tear apart.
@@ -261,15 +283,16 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 			ev.undo(st)
 			return err
 		}
-		s.snapshots[symbol] = Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
+		ms.snapshot = Snapshot{Symbol: symbol, Seq: st.Seq, State: raw,
 			Checksum: checksum(raw), UpdatedAt: now}
-		delete(s.deltas, symbol)
-		s.caches[symbol] = primeCache(epoch, st.Seq, 0, st)
+		ms.hasBase = true
+		ms.deltas = nil
+		ms.cache = primeCache(epoch, st.Seq, 0, st)
 	}
 	// The compaction above durably covers everything up to st.Seq;
 	// prune the journal behind the retention window in the same
 	// locked section (V28).
-	s.pruneJournalLocked(symbol, st.Seq)
+	s.pruneJournalLocked(ms, st.Seq)
 	st.dirtyDelta, st.dirtySave = nil, nil
 	return nil
 }
@@ -277,11 +300,11 @@ func (s *MemoryStore) SaveState(_ context.Context, symbol string, epoch int64, s
 // loadStateLocked reconstructs the snapshot tip as engine state:
 // base (checksum verified) plus every delta segment in chain order
 // (each checksum and prev_seq verified). A V26 base with no deltas
-// loads unchanged. Caller holds s.mu.
-func (s *MemoryStore) loadStateLocked(symbol string) (*engineState, time.Time, bool, error) {
-	base, ok := s.snapshots[symbol]
+// loads unchanged. Caller holds ms.mu.
+func (s *MemoryStore) loadStateLocked(ms *memSymbol, symbol string) (*engineState, time.Time, bool, error) {
+	base, ok := ms.snapshot, ms.hasBase
 	if !ok {
-		if len(s.deltas[symbol]) > 0 {
+		if len(ms.deltas) > 0 {
 			return nil, time.Time{}, false, fmt.Errorf("%w: snapshot deltas without base", ErrValidation)
 		}
 		return nil, time.Time{}, false, nil
@@ -296,7 +319,7 @@ func (s *MemoryStore) loadStateLocked(symbol string) (*engineState, time.Time, b
 	if st.Seq != base.Seq {
 		return nil, time.Time{}, false, fmt.Errorf("%w: snapshot base seq mismatch", ErrValidation)
 	}
-	ds := s.deltas[symbol]
+	ds := ms.deltas
 	for _, sd := range ds {
 		d, err := parseDelta(symbol, st.Seq, sd)
 		if err != nil {
@@ -306,7 +329,7 @@ func (s *MemoryStore) loadStateLocked(symbol string) (*engineState, time.Time, b
 			return nil, time.Time{}, false, err
 		}
 	}
-	s.caches[symbol] = primeCache(s.epochs[symbol], base.Seq, len(ds), st)
+	ms.cache = primeCache(ms.epoch, base.Seq, len(ds), st)
 	updated := base.UpdatedAt
 	if len(ds) > 0 {
 		updated = ds[len(ds)-1].UpdatedAt
@@ -317,18 +340,20 @@ func (s *MemoryStore) loadStateLocked(symbol string) (*engineState, time.Time, b
 // LoadState is the recovery fast path (V28): the reconstructed
 // snapshot tip without LoadSnapshot's canonical-JSON round trip.
 func (s *MemoryStore) LoadState(_ context.Context, symbol string) (*engineState, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, _, ok, err := s.loadStateLocked(symbol)
+	ms := s.shard(symbol)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	st, _, ok, err := s.loadStateLocked(ms, symbol)
 	return st, ok, err
 }
 
 // LoadSnapshot reconstructs the snapshot tip and returns it as
 // canonical full-state JSON (see loadStateLocked for verification).
 func (s *MemoryStore) LoadSnapshot(_ context.Context, symbol string) (Snapshot, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, updated, ok, err := s.loadStateLocked(symbol)
+	ms := s.shard(symbol)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	st, updated, ok, err := s.loadStateLocked(ms, symbol)
 	if err != nil || !ok {
 		return Snapshot{}, ok, err
 	}
@@ -343,8 +368,8 @@ func (s *MemoryStore) LoadSnapshot(_ context.Context, symbol string) (Snapshot, 
 // InsertMarket stores a runtime-created market (V21). Duplicates are
 // refused; the modelled registry is never stored here.
 func (s *MemoryStore) InsertMarket(_ context.Context, m Market) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.regMu.Lock()
+	defer s.regMu.Unlock()
 	if _, ok := lookupMarket(m.Symbol); ok {
 		return fmt.Errorf("%w: market %s already exists", ErrValidation, m.Symbol)
 	}
@@ -357,8 +382,8 @@ func (s *MemoryStore) InsertMarket(_ context.Context, m Market) error {
 
 // ListMarkets returns runtime-created markets only, sorted by symbol.
 func (s *MemoryStore) ListMarkets(_ context.Context) ([]Market, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.regMu.RLock()
+	defer s.regMu.RUnlock()
 	out := make([]Market, 0, len(s.markets))
 	for _, m := range s.markets {
 		out = append(out, m)
@@ -382,57 +407,39 @@ func commandHash(cmd Command) string {
 // Archive queries (V29) over the memory store's evicted-record
 // archive. Exact evicted set; see archive.go.
 func (s *MemoryStore) ArchivedOrders(_ context.Context, symbol, ownerUID string) ([]*Order, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.orders(symbol, ownerUID)
 }
 
 func (s *MemoryStore) ArchivedOrder(_ context.Context, symbol, orderID string) (*Order, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.order(symbol, orderID)
 }
 
 func (s *MemoryStore) ArchivedClientOrder(_ context.Context, symbol, ownerUID, clientOrderID string) (*Order, string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.clientOrder(symbol, ownerUID, clientOrderID)
 }
 
 func (s *MemoryStore) ArchivedTrades(_ context.Context, symbol string) ([]Trade, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.trades(symbol, nil)
 }
 
 func (s *MemoryStore) ArchivedOwnTrades(_ context.Context, symbol, ownerUID string, limit int) ([]Trade, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.ownTrades(symbol, ownerUID, limit)
 }
 
 func (s *MemoryStore) ArchivedRecentTrades(_ context.Context, symbol string, limit int) ([]Trade, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.recentTrades(symbol, limit)
 }
 
 func (s *MemoryStore) ArchivedFills(_ context.Context, symbol, orderID string, minOrdinal int64) ([]Trade, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.fills(symbol, orderID, minOrdinal)
 }
 
 func (s *MemoryStore) ArchivedCandleBuckets(_ context.Context, symbol string, intervalSeconds int64, limit int) ([]CandleBucket, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	buckets, err := s.archive.candleBuckets(symbol, intervalSeconds, limit)
 	return buckets, true, err
 }
 
 func (s *MemoryStore) ArchivedTickerStats(_ context.Context, symbol string, since time.Time) (TickerStats, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	stats, err := s.archive.tickerStats(symbol, since)
 	return stats, true, err
 }
@@ -446,16 +453,12 @@ func (s *MemoryStore) OrdersPage(_ context.Context, symbol, ownerUID, status str
 }
 
 func (s *MemoryStore) ArchivedTradesSince(_ context.Context, symbol string, since time.Time) ([]Trade, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.trades(symbol, func(tr Trade) bool {
 		return !tr.CreatedAt.Before(since)
 	})
 }
 
 func (s *MemoryStore) ArchivedEventsAfter(_ context.Context, symbol string, afterSeq int64) ([]Event, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.archive.eventsAfter(symbol, afterSeq)
 }
 

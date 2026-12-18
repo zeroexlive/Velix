@@ -761,3 +761,177 @@ compaction/archival under parallel load).
 - Balance-row locks are held for the whole command transaction
   (V30 recorded); same-account parallel orders serialize there
   too, which the double-spend test relies on for exactness.
+
+## V33: per-symbol writer sharding (2026-12-18)
+
+V32 measured PostgreSQL parallel throughput flat regardless of
+client count: one engine writer mutex serializes every command on
+every symbol, so throughput is capped by serialized command +
+commit latency and latency grows linearly as clients queue. V33
+shards the writer per symbol. Design written before
+implementation; measured numbers below it.
+
+### What is global today vs already per-symbol
+
+Already per-symbol (no change, no migration): engine state/book,
+journal sequence (`st.Seq`, commands keyed symbol+seq), writer
+epoch fencing (`ClaimWriter` per symbol), halt flag and halt
+commands, snapshot/delta chain, hot-window archival, read models,
+and the cancel-all command (one durable command per symbol; the
+all-symbols API form already loops symbols sequentially and was
+never atomic across symbols).
+
+Global today: the service mutex `s.mu` (writer + read lock for all
+symbols), the `states`/`epochs`/`Halted`/`FeeOverrides` maps, the
+PostgreSQL store mutex (held across the whole `SaveState`
+transaction body, so checkpoint writes serialize cross-symbol
+even once the engine lock is sharded), the memory store mutex
+(held across snapshot marshal and archive append), and the ledger
+memory-store mutex (one posting at a time, all accounts).
+PostgreSQL ledger concurrency is row locks: balances locked in
+sorted account-id order, then hold rows (buyer hold, then seller
+hold; a hold's role is fixed by its order's side, so no reversed
+hold pair exists). Fee-income accounts are shared across symbols
+and remain a contention point, ordered by the same sorted rule.
+
+### Sharded semantics
+
+- One shard per symbol: an `sync.RWMutex`, the engine state, the
+  writer epoch, and an atomic halted mirror for status reads.
+  Commands (place/cancel/cancel-all/halt) take only their symbol's
+  write lock; pure reads take only their symbol's read lock.
+  Same-symbol ordering, journal seq contiguity, epoch fencing and
+  replay are unchanged.
+- A registry lock guards only the shard map (and runtime-created
+  markets). It is never held during a command, and no code path
+  holds two shard locks at once: multi-symbol operations
+  (all-symbols cancel-all, `FillsForOrder`, `LoadHalts`) process
+  symbols sequentially in sorted order, one shard lock at a time.
+  Lock order is therefore acyclic: registry (brief) → shard →
+  store-shard → ledger row locks (sorted balances, then holds).
+- `FeeOverrides` gets its own RWMutex; placement snapshots the
+  override under the read lock. `EnabledSandbox` is operator
+  config set before use and never mutated at runtime (unchanged).
+- Cross-symbol same-account commands run concurrently; the ledger
+  is the arbiter, exactly as it already is against non-trading
+  ledger writers. Double-spend exactness rests on balance-row
+  locks (PostgreSQL) / the ledger mutex (memory), not on the
+  engine mutex. A cross-symbol double-spend test pins this.
+- Halt stays per-symbol; there is no global halt and none is
+  added. Halting one symbol does not block commands on another.
+- Store locks shard per symbol too: the PostgreSQL store cache
+  lock and the memory store lock become per-symbol, so
+  `SaveState` on one symbol no longer serializes another symbol's
+  checkpoint/archive work. The memory archive keeps one lock per
+  symbol archive (files/indexes are already per symbol). The
+  ledger memory-store mutex stays global per posting — recorded
+  bound of the memory path; PostgreSQL row locks are the scaled
+  path.
+- Recovery is per symbol and unchanged: first load of a symbol
+  claims its epoch and replays under its shard write lock;
+  different symbols may load/replay concurrently, same symbol
+  serializes.
+
+### Guarantees changed (exact, documented, test-pinned)
+
+1. `FillsForOrder` was one global-lock snapshot across markets;
+   it is now a union of per-symbol snapshots taken sequentially.
+   A fill landing on a later symbol during the read may or may
+   not appear. No funds or ordering guarantee depended on the
+   cross-market snapshot.
+2. `Markets()`/`Market()` status reads the atomic halted mirror;
+   statuses of different symbols may be as of slightly different
+   instants (previously one lock snapshot). Single-symbol status
+   is exact as of the read.
+3. All-symbols cancel-all atomicity: unchanged in fact (it was
+   always sequential per-symbol commands, partial completion on
+   error possible), now documented and test-pinned rather than
+   implied by the global mutex. Per-symbol cancel-all remains
+   one durable atomic command.
+
+Nothing else changes: public API and single-symbol order
+semantics are byte-identical, per-command atomicity/durability
+(V30) is preserved, journal/snapshot formats are unchanged, and
+no migration is needed.
+
+### Measured before vs after (same harness, sandbox only)
+
+Harness extended for V33: `VELIX_PARALLEL_SYMBOLS=2` splits
+clients across ETHUSDT/SOLUSDT (default 1 = V32 harness
+unchanged); PostgreSQL pool sized explicitly (`MaxConns=32`) so
+the harness measures engine/ledger contention, not pgxpool's
+default `max(4, NumCPU)` cap — `cmd/api` still uses pool
+defaults, recorded below as a bound. 8/32/64 clients, 500
+ops/client, same mix as V32. Invariants asserted at every count,
+store and symbol count: trial balance balanced, no negative
+balances, books uncrossed, per-symbol journal seqs contiguous,
+recovery hash identical per symbol. Shared cell, load ~1.6–2.5
+(before) / ~1.7–2.4 (after); the PostgreSQL database accumulated
+history across runs (before-runs added ~104k commands, after-runs
+ran on top), so before/after is same-day indicative, not a
+controlled A/B. No production claim.
+
+| Store | Symbols | Clients | Before ops/s | After ops/s | Before p50 | After p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| Memory | 1 | 8 | 1,844 | 4,076 | 148 us | 527 us |
+| Memory | 1 | 32 | 925 | 2,223 | 8.475 ms | 5.469 ms |
+| Memory | 1 | 64 | 748 | 1,542 | 73.064 ms | 19.491 ms |
+| Memory | 2 | 8 | 2,894 | 5,869 | 119 us | 102 us |
+| Memory | 2 | 32 | 1,936 | 4,013 | 5.256 ms | 2.558 ms |
+| Memory | 2 | 64 | 802 | 2,303 | 62.523 ms | 7.587 ms |
+| PG | 1 | 8 | 111 | 135 | 80.8 ms | 57.4 ms |
+| PG | 1 | 32 | 95 | 224 | 317.7 ms | 140.2 ms |
+| PG | 1 | 64 | 75 | 147 | 874.9 ms | 462.7 ms |
+| PG | 2 | 8 | 79 | 121 | 93.9 ms | 68.6 ms |
+| PG | 2 | 32 | 75 | 126 | 404.0 ms | 208.9 ms |
+| PG | 2 | 64 | 66 | 94 | 909.4 ms | 679.1 ms |
+
+Reading the numbers honestly:
+
+- Two-symbol PostgreSQL throughput rises ~1.4–1.7x and p50 falls
+  at every client count: cross-symbol commands no longer queue
+  behind one writer mutex. Overlap is also proven directly, not
+  just inferred from rates: a blocking-store test parks one
+  symbol's writer inside `AppendCommand` and the other symbol's
+  command completes, while a same-symbol command still
+  serializes (both directions).
+- Two-symbol PG after (121/126/94) is still slower than
+  one-symbol PG after (135/224/147). The remaining cross-symbol
+  serialization is in the ledger, not the engine: every
+  settlement locks the shared fee-income balance rows
+  (`system:velix:USDT` seller fee, base-asset buyer fee) in
+  sorted order and holds them for the whole command transaction,
+  so settlements on different symbols still queue on the USDT
+  fee row. Splitting fee income per symbol would change the
+  account taxonomy (admin ledger views, trial balance) and is
+  recorded as the next design lever, not done silently here.
+- One-symbol rates also rose (memory ~2.1–2.4x, PG ~1.2–2.4x):
+  `Markets()`/status reads no longer take a lock the writer
+  excludes, archive/store locks are per-symbol, and fee-override
+  reads are copy-on-write. Cell-load variance contributes; the
+  direction is consistent across all twelve cells.
+- Memory-store two-symbol scaling is bounded by the ledger
+  memory mutex (one posting at a time, all accounts) and the
+  O(owner history) history-page merge (V31/V32 recorded).
+
+Sequential benchmark (`-benchtime 2000x`, 3 runs, medians):
+resting 0.158 ms/op, 6,344/s, p50 30.5 us; crossing 0.744 ms/op,
+1,344/s, p50 96.3 us. Same-day clean V32 worktree: resting
+0.145/6,887/26.4, crossing 0.649/1,542/68.7. Means swing ±30%
+run-to-run on the shared cell; p50s sit in the same band as V32
+recorded (30.0/70.9 us). No clear sequential regression beyond
+cell variance; shard-registry lookups on the command path are
+read-lock map reads.
+
+### Remaining levers (recorded, not done in V33)
+
+- Fee-income balance rows serialize settlements across symbols
+  on PostgreSQL (above). Per-symbol fee accounts or deferred
+  fee aggregation are account-taxonomy changes needing their
+  own design/evidence phase.
+- `cmd/api` uses pgxpool default sizing (`max(4, NumCPU)`
+  connections); with sharded writers the pool becomes a bound
+  under parallel clients. Sizing it is an operations decision
+  (database connection budget), recorded, not changed here.
+- Ledger memory-store mutex stays global per posting; memory
+  history page still O(owner history) CPU (V31/V32).

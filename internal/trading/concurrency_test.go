@@ -371,6 +371,15 @@ func TestConcurrentOrderSnapshotReads(t *testing.T) {
 	assertBooks(t, led)
 }
 
+// stateHashForTest hashes live hot state under the shard lock
+// (V33; soak hash over every order/trade/event + client index).
+func (s *Service) stateHashForTest(symbol string) string {
+	sh := s.shardFor(symbol)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	return soakStateHash(sh.state)
+}
+
 // --- Env-gated parallel load harness (VELIX_PARALLEL=1) ---
 
 func parallelPercentile(sorted []time.Duration, q float64) time.Duration {
@@ -403,6 +412,15 @@ func TestParallelLoad(t *testing.T) {
 	// history) per query (V31 recorded), so larger memory volumes
 	// measure that scan, not concurrency; raise via env to probe it.
 	opsPerClient := soakEnvInt("VELIX_PARALLEL_OPS", 500)
+	// V33: VELIX_PARALLEL_SYMBOLS=2 splits clients across
+	// ETHUSDT/SOLUSDT (client c trades symbols[c%2]) to measure
+	// cross-symbol writer parallelism; default 1 is the V32
+	// single-symbol harness unchanged.
+	symbols := []string{"ETHUSDT"}
+	if os.Getenv("VELIX_PARALLEL_SYMBOLS") == "2" {
+		symbols = []string{"ETHUSDT", "SOLUSDT"}
+	}
+	baseAsset := map[string]string{"ETHUSDT": "ETH", "SOLUSDT": "SOL"}
 	runID := fmt.Sprintf("%d", time.Now().UnixNano()%100000000)
 
 	for _, clients := range clientsList {
@@ -411,7 +429,16 @@ func TestParallelLoad(t *testing.T) {
 		var pool *pgxpool.Pool
 		if pgURL != "" {
 			var err error
-			pool, err = pgxpool.New(ctx, pgURL)
+			// V33: explicit pool size so the harness measures
+			// engine/ledger contention, not pgxpool's default
+			// max(4, NumCPU) connection cap (recorded bound for
+			// cmd/api, which uses defaults).
+			cfg, err := pgxpool.ParseConfig(pgURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.MaxConns = 32
+			pool, err = pgxpool.NewWithConfig(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -423,22 +450,29 @@ func TestParallelLoad(t *testing.T) {
 		}
 		// Market maker rests a deep ask; clients cross against it,
 		// rest their own sells, cancel them, and query history.
-		mm := fmt.Sprintf("vx_par%smm%019d", runID, clients)
-		concCredit(t, led, mm, "ETH", "100000000000000000000000", "par-mm-eth-"+runID+strconv.Itoa(clients))
+		mms := make([]string, len(symbols))
+		for si, sym := range symbols {
+			mms[si] = fmt.Sprintf("vx_par%smm%d%018d", runID, si, clients)
+			concCredit(t, led, mms[si], baseAsset[sym], "100000000000000000000000", fmt.Sprintf("par-mm-%s-%s-%d", runID, sym, clients))
+		}
 		uids := make([]string, clients)
 		for i := range uids {
 			uids[i] = fmt.Sprintf("vx_par%s%02d%021d", runID, clients, i)
-			concCredit(t, led, uids[i], "ETH", "100000000000000000000", fmt.Sprintf("par-eth-%s-%d-%d", runID, clients, i))
+			for _, sym := range symbols {
+				concCredit(t, led, uids[i], baseAsset[sym], "100000000000000000000", fmt.Sprintf("par-%s-%s-%d-%d", baseAsset[sym], runID, clients, i))
+			}
 			concCredit(t, led, uids[i], "USDT", "100000000000000000000000", fmt.Sprintf("par-usdt-%s-%d-%d", runID, clients, i))
 		}
-		svc := NewService(store, led, []string{"ETHUSDT"})
-		for i := 0; i < 200; i++ {
-			if _, _, err := svc.PlaceOrder(ctx, customer(mm), PlaceRequest{
-				Symbol: "ETHUSDT", Side: Sell, Type: Limit, TIF: GTC,
-				PriceTicks: 300000, QtyLots: 1000,
-				ClientOrderID: fmt.Sprintf("par-mm-%s-%d-%d", runID, clients, i),
-			}); err != nil {
-				t.Fatal(err)
+		svc := NewService(store, led, symbols)
+		for si, sym := range symbols {
+			for i := 0; i < 200; i++ {
+				if _, _, err := svc.PlaceOrder(ctx, customer(mms[si]), PlaceRequest{
+					Symbol: sym, Side: Sell, Type: Limit, TIF: GTC,
+					PriceTicks: 300000, QtyLots: 1000,
+					ClientOrderID: fmt.Sprintf("par-mm-%s-%s-%d-%d", runID, sym, clients, i),
+				}); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 
@@ -447,6 +481,7 @@ func TestParallelLoad(t *testing.T) {
 		start := time.Now()
 		concRun(clients, func(c int) {
 			uid := uids[c]
+			sym := symbols[c%len(symbols)]
 			var resting []string
 			lat[c] = make([]time.Duration, 0, opsPerClient)
 			for j := 0; j < opsPerClient; j++ {
@@ -455,14 +490,14 @@ func TestParallelLoad(t *testing.T) {
 				switch j % 10 {
 				case 0, 1, 2, 3, 4, 5: // crossing buy vs MM ask
 					_, _, err = svc.PlaceOrder(ctx, customer(uid), PlaceRequest{
-						Symbol: "ETHUSDT", Side: Buy, Type: Limit, TIF: GTC,
+						Symbol: sym, Side: Buy, Type: Limit, TIF: GTC,
 						PriceTicks: 300000, QtyLots: 10,
 						ClientOrderID: fmt.Sprintf("par-%s-%d-%d-%d", runID, clients, c, j),
 					})
 				case 6, 7: // resting sell above market
 					var o *Order
 					o, _, err = svc.PlaceOrder(ctx, customer(uid), PlaceRequest{
-						Symbol: "ETHUSDT", Side: Sell, Type: Limit, TIF: GTC,
+						Symbol: sym, Side: Sell, Type: Limit, TIF: GTC,
 						PriceTicks: 300100 + int64(c), QtyLots: 10,
 						ClientOrderID: fmt.Sprintf("par-%s-%d-%d-%d", runID, clients, c, j),
 					})
@@ -471,15 +506,15 @@ func TestParallelLoad(t *testing.T) {
 					}
 				case 8: // cancel own oldest resting, else query
 					if len(resting) > 0 {
-						_, err = svc.CancelOrder(ctx, customer(uid), "ETHUSDT", resting[0])
+						_, err = svc.CancelOrder(ctx, customer(uid), sym, resting[0])
 						resting = resting[1:]
 					} else {
-						_, _, err = svc.OrdersPage(ctx, "ETHUSDT", uid, "", time.Time{}, time.Time{}, 10, 0)
+						_, _, err = svc.OrdersPage(ctx, sym, uid, "", time.Time{}, time.Time{}, 10, 0)
 					}
 				case 9: // history/market queries during compaction
-					_, _, err = svc.OrdersPage(ctx, "ETHUSDT", uid, "", time.Time{}, time.Time{}, 10, 0)
+					_, _, err = svc.OrdersPage(ctx, sym, uid, "", time.Time{}, time.Time{}, 10, 0)
 					if err == nil {
-						_, err = svc.Depth(ctx, "ETHUSDT", 10)
+						_, err = svc.Depth(ctx, sym, 10)
 					}
 					if err == nil {
 						_ = svc.Markets()
@@ -503,8 +538,8 @@ func TestParallelLoad(t *testing.T) {
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
 		total := clients * opsPerClient
-		fmt.Printf("PARALLEL store=%s clients=%d ops=%d elapsed=%s rate=%.0f/s p50=%s p95=%s p99=%s max=%s\n",
-			map[bool]string{true: "pg", false: "memory"}[pgURL != ""],
+		fmt.Printf("PARALLEL store=%s symbols=%d clients=%d ops=%d elapsed=%s rate=%.0f/s p50=%s p95=%s p99=%s max=%s\n",
+			map[bool]string{true: "pg", false: "memory"}[pgURL != ""], len(symbols),
 			clients, total, elapsed.Round(time.Millisecond),
 			float64(total)/elapsed.Seconds(),
 			parallelPercentile(all, 0.50).Round(time.Microsecond),
@@ -523,7 +558,7 @@ func TestParallelLoad(t *testing.T) {
 				t.Fatalf("clients=%d unbalanced trial balance %+v", clients, r)
 			}
 		}
-		for _, uid := range append([]string{mm}, uids...) {
+		for _, uid := range append(append([]string{}, mms...), uids...) {
 			bs, err := led.UserBalances(ctx, uid)
 			if err != nil {
 				t.Fatal(err)
@@ -535,36 +570,33 @@ func TestParallelLoad(t *testing.T) {
 				}
 			}
 		}
-		depth, err := svc.Depth(ctx, "ETHUSDT", 5)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(depth.Bids) > 0 && len(depth.Asks) > 0 &&
-			depth.Bids[0].PriceTicks >= depth.Asks[0].PriceTicks {
-			t.Fatalf("clients=%d crossed book bid %d ask %d",
-				clients, depth.Bids[0].PriceTicks, depth.Asks[0].PriceTicks)
-		}
-		cmds, err := svc.Commands(ctx, "ETHUSDT")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i := 1; i < len(cmds); i++ {
-			if cmds[i].Seq != cmds[i-1].Seq+1 {
-				t.Fatalf("clients=%d journal seq gap %d after %d", clients, cmds[i].Seq, cmds[i-1].Seq)
+		recovered := NewService(store, led, symbols)
+		for _, sym := range symbols {
+			depth, err := svc.Depth(ctx, sym, 5)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		svc.mu.Lock()
-		liveHash := soakStateHash(svc.states["ETHUSDT"])
-		svc.mu.Unlock()
-		recovered := NewService(store, led, []string{"ETHUSDT"})
-		if _, err := recovered.Depth(ctx, "ETHUSDT", 1); err != nil {
-			t.Fatal(err)
-		}
-		recovered.mu.Lock()
-		recHash := soakStateHash(recovered.states["ETHUSDT"])
-		recovered.mu.Unlock()
-		if liveHash != recHash {
-			t.Fatalf("clients=%d recovery hash mismatch live %s recovered %s", clients, liveHash, recHash)
+			if len(depth.Bids) > 0 && len(depth.Asks) > 0 &&
+				depth.Bids[0].PriceTicks >= depth.Asks[0].PriceTicks {
+				t.Fatalf("clients=%d %s crossed book bid %d ask %d",
+					clients, sym, depth.Bids[0].PriceTicks, depth.Asks[0].PriceTicks)
+			}
+			cmds, err := svc.Commands(ctx, sym)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 1; i < len(cmds); i++ {
+				if cmds[i].Seq != cmds[i-1].Seq+1 {
+					t.Fatalf("clients=%d %s journal seq gap %d after %d", clients, sym, cmds[i].Seq, cmds[i-1].Seq)
+				}
+			}
+			liveHash := svc.stateHashForTest(sym)
+			if _, err := recovered.Depth(ctx, sym, 1); err != nil {
+				t.Fatal(err)
+			}
+			if recHash := recovered.stateHashForTest(sym); liveHash != recHash {
+				t.Fatalf("clients=%d %s recovery hash mismatch live %s recovered %s", clients, sym, liveHash, recHash)
+			}
 		}
 		if pool != nil {
 			pool.Close()

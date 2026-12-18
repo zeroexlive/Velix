@@ -216,7 +216,7 @@ func TestPostgresArchival(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st := svc.states["SOLUSDT"]
+	st := svc.liveState("SOLUSDT")
 	if st.TradeBase == 0 || st.EventBase == 0 {
 		t.Fatalf("no PG archival: tradeBase=%d eventBase=%d", st.TradeBase, st.EventBase)
 	}

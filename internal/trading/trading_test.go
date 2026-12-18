@@ -385,7 +385,7 @@ func TestCrashAfterCommandAppendRecovery(t *testing.T) {
 	// Simulate crash after command append, before apply/settle: append a
 	// buy command directly to the store with its hold reserved.
 	store := svc.store.(*MemoryStore)
-	epoch := svc.epochs["ETHUSDT"]
+	epoch := svc.epochOf("ETHUSDT")
 	buyReq := limitBuy("b-crash", 300000, 1000)
 	order := &Order{
 		ID: orderIDFor(uidB, "b-crash"), ClientOrderID: "b-crash", OwnerUID: uidB,

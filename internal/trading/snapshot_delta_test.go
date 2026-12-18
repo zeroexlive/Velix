@@ -14,9 +14,7 @@ import (
 )
 
 func liveSeq(svc *Service, symbol string) int64 {
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
-	return svc.states[symbol].Seq
+	return svc.liveState(symbol).Seq
 }
 
 // fillToCompaction places resting sells until the state seq is a
@@ -108,10 +106,11 @@ func TestV27DeltaReconstructionEqualsFull(t *testing.T) {
 	}
 	fillToCompaction(t, svc, "v27-tip")
 
-	store.mu.Lock()
-	deltas := append([]storedDelta(nil), store.deltas["ETHUSDT"]...)
-	base := store.snapshots["ETHUSDT"]
-	store.mu.Unlock()
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	deltas := append([]storedDelta(nil), ms.deltas...)
+	base := ms.snapshot
+	ms.mu.Unlock()
 	if len(deltas) < 2 {
 		t.Fatalf("deltas %d, want >= 2 (base seq %d)", len(deltas), base.Seq)
 	}
@@ -160,11 +159,17 @@ func TestV27OldFormatBaseStillLoads(t *testing.T) {
 	live := stateJSON(t, svc, "ETHUSDT")
 	seq := liveSeq(svc, "ETHUSDT")
 	store := NewMemoryStore()
-	old.mu.Lock()
-	store.commands["ETHUSDT"] = append([]Command(nil), old.commands["ETHUSDT"]...)
-	old.mu.Unlock()
-	store.snapshots["ETHUSDT"] = Snapshot{Symbol: "ETHUSDT", Seq: seq, State: live,
+	oldMs := old.shard("ETHUSDT")
+	oldMs.mu.Lock()
+	cmds := append([]Command(nil), oldMs.commands...)
+	oldMs.mu.Unlock()
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	ms.commands = cmds
+	ms.snapshot = Snapshot{Symbol: "ETHUSDT", Seq: seq, State: live,
 		Checksum: checksum(live), UpdatedAt: svc.Now()}
+	ms.hasBase = true
+	ms.mu.Unlock()
 
 	snap, ok, err := store.LoadSnapshot(ctx, "ETHUSDT")
 	if err != nil || !ok || snap.State != live || snap.Seq != seq {
@@ -188,10 +193,10 @@ func TestV27OldFormatBaseStillLoads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store.mu.Lock()
-	nDeltas := len(store.deltas["ETHUSDT"])
-	baseSeq := store.snapshots["ETHUSDT"].Seq
-	store.mu.Unlock()
+	ms.mu.Lock()
+	nDeltas := len(ms.deltas)
+	baseSeq := ms.snapshot.Seq
+	ms.mu.Unlock()
 	if nDeltas == 0 || baseSeq != seq {
 		t.Fatalf("deltas %d on base seq %d, want deltas on old base %d", nDeltas, baseSeq, seq)
 	}
@@ -216,25 +221,26 @@ func TestV27TornOrCorruptDeltaRejected(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store.mu.Lock()
-	if len(store.deltas["ETHUSDT"]) == 0 {
-		store.mu.Unlock()
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	if len(ms.deltas) == 0 {
+		ms.mu.Unlock()
 		t.Fatal("expected a delta segment")
 	}
-	orig := store.deltas["ETHUSDT"][0]
-	store.mu.Unlock()
+	orig := ms.deltas[0]
+	ms.mu.Unlock()
 
 	mutate := func(fn func(*storedDelta)) {
-		store.mu.Lock()
+		ms.mu.Lock()
 		sd := orig
 		fn(&sd)
-		store.deltas["ETHUSDT"][0] = sd
-		store.mu.Unlock()
+		ms.deltas[0] = sd
+		ms.mu.Unlock()
 	}
 	restore := func() {
-		store.mu.Lock()
-		store.deltas["ETHUSDT"][0] = orig
-		store.mu.Unlock()
+		ms.mu.Lock()
+		ms.deltas[0] = orig
+		ms.mu.Unlock()
 	}
 	// Tampered payload (checksum now wrong).
 	mutate(func(sd *storedDelta) { sd.Payload = `{"v":1,"symbol":"ETHUSDT","seq":257,"prev_seq":1}` })
@@ -301,16 +307,15 @@ func TestV27ChainRebasesAtCap(t *testing.T) {
 		}
 	}
 	// Pretend the chain is at the cap; next compaction must rebase.
-	store.mu.Lock()
-	cache := store.caches["ETHUSDT"]
-	cache.chain = maxDeltaChain
-	store.caches["ETHUSDT"] = cache
-	store.mu.Unlock()
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	ms.cache.chain = maxDeltaChain
+	ms.mu.Unlock()
 	fillToCompaction(t, svc, "v27-rebase-tip")
-	store.mu.Lock()
-	nDeltas := len(store.deltas["ETHUSDT"])
-	baseSeq := store.snapshots["ETHUSDT"].Seq
-	store.mu.Unlock()
+	ms.mu.Lock()
+	nDeltas := len(ms.deltas)
+	baseSeq := ms.snapshot.Seq
+	ms.mu.Unlock()
 	if nDeltas != 0 {
 		t.Fatalf("deltas %d after rebase, want 0", nDeltas)
 	}

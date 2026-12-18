@@ -48,9 +48,10 @@ func stateJSON(t *testing.T, svc *Service, symbol string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
-	st, err := svc.ensureLoaded(context.Background(), m)
+	sh := svc.shardFor(symbol)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, err := svc.ensureLoaded(context.Background(), sh, m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,9 +189,7 @@ func TestV25CrashAfterAppendRecovery(t *testing.T) {
 	req := limitSell("v25-crash-1", 299000, 3)
 	cmd := Command{Symbol: "ETHUSDT", Seq: 2, Kind: "place", Order: order, CreatedAt: now}
 	cmd.Hash = req.hash(uidA)
-	svc.mu.Lock()
-	epoch := svc.epochs["ETHUSDT"]
-	svc.mu.Unlock()
+	epoch := svc.epochOf("ETHUSDT")
 	if err := store.AppendCommand(ctx, cmd, epoch); err != nil {
 		t.Fatal(err)
 	}
@@ -228,20 +227,19 @@ func TestV25CorruptionRejected(t *testing.T) {
 	}
 
 	// Gap append refused.
-	svc.mu.Lock()
-	epoch := svc.epochs["ETHUSDT"]
-	svc.mu.Unlock()
+	epoch := svc.epochOf("ETHUSDT")
 	gap := Command{Symbol: "ETHUSDT", Seq: 99, Kind: "halt", CreatedAt: svc.Now()}
 	if err := store.AppendCommand(ctx, gap, epoch); !errors.Is(err, ErrSequenceGap) {
 		t.Fatalf("gap append: %v, want ErrSequenceGap", err)
 	}
 
 	// Tampered snapshot rejected by checksum.
-	store.mu.Lock()
-	snap := store.snapshots["ETHUSDT"]
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	snap := ms.snapshot
 	snap.State = `{"symbol":"ETHUSDT","seq":1,"orders":{},"order_ids":[],"trades":[],"events":[],"client_index":{},"client_hash":{}}`
-	store.snapshots["ETHUSDT"] = snap
-	store.mu.Unlock()
+	ms.snapshot = snap
+	ms.mu.Unlock()
 	if _, _, err := store.LoadSnapshot(ctx, "ETHUSDT"); err == nil {
 		t.Fatal("tampered snapshot accepted")
 	}

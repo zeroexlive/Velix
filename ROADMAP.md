@@ -605,6 +605,34 @@ migration, no OpenAPI change, no new i18n keys (601/locale);
 fidelity unchanged 117/4/10. CI is still not live (V14 403
 stands). No custody, launch-gate, or production change.
 
+### V33 — Per-symbol writer sharding (this branch, not pushed)
+
+Design first (`docs/engine-persistence.md` V33): journal seq,
+epoch fencing, halt, snapshot/delta/archive and cancel-all were
+already per-symbol; the global pieces were the service writer
+mutex, the state/epoch/halt/fee maps, and store mutexes held
+across checkpoint I/O. V33 shards all of them per symbol (fee
+overrides copy-on-write, halted status via atomic mirror, store
+cache/archive locks per symbol); multi-symbol operations process
+symbols sequentially, never holding two shard locks, so lock
+order is acyclic. Adversarial tests (default suite):
+blocking-store overlap proof both directions with same-symbol
+serialization preserved, cross-symbol double-spend exactness
+(ledger alone arbitrates), halt isolation, per-symbol cancel-all
+semantics pinned, reversed account/symbol orderings without
+deadlock, parallel two-symbol recovery byte-identical per
+symbol. Parallel harness extended to two symbols: PG two-symbol
+79/75/66 -> 121/126/94 ops/s at 8/32/64 clients, memory
+2,894/1,936/802 -> 5,869/4,013/2,303; remaining cross-symbol
+bound is the shared fee-income balance rows (account-taxonomy
+change, recorded, not done). Guarantee changes documented
+exactly: `FillsForOrder` per-symbol snapshots, cross-symbol
+status instants, all-symbols cancel-all sequential (unchanged
+in fact). No migration, no OpenAPI change, no new i18n keys
+(601/locale); fidelity unchanged 117/4/10. CI is still not
+live (V14 403 stands). No custody, launch-gate, or production
+change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

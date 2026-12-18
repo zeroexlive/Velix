@@ -55,7 +55,7 @@ func TestV29ArchivalEvictionAndQueries(t *testing.T) {
 	ctx := context.Background()
 	svc, store, ancient, firstSell, pairs := archivalFixture(t)
 
-	st := svc.states["ETHUSDT"]
+	st := svc.liveState("ETHUSDT")
 	if st.TradeBase == 0 || st.EventBase == 0 {
 		t.Fatalf("no archival happened: tradeBase=%d eventBase=%d", st.TradeBase, st.EventBase)
 	}
@@ -201,7 +201,7 @@ func TestV29RestartAfterArchival(t *testing.T) {
 // PostgreSQL archival is in the compaction transaction).
 func TestV29EvictionUndo(t *testing.T) {
 	svc, _, _, _, _ := archivalFixture(t)
-	st := svc.states["ETHUSDT"]
+	st := svc.liveState("ETHUSDT")
 	before, err := st.marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -255,11 +255,17 @@ func TestV29OldFormatBaseArchival(t *testing.T) {
 	store.hotOrderWindow = 64
 	store.hotTradeWindow = 16
 	store.hotEventWindow = 16
-	old.mu.Lock()
-	store.commands["ETHUSDT"] = append([]Command(nil), old.commands["ETHUSDT"]...)
-	old.mu.Unlock()
-	store.snapshots["ETHUSDT"] = Snapshot{Symbol: "ETHUSDT", Seq: seq, State: live,
+	oldMs := old.shard("ETHUSDT")
+	oldMs.mu.Lock()
+	cmds := append([]Command(nil), oldMs.commands...)
+	oldMs.mu.Unlock()
+	ms := store.shard("ETHUSDT")
+	ms.mu.Lock()
+	ms.commands = cmds
+	ms.snapshot = Snapshot{Symbol: "ETHUSDT", Seq: seq, State: live,
 		Checksum: checksum(live), UpdatedAt: svc.Now()}
+	ms.hasBase = true
+	ms.mu.Unlock()
 
 	svc2 := fundedOn(t, store, led)
 	if got := stateJSON(t, svc2, "ETHUSDT"); got != live {
@@ -272,7 +278,7 @@ func TestV29OldFormatBaseArchival(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st := svc2.states["ETHUSDT"]
+	st := svc2.liveState("ETHUSDT")
 	if st.TradeBase == 0 {
 		t.Fatal("no archival after V28 base load")
 	}

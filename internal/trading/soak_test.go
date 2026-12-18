@@ -186,22 +186,24 @@ func TestSoakSustainedLoad(t *testing.T) {
 			return strings.Join(parts, " ")
 		}
 		ms := store.(*MemoryStore)
-		ms.mu.Lock()
-		defer ms.mu.Unlock()
 		var parts []string
 		for _, sym := range symbols {
+			shard := ms.shard(sym)
+			shard.mu.Lock()
 			baseBytes := 0
-			if snap, ok := ms.snapshots[sym]; ok {
-				baseBytes = len(snap.State)
+			if shard.hasBase {
+				baseBytes = len(shard.snapshot.State)
 			}
 			deltaBytes := 0
-			for _, d := range ms.deltas[sym] {
+			for _, d := range shard.deltas {
 				deltaBytes += len(d.Payload)
 			}
+			journal, nDeltas := len(shard.commands), len(shard.deltas)
+			shard.mu.Unlock()
 			archOrders, archTrades, archEvents := ms.archive.counts(sym)
 			parts = append(parts, fmt.Sprintf("%s journal=%d base=%.1fMB deltas=%d/%.1fMB archived_orders=%d archived_trades=%d archived_events=%d",
-				sym, len(ms.commands[sym]), float64(baseBytes)/1e6,
-				len(ms.deltas[sym]), float64(deltaBytes)/1e6,
+				sym, journal, float64(baseBytes)/1e6,
+				nDeltas, float64(deltaBytes)/1e6,
 				archOrders, archTrades, archEvents))
 		}
 		return strings.Join(parts, " | ")
@@ -238,7 +240,7 @@ func TestSoakSustainedLoad(t *testing.T) {
 		runtime.ReadMemStats(&ms)
 		orders, trades, events := 0, 0, 0
 		for _, sym := range symbols {
-			if st, ok := svc.states[sym]; ok {
+			if st := svc.liveState(sym); st != nil {
 				orders += len(st.Orders)
 				trades += len(st.Trades)
 				events += len(st.Events)
@@ -335,7 +337,7 @@ func TestSoakSustainedLoad(t *testing.T) {
 	}
 	before := map[string]string{}
 	for _, sym := range symbols {
-		st := svc.states[sym]
+		st := svc.liveState(sym)
 		if st == nil {
 			continue
 		}
@@ -376,7 +378,7 @@ func TestSoakSustainedLoad(t *testing.T) {
 	}
 	recoverElapsed := time.Since(recoverStart)
 	for _, sym := range symbols {
-		st := svc2.states[sym]
+		st := svc2.liveState(sym)
 		if st == nil {
 			continue
 		}

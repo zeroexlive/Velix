@@ -369,7 +369,7 @@ func TestV31HistoryScalingPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st := svc.states[symbol]
+	st := svc.liveState(symbol)
 	if st.TradeBase == 0 {
 		t.Fatal("no PG archival happened")
 	}
