@@ -376,13 +376,55 @@ func (s *Service) ReferralPayout(ctx context.Context, actor identity.Principal, 
 	if amount.Sign() <= 0 {
 		return Journal{}, false, fmt.Errorf("%w: payout amount must be positive", ErrValidation)
 	}
+	// V34: collected fees may sit in the legacy account and/or
+	// per-symbol settlement accounts. Allocate the debit
+	// deterministically (legacy first, then per-symbol in
+	// account-ID order, each up to its balance) in one balanced
+	// journal. Payouts are rare maker-checker operations; touching
+	// several fee rows here does not re-serialize settlement. A
+	// concurrent payout can make this snapshot stale — the posting
+	// path still enforces nonnegative balances atomically, so an
+	// over-allocation fails instead of overdrawing. Insufficient
+	// total falls through to the single legacy debit, which fails
+	// nonnegative exactly as pre-V34.
+	lines := []Line{{Account: FeeIncome(assetID), Side: Debit, Amount: amount}}
+	if all, err := s.Store.ListAccountBalances(ctx); err == nil {
+		var feeAccounts []AccountBalance
+		for _, ab := range all {
+			if ab.Account.Kind == KindFeeIncome && ab.Account.AssetID == assetID && ab.Balance.Sign() > 0 {
+				feeAccounts = append(feeAccounts, ab)
+			}
+		}
+		sort.Slice(feeAccounts, func(i, j int) bool {
+			legacyI := feeAccounts[i].Account.OwnerID == "velix"
+			legacyJ := feeAccounts[j].Account.OwnerID == "velix"
+			if legacyI != legacyJ {
+				return legacyI
+			}
+			return feeAccounts[i].Account.ID < feeAccounts[j].Account.ID
+		})
+		remaining := amount
+		var allocated []Line
+		for _, ab := range feeAccounts {
+			if remaining.Sign() == 0 {
+				break
+			}
+			take := ab.Balance
+			if take.Cmp(remaining) > 0 {
+				take = remaining
+			}
+			allocated = append(allocated, Line{Account: ab.Account, Side: Debit, Amount: take})
+			remaining = remaining.Sub(take)
+		}
+		if remaining.Sign() == 0 && len(allocated) > 0 {
+			lines = allocated
+		}
+	}
+	lines = append(lines, Line{Account: UserAvailable(uid, assetID), Side: Credit, Amount: amount})
 	return s.post(ctx, postRequest{
 		operation: "referral_payout", key: key, actorID: actor.ID,
-		hash: payloadHash("referral_payout", uid, assetID, amount.String()),
-		lines: []Line{
-			{Account: FeeIncome(assetID), Side: Debit, Amount: amount},
-			{Account: UserAvailable(uid, assetID), Side: Credit, Amount: amount},
-		},
+		hash:  payloadHash("referral_payout", uid, assetID, amount.String()),
+		lines: lines,
 	})
 }
 
@@ -1029,6 +1071,10 @@ func (s *Service) DrainOutbox(ctx context.Context, limit int, handler func(Outbo
 // in the received asset: buyer pays BaseFee from base received, seller
 // pays QuoteFee from quote received.
 type TradeSettlement struct {
+	// Symbol scopes the settlement fee-income accounts (V34,
+	// FeeIncomeForSymbol). Required: empty is a validation error,
+	// never a silent fallback to the shared legacy fee row.
+	Symbol                string
 	BuyerUID, SellerUID   string
 	BaseAsset, QuoteAsset string
 	BaseAmount            Amount // base quantity executed
@@ -1056,6 +1102,9 @@ func (s *Service) SettleTrade(ctx context.Context, actor identity.Principal, st 
 	if st.BuyerUID == st.SellerUID {
 		return Journal{}, false, fmt.Errorf("%w: self trade settlement", ErrValidation)
 	}
+	if strings.TrimSpace(st.Symbol) == "" {
+		return Journal{}, false, fmt.Errorf("%w: settlement symbol required", ErrValidation)
+	}
 	if err := validateAmount(st.BaseAmount); err != nil {
 		return Journal{}, false, err
 	}
@@ -1076,16 +1125,20 @@ func (s *Service) SettleTrade(ctx context.Context, actor identity.Principal, st 
 		{Account: UserAvailable(st.BuyerUID, st.BaseAsset), Side: Credit, Amount: st.BaseAmount.Sub(st.BaseFee)},
 	}
 	if st.QuoteFee.Sign() > 0 {
-		lines = append(lines, Line{Account: FeeIncome(st.QuoteAsset), Side: Credit, Amount: st.QuoteFee})
+		lines = append(lines, Line{Account: FeeIncomeForSymbol(st.Symbol, st.QuoteAsset), Side: Credit, Amount: st.QuoteFee})
 	}
 	if improvement := st.BuyerHoldDebit.Sub(st.QuoteAmount); improvement.Sign() > 0 {
 		lines = append(lines, Line{Account: UserAvailable(st.BuyerUID, st.QuoteAsset), Side: Credit, Amount: improvement})
 	}
 	if st.BaseFee.Sign() > 0 {
-		lines = append(lines, Line{Account: FeeIncome(st.BaseAsset), Side: Credit, Amount: st.BaseFee})
+		lines = append(lines, Line{Account: FeeIncomeForSymbol(st.Symbol, st.BaseAsset), Side: Credit, Amount: st.BaseFee})
 	}
 	return s.post(ctx, postRequest{
 		operation: "trade_settlement", key: key, actorID: actor.ID,
+		// Hash deliberately excludes Symbol (V34): replaying a
+		// pre-V34 settlement journal during command-log recovery
+		// must return the original journal, not an idempotency
+		// conflict. Symbol is determined by the trade's market.
 		hash: payloadHash("trade_settlement", st.BuyerUID, st.SellerUID, st.BaseAsset, st.QuoteAsset,
 			st.BaseAmount.String(), st.QuoteAmount.String(), st.BuyerHoldID, st.SellerHoldID,
 			st.BuyerHoldDebit.String(), st.SellerHoldDebit.String(), st.BaseFee.String(), st.QuoteFee.String()),

@@ -935,3 +935,128 @@ read-lock map reads.
   (database connection budget), recorded, not changed here.
 - Ledger memory-store mutex stays global per posting; memory
   history page still O(owner history) CPU (V31/V32).
+
+## V34: per-symbol fee accounts (2026-12-18)
+
+Status: implemented in V34 (design written before implementation).
+Sandbox/testnet only; no order semantics, fee amounts, or launch
+gates change. V33 left one cross-symbol serialization point on
+PostgreSQL: every settlement locks the shared fee-income balance
+rows for the whole command transaction, so ETHUSDT and SOLUSDT
+settlements queue on `fee_income:velix:USDT` even though their
+writers are sharded.
+
+### Inventory: readers/writers of fee income (pre-V34)
+
+Writers (all in `internal/ledger/service.go`, account
+`FeeIncome(asset)` = `fee_income:velix:<asset>`, kind `fee_income`,
+owner `system/velix`, credit-normal, nonnegative):
+
+- `SettleTrade` — the hot path. Buyer base-asset fee + seller
+  quote-asset fee credited per fill. This is the contended writer:
+  the quote asset (USDT) is shared by every symbol.
+- `Transfer` — explicit internal-transfer fee (coverage handler,
+  strategy subaccount moves). Not symbol-scoped.
+- `SettleWithdrawal` — explicit withdrawal fee. Not symbol-scoped.
+- `ReferralPayout` — debits fee income (maker-checker, rare).
+
+Readers:
+
+- `Reconciliation` — sums balances by account **kind** per asset
+  into `fee_income_atomic`; feeds admin reconciliation and the
+  withdrawals treasury three-way view (`FeeIncomeAtomic`). Already
+  an aggregate over all `fee_income` accounts, so per-symbol
+  accounts sum into the same total with no reader change.
+- Trial balance — sums by asset over all accounts; unaffected.
+- Referral accrual verification — checks the settlement journal
+  contains a `fee_income` credit line of the exact asset/amount;
+  kind-based, unaffected by which fee account holds it.
+- Admin ledger/journal views — show journal lines verbatim; new
+  account IDs appear in settlement lines (additive, documented).
+- Tests/seed: ledger/referral/withdrawal tests assert fee totals
+  via reconciliation/trial balance; no seed/demo rows create fee
+  accounts (accounts are created lazily on first posting).
+
+### Taxonomy
+
+- Settlement fees post to `FeeIncomeForSymbol(symbol, asset)` =
+  `fee_income:velix:<SYMBOL>:<asset>` (owner `system/velix:<SYMBOL>`,
+  same kind/normal-side/nonnegative as legacy). `TradeSettlement`
+  gains a `Symbol` field; the trading service passes the market
+  symbol. Empty symbol is a validation error — settlement without
+  a symbol must not silently fall back to the shared row.
+- The legacy `fee_income:velix:<asset>` account stays, readable,
+  never moved or merged. It continues to receive the
+  non-symbol-scoped fees (transfer, withdrawal) exactly as before.
+  Fee-income totals everywhere = legacy + sum of per-symbol,
+  because every total reader aggregates by kind (above). No
+  balance is moved by this phase; a pre-V34 database keeps its
+  legacy balance and starts accruing per-symbol beside it.
+- `ReferralPayout` must not fail just because collected fees now
+  sit in per-symbol accounts: it allocates its debit across the
+  asset's fee accounts deterministically (legacy first, then
+  per-symbol in account-ID order, each up to its balance) in one
+  balanced journal. Payouts are rare maker-checker operations;
+  touching several fee rows there does not re-serialize
+  settlement. If total fee income is insufficient, the posting
+  still fails nonnegative exactly as before. Idempotency key/hash
+  unchanged (uid, asset, amount), so replay returns the original
+  journal regardless of later allocation.
+- No migration: account rows are created lazily by the existing
+  posting path (memory + PostgreSQL, incl. demo schema, which
+  shares the ledger code); `UNIQUE(kind, owner_id, asset_id)`
+  already admits the new owner IDs. No API shape change:
+  `fee_income_atomic` totals are identical for the same trade
+  sequence; only journal-line account IDs for settlement fees
+  gain the symbol segment.
+- Lock ordering unchanged: deterministic sorted account IDs per
+  journal (V30/V33). Cross-symbol settlements now share no fee
+  row; same-symbol settlements still serialize on their symbol's
+  fee row inside the writer shard, as before. Shared rows that
+  remain across symbols: user balances when the same account
+  trades both symbols (correctness, V33) and custody-asset rows
+  on deposit/withdrawal paths (not settlement).
+
+### Measured (V34, sandbox only, shared cell)
+
+Parallel harness (8/32/64 clients x 500 ops, invariants PASS at
+every count/store/symbol count), same-day before/after; cell load
+~0.2-4.9 from other projects and the PostgreSQL database
+accumulated history across runs, so absolute rates are indicative,
+not controlled A/B. The within-run two-symbol vs one-symbol
+comparison is the headline:
+
+| Store | Symbols | Clients | Before ops/s | After ops/s | Before p50 | After p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| Memory | 1 | 8/32/64 | 2,070/1,382/757 | 3,291/1,045/729 | 234us/6.4ms/60.3ms | 164us/7.2ms/71.5ms |
+| Memory | 2 | 8/32/64 | 2,812/1,888/1,140 | 2,847/1,798/1,214 | 82us/3.9ms/14.9ms | 88us/4.1ms/14.9ms |
+| PG | 1 | 8/32/64 | 124/94/84 | 87/76/82 | 77.2/322.8/787.2ms | 90.9/395.0/731.4ms |
+| PG | 2 | 8/32/64 | 76/91/82 | **162/253/199** | 96.9/312.7/713.3ms | **28.3/115.9/277.6ms** |
+
+PostgreSQL two-symbol now beats one-symbol by ~1.9x/3.3x/2.4x
+(before: slower than one-symbol at 8 clients, level at 32/64 —
+the V33 fee-row bound). Two-symbol before->after is
+2.1x/2.8x/2.4x despite the after runs carrying a larger
+accumulated database. Memory store is unchanged within variance,
+as expected: its ledger mutex is still global per posting, so
+fee-row splitting cannot help there. One-symbol PG after is
+slower than before at 8/32 clients — database growth plus cell
+load; same-symbol settlement still serializes on its own fee row
+inside the writer shard, unchanged by design.
+
+Sequential benchmark (2000x, 3 runs, medians): resting
+0.043 ms/op, 23,194/s, p50 21.8 us; crossing 0.155 ms/op,
+6,443/s, p50 62.4 us. Same-day clean V33 worktree: resting
+0.044/22,844/22.4, crossing 0.160/6,259/62.6. No sequential
+regression. No production claim.
+
+### Remaining levers (recorded, not done in V34)
+
+- `cmd/api` pgxpool default sizing (`max(4, NumCPU)`) is now a
+  likelier bound under parallel clients than any engine/ledger
+  row; sizing is an operations decision, recorded, not changed.
+- Ledger memory-store mutex stays global per posting; memory
+  history page still O(owner history) CPU (V31/V32).
+- Same-account cross-symbol commands still serialize on user
+  balance rows (correctness), and custody-asset rows on
+  deposit/withdrawal paths are shared by design.

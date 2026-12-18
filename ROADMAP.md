@@ -633,6 +633,34 @@ in fact). No migration, no OpenAPI change, no new i18n keys
 live (V14 403 stands). No custody, launch-gate, or production
 change.
 
+### V34 — Per-symbol fee accounts (this branch, not pushed)
+
+Inventory first (`docs/engine-persistence.md` V34): settlement
+was the only symbol-scoped fee writer; transfer/withdrawal fees
+and referral payout are not. Settlement fees now post to
+`fee_income:velix:<SYMBOL>:<asset>`; the legacy
+`fee_income:velix:<asset>` account keeps non-symbol fees and
+its pre-V34 balance (no balance movement), and every total
+reader already aggregates by kind, so `fee_income_atomic`
+totals are identical for the same trade sequence. Referral
+payout allocates its debit across legacy + per-symbol accounts
+(legacy first, then account-ID order) in one balanced journal;
+insufficient total still fails nonnegative. Settlement without
+a symbol is a validation error, never a silent legacy fallback;
+the settlement idempotency hash deliberately excludes the
+symbol so pre-V34 journals replay cleanly during recovery.
+Tests: per-symbol separation + legacy untouched + totals,
+payout allocation/replay/insufficient, real two-symbol fills.
+Parallel harness before/after (8/32/64 clients, invariants
+everywhere): PG two-symbol 76/91/82 -> 162/253/199 ops/s, now
+~1.9-3.3x one-symbol (87/76/82 after); memory unchanged within
+variance (global ledger mutex). Sequential benchmark no
+regression vs same-day V33 worktree. No migration (accounts
+created lazily), no OpenAPI change, no new i18n keys
+(601/locale); fidelity unchanged 117/4/10. CI is still not
+live (V14 403 stands). No custody, launch-gate, or production
+change.
+
 ## Remaining product gaps
 
 Route coverage as recorded in the repository's own coverage docs.

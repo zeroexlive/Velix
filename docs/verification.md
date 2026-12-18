@@ -3208,3 +3208,61 @@ invariants PASS, recovery 2.995 s.
 - No LICENSE added — owner's choice, still open.
 - PostgreSQL 17 not re-run in V33 (PG16 verified; V23 verified
   PG17). Native-speaker review not done; 601 keys/locale.
+
+## V34 — per-symbol fee accounts (2026-12-18, branch `v34-fee-accounts`)
+
+Settlement fees post to `fee_income:velix:<SYMBOL>:<asset>`;
+legacy shared account keeps transfer/withdrawal fees and its
+pre-V34 balance (no movement); totals aggregate by kind and are
+identical for the same trade sequence; referral payout
+allocates across legacy + per-symbol (legacy first, then
+account-ID order), insufficient still fails nonnegative,
+replay returns original journal; empty settlement symbol
+refused; settlement idempotency hash excludes symbol so
+pre-V34 journals replay cleanly. Inventory/taxonomy/measured
+table in `docs/engine-persistence.md` (V34). No migration, no
+OpenAPI/i18n change; fidelity unchanged 117/4/10.
+
+Verified (exact):
+- `gofmt -l .` clean; `go vet ./...` pass.
+- `go test ./...`: 218 PASS + 17 SKIP without PG; 231 PASS +
+  4 SKIP with PostgreSQL 16.16 fresh DB (V33: 215+17 / 228+4).
+- `go test -race ./...`: clean, 0 races, without PG and with
+  PG16 fresh DB.
+- Fresh migrate 30/30, then "no pending migrations".
+- `govulncheck ./...`: no vulnerabilities.
+- `npm run build` pass; `npm test` 25/25 (i18n 601/601 x 9).
+- Parallel harness before/after 8/32/64 clients, invariants
+  PASS everywhere: PG two-symbol 76/91/82 -> 162/253/199
+  ops/s (p50 96.9/312.7/713.3 -> 28.3/115.9/277.6 ms), now
+  ~1.9-3.3x one-symbol after (87/76/82); PG one-symbol before
+  124/94/84; memory two-symbol 2,812/1,888/1,140 ->
+  2,847/1,798/1,214, one-symbol 2,070/1,382/757 ->
+  3,291/1,045/729 (variance; global ledger mutex). Shared
+  cell load ~0.2-4.9, PG DB accumulated across runs —
+  indicative, sandbox only.
+- Sequential benchmark medians (2000x x3): resting 0.043
+  ms/op, 23,194/s, p50 21.8 us; crossing 0.155, 6,443, 62.4
+  vs same-day clean V33 worktree 0.044/22,844/22.4 and
+  0.160/6,259/62.6. No regression.
+- API smoke PG-backed: phase 1 25/25 (coverage unchanged,
+  both symbols cross, halt isolation, admin reconciliation
+  fee total > 0, per-symbol fee rows credited, legacy
+  absent), restart phase 2 7/7.
+- Locale matrix 1,179/1,179 (131/131 per locale, 0 failures;
+  invalid-locale 400, alias 200). Resumed from checkpoint at
+  721 after VM restart killed API/Vite/PostgreSQL; resumed
+  leg in-memory API.
+- Screenshots 6 fresh 1440x900 in
+  `~/workspace/your_files/velix-v34-screenshots/`, orders/spot
+  visually verified.
+
+### Failed / unrun (honest) — V34
+
+- One-symbol PG after slower at 8/32 (DB growth + load);
+  same-symbol fee-row serialization unchanged by design.
+- `cmd/api` pool sizing recorded bound, not changed; ledger
+  memory mutex global; memory history page O(owner history).
+- GitHub CI not run (not live, V14 403); no LICENSE (owner
+  decision); PG17 not re-run (PG16 verified); native-speaker
+  review not done. Gates BLOCKED, pilot NO-GO.

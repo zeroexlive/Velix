@@ -138,8 +138,24 @@ func UserHold(uid, assetID string) Account {
 func CustodyAsset(assetID string) Account {
 	return account("system", "velix", assetID, KindCustodyAsset, Debit, false)
 }
+
+// FeeIncome is the legacy shared fee-income account. Since V34 it
+// receives only non-symbol-scoped fees (internal transfer,
+// withdrawal); settlement fees post per symbol (below). Its
+// pre-V34 balance is never moved: every fee-income total reader
+// aggregates by kind, so totals = legacy + per-symbol.
 func FeeIncome(assetID string) Account {
 	return account("system", "velix", assetID, KindFeeIncome, Credit, false)
+}
+
+// FeeIncomeForSymbol is the per-symbol settlement fee-income
+// account (V34): fee_income:velix:<SYMBOL>:<asset>. Splitting the
+// shared quote-asset fee row removes the last cross-symbol
+// settlement serialization point on PostgreSQL (V33). Same kind,
+// normal side, and nonnegative rule as the legacy account, so
+// reconciliation/trial-balance aggregation by kind is unchanged.
+func FeeIncomeForSymbol(symbol, assetID string) Account {
+	return account("system", "velix:"+symbol, assetID, KindFeeIncome, Credit, false)
 }
 func DeficitReceivable(uid, assetID string) Account {
 	return account("user", uid, assetID, KindDeficitReceivable, Debit, true)
